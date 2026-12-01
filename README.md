@@ -27,7 +27,7 @@ Qt 6 提供透明置顶窗口、鼠标事件与桌面坐标。每帧由 Spine 3.
 
 ```sh
 python3.12 -m venv .venv
-.venv/bin/python -m pip install PySide6-Essentials==6.12.1 pyinstaller==6.22.3
+.venv/bin/python -m pip install PySide6-Essentials==6.8.3 pyinstaller==6.22.3
 ./packaging/build-macos.sh
 ```
 

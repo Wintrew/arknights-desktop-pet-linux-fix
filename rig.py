@@ -1,0 +1,108 @@
+"""Spine 3.8 adapter for the default Amiya model."""
+import ctypes as ct
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QImage
+
+from roster import ROSTER
+
+ROOT = Path(__file__).resolve().parent
+SIZE = 512
+BASE = QPointF(256, 456)
+SCALE = 0.94
+DENSITY = 2
+
+
+def library_path():
+    if getattr(sys, "frozen", False):
+        return ROOT / "libamiya.dylib"
+    source = ROOT / "vendor/spine-c"
+    inputs = [ROOT / "native/amiya.c", *sorted((source / "src/spine").glob("*.c"))]
+    suffix = ".dylib" if sys.platform == "darwin" else ".so"
+    lib = ROOT / "build" / ("amiya" + suffix)
+    lib.parent.mkdir(exist_ok=True)
+    headers = list((source / "include/spine").glob("*.h"))
+    if not lib.exists() or lib.stat().st_mtime < max(p.stat().st_mtime for p in inputs + headers):
+        temporary = lib.with_name(f"{lib.name}.{os.getpid()}")
+        subprocess.run([os.getenv("CC", "cc"), "-O2", "-std=c99", "-shared", "-fPIC",
+                        "-I" + str(source / "include"), *inputs, "-lm", "-o", temporary], check=True)
+        temporary.replace(lib)
+    return lib
+
+
+def load_library():
+    api = ct.CDLL(str(library_path()))
+    ptr, f, i = ct.c_void_p, ct.c_float, ct.c_int
+    for name, result, args in [
+        ("model_open", ptr, [ct.c_char_p, ct.c_char_p, ct.POINTER(ct.c_char_p), ct.POINTER(f), i]),
+        ("model_layout", None, [ptr, ct.POINTER(f)]),
+        ("model_close", None, [ptr]),
+        ("model_walk_speed", f, [ptr]),
+        ("model_motion", None, [ptr, i]),
+        ("model_step", None, [ptr, f, i, f, f, f, f, f, i]),
+        ("model_support", None, [ptr, f, ct.POINTER(f)]),
+        ("model_palm", None, [ptr, i, ct.POINTER(f)]),
+        ("model_draw", None, [ptr, ptr, i, ptr, i, i, f, f, f]),
+    ]:
+        fn = getattr(api, name)
+        fn.restype, fn.argtypes = result, args
+    return api
+
+
+class Rig:
+    def __init__(self, name="阿米娅"):
+        self.name = name
+        profile = ROSTER[name]
+        asset = ROOT / "assets" / profile.asset
+        self.api = load_library()
+        texture = QImage(str(asset.with_suffix(".png"))).convertToFormat(QImage.Format_RGBA8888)
+        if texture.isNull():
+            raise RuntimeError(f"无法读取{name}的贴图")
+        self.texture = bytes(texture.constBits())
+        self.width, self.height = texture.width(), texture.height()
+        bindings = None
+        if profile.left:
+            names = (profile.walk, profile.idle, *profile.left, *profile.right)
+            bindings = (ct.c_char_p * len(names))(*(n.encode() for n in names))
+        g = profile.gait
+        gait = (ct.c_float * 12)(g.cycles, g.left_midstance, g.stride, g.floor, *g.left, *g.right)
+        self.handle = self.api.model_open(os.fsencode(asset.with_suffix(".atlas")),
+                                          os.fsencode(asset.with_suffix(".skel")), bindings, gait, g.keep_authored_pose)
+        if not self.handle:
+            raise RuntimeError(f"无法加载{name}的模型或骨骼绑定")
+        self.size, self.base, self.scale = SIZE, BASE, SCALE
+        if bindings:
+            layout = (ct.c_float * 2)()
+            self.api.model_layout(self.handle, layout)
+            self.size, self.base = 1024, QPointF(512, 800)
+            self.scale = min(1.15, 425 / layout[1], 450 / layout[0])
+        self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
+        self.frame = QImage(self.size, self.size, QImage.Format_RGBA8888_Premultiplied)
+        self.pixels = ct.addressof(ct.c_ubyte.from_buffer(self.frame.bits()))
+
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0):
+        self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face)
+        self.api.model_draw(self.handle, self.pixels, self.size, self.texture, self.width, self.height,
+                            self.scale, self.base.x(), self.base.y())
+
+    def support(self, angle=0.):
+        feet = (ct.c_float * 4)()
+        self.api.model_support(self.handle, angle, feet)
+        scale = self.scale / DENSITY
+        return feet[0] * scale, feet[1] * scale, feet[2] * scale, feet[3]
+
+    def palm(self, side):
+        xy = (ct.c_float * 2)()
+        self.api.model_palm(self.handle, side, xy)
+        return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
+
+    def walk(self, enabled):
+        self.api.model_motion(self.handle, enabled)
+
+    def close(self):
+        self.api.model_close(self.handle)
+        self.handle = None

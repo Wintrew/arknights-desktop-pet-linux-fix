@@ -1,0 +1,542 @@
+#include <spine/spine.h>
+#include <spine/extension.h>
+#include <math.h>
+#include <stdio.h>
+#include <ctype.h>
+#include <string.h>
+
+typedef struct {
+    float anchor, x, y, pitch;
+} Sole;
+
+typedef struct {
+    spAtlas *atlas;
+    spSkeletonData *data;
+    spSkeleton *s;
+    spAnimationStateData *mix;
+    spAnimationState *state;
+    spBone *hand[2], *arm[2], *forearm[2];
+    spSlot *glove[2], *shoe[2];
+    spBone *waist;
+    spIkConstraint *ankleIK[2], *toeIK[2];
+    int liftedSide;
+    float lift, walkMix, leftSupport;
+    spAnimation *walk, *idle;
+    spBone *thigh[2], *shin[2], *ankle[2];
+    int variant, face, keepAuthoredPose;
+    float cycles, leftPhase, stride, floor;
+    Sole sole[2];
+    unsigned char *legGroup;
+    unsigned char *facePart;
+    float *vertices;
+} Model;
+
+// Qt supplies the pixels. Atlas page dimensions come from the atlas header.
+void _spAtlasPage_createTexture(spAtlasPage *page, const char *path) {}
+void _spAtlasPage_disposeTexture(spAtlasPage *page) {}
+char *_spUtil_readFile(const char *path, int *length) { return _spReadFile(path, length); }
+
+void model_close(Model *m) {
+    if (!m) return;
+    if (m->state) spAnimationState_dispose(m->state);
+    if (m->mix) spAnimationStateData_dispose(m->mix);
+    if (m->s) spSkeleton_dispose(m->s);
+    if (m->data) spSkeletonData_dispose(m->data);
+    if (m->atlas) spAtlas_dispose(m->atlas);
+    free(m->legGroup);
+    free(m->facePart);
+    free(m->vertices);
+    free(m);
+}
+
+// Each pair of slots in the roster refers to the visible palm and shoe.
+static int bind_variant(Model *m, const char *const *names) {
+    m->variant = 1;
+    m->walk = spSkeletonData_findAnimation(m->data, names[0]);
+    m->idle = spSkeletonData_findAnimation(m->data, names[1]);
+    for (int i = 0; i < 2; i++) {
+        const char *const *b = names + 2 + 5*i;
+        m->hand[i] = spSkeleton_findBone(m->s, b[0]);
+        m->glove[i] = spSkeleton_findSlot(m->s, b[1]);
+        m->shoe[i] = spSkeleton_findSlot(m->s, b[2]);
+        m->thigh[i] = spSkeleton_findBone(m->s, b[3]);
+        m->shin[i] = spSkeleton_findBone(m->s, b[4]);
+        if (!m->hand[i] || !m->glove[i] || !m->shoe[i] || !m->thigh[i] || !m->shin[i]) return 0;
+        m->forearm[i] = m->hand[i]->parent;
+        m->arm[i] = m->forearm[i] ? m->forearm[i]->parent : NULL;
+        if (!m->arm[i]) return 0;
+    }
+    m->facePart = calloc(m->s->slotsCount, 1);
+    if (!m->facePart) return 0;
+    for (int i = 0; i < m->s->slotsCount; i++) {
+        char name[128];
+        snprintf(name, sizeof(name), "%s", m->s->slots[i]->data->name);
+        for (char *c = name; *c; c++) *c = (char)tolower((unsigned char)*c);
+        if (strstr(name,"brow") || strstr(name,"eyebow")) m->facePart[i] = 2;
+        else if (strstr(name,"mouth")) m->facePart[i] = 3;
+        else if (strstr(name,"eye")) m->facePart[i] = 1;
+    }
+    return m->walk && m->idle;
+}
+
+// Some shoes contain layers attached to independent controller bones. Map
+// those layers to the same rigid foot motion as the ankle and its children.
+static int bind_legs(Model *m, const float *gait) {
+    m->cycles = gait[0]; m->leftPhase = gait[1]; m->stride = gait[2]; m->floor = gait[3];
+    m->legGroup = calloc(m->s->bonesCount, 1);
+    if (!m->legGroup) return 0;
+    for (int i = 0; i < 2; i++) {
+        const float *p = gait + 4 + 4*i;
+        m->sole[i] = (Sole){p[0], p[1], p[2], p[3]};
+        if (!m->variant) {
+            m->thigh[i] = m->ankleIK[i]->bones[0];
+            m->shin[i] = m->ankleIK[i]->bones[1];
+        }
+        int base = 3*i;
+        m->legGroup[m->thigh[i]->data->index] = base+1;
+        m->legGroup[m->shin[i]->data->index] = base+2;
+        m->ankle[i] = m->shoe[i]->bone;
+        const char *name = m->shoe[i]->data->name;
+        const char *suffix = strrchr(name, '_');
+        size_t length = suffix && strlen(suffix) <= 3 ? (size_t)(suffix-name) : strlen(name);
+        for (int j = 0; j < m->s->slotsCount; j++) {
+            spSlot *slot = m->s->slots[j];
+            const char *part = slot->data->name;
+            if (!strncmp(part, name, length) && (part[length] == 0 || part[length] == '_')) {
+                m->legGroup[slot->bone->data->index] = base+3;
+                if (slot->bone->parent == m->shin[i]) m->ankle[i] = slot->bone;
+            }
+        }
+    }
+    for (int j = 0; j < m->s->bonesCount; j++) {
+        spBone *b = m->s->bones[j];
+        if (!m->legGroup[j] && b->parent) m->legGroup[j] = m->legGroup[b->parent->data->index];
+    }
+    return 1;
+}
+
+Model *model_open(const char *atlas, const char *skel, const char *const *bindings, const float *gait, int keepAuthoredPose) {
+    Model *m = calloc(1, sizeof(Model));
+    m->keepAuthoredPose = keepAuthoredPose;
+    m->atlas = spAtlas_createFromFile(atlas, NULL);
+    if (!m->atlas) goto failed;
+    spSkeletonBinary *reader = spSkeletonBinary_create(m->atlas);
+    m->data = spSkeletonBinary_readSkeletonDataFile(reader, skel);
+    if (!m->data) fprintf(stderr, "%s\n", reader->error);
+    spSkeletonBinary_dispose(reader);
+    if (!m->data) goto failed;
+    m->s = spSkeleton_create(m->data);
+    m->mix = spAnimationStateData_create(m->data);
+    m->mix->defaultMix = 0.26f;
+    m->state = spAnimationState_create(m->mix);
+    // Size the shared mesh scratch space for all attachments of the default skin.
+    int capacity = 8;
+    const spSkinEntry *entry = spSkin_getAttachments(m->data->defaultSkin);
+    for (; entry; entry = entry->next) {
+        if (entry->attachment->type == SP_ATTACHMENT_MESH) {
+            int n = ((spMeshAttachment*)entry->attachment)->super.worldVerticesLength;
+            if (n > capacity) capacity = n;
+        }
+    }
+    m->vertices = calloc(capacity, sizeof(float));
+    if (bindings) {
+        if (!bind_variant(m, bindings)) goto failed;
+    } else {
+        m->waist = spSkeleton_findBone(m->s, "F_Waist");
+        if (!m->waist) goto failed;
+        for (int i = 0; i < 2; ++i) {
+            m->shoe[i] = spSkeleton_findSlot(m->s, i ? "F_R_Foot" : "F_L_Foot");
+            m->toeIK[i] = spSkeleton_findIkConstraint(m->s, i ? "F_R_foot" : "F_L_foot");
+            m->ankleIK[i] = spSkeleton_findIkConstraint(m->s, i ? "F_R_leg" : "F_L_leg");
+            if (!m->shoe[i] || !m->toeIK[i] || !m->ankleIK[i]) goto failed;
+            const char *hand = i ? "F_R_Hand" : "F_L_Hand";
+            m->hand[i] = spSkeleton_findBone(m->s, hand);
+            m->glove[i] = spSkeleton_findSlot(m->s, hand);
+            m->arm[i] = spSkeleton_findBone(m->s, i ? "F_R_Arm" : "F_L_Arm");
+            m->forearm[i] = spSkeleton_findBone(m->s, i ? "F_R_Forearm" : "F_L_Forearm");
+            if (!m->hand[i] || !m->arm[i] || !m->forearm[i] || !m->glove[i]) goto failed;
+        }
+        m->walk = spSkeletonData_findAnimation(m->data, "Move");
+        m->idle = spSkeletonData_findAnimation(m->data, "Relax");
+    }
+    if (!m->vertices || !m->idle || !m->walk || !bind_legs(m, gait)) goto failed;
+    spAnimationState_setAnimation(m->state, 0, m->walk, 1);
+    return m;
+failed:
+    model_close(m);
+    return NULL;
+}
+
+void model_motion(Model *m, int walk) {
+    spTrackEntry *current = spAnimationState_getCurrent(m->state, 0);
+    spAnimation *next = walk ? m->walk : m->idle;
+    if (current && current->animation == next) return;
+    // Blend out the last grounded pose without advancing the walk cycle in air.
+    if (current && !walk) current->timeScale = 0.f;
+    spAnimationState_setAnimation(m->state, 0, next, 1);
+}
+
+static int geometry(spSlot *slot, float *v, const float **uv, const unsigned short **tri, int *count) {
+    static const unsigned short quad[] = {0,1,2,2,3,0};
+    spAttachment *a = slot->attachment;
+    if (!a) return 0;
+    if (a->type == SP_ATTACHMENT_REGION) {
+        spRegionAttachment *r = (spRegionAttachment*)a;
+        spRegionAttachment_computeWorldVertices(r, slot->bone, v, 0, 2);
+        *uv = r->uvs; *tri = quad; *count = 6;
+        return 8;
+    }
+    if (a->type == SP_ATTACHMENT_MESH) {
+        spMeshAttachment *mesh = (spMeshAttachment*)a;
+        int n = mesh->super.worldVerticesLength;
+        spVertexAttachment_computeWorldVertices(&mesh->super, slot, 0, n, v, 0, 2);
+        *uv = mesh->uvs; *tri = mesh->triangles; *count = mesh->trianglesCount;
+        return n;
+    }
+    return 0;
+}
+
+// Measure visible walking and resting poses. Several exports have empty
+// setup bounds or include hidden props far outside the character.
+void model_layout(Model *m, float *out) {
+    float extentX = 1.f, top = 1.f;
+    spAnimation *clips[] = {m->walk, m->idle};
+    for (int clip = 0; clip < 2; clip++) {
+        for (int frame = 0; frame < 16; frame++) {
+            spSkeleton_setToSetupPose(m->s);
+            spAnimation_apply(clips[clip], m->s, -1.f, clips[clip]->duration*frame/16.f,
+                              0, NULL, NULL, 1.f, SP_MIX_BLEND_REPLACE, SP_MIX_DIRECTION_IN);
+            spSkeleton_updateWorldTransform(m->s);
+            for (int j = 0; j < m->s->slotsCount; j++) {
+                spSlot *slot = m->s->slots[j];
+                if (slot->color.a < .02f || !slot->bone->active) continue;
+                const float *uv; const unsigned short *tri; int count;
+                int n = geometry(slot, m->vertices, &uv, &tri, &count);
+                for (int k = 0; k < n; k += 2) {
+                    extentX = fmaxf(extentX, fabsf(m->vertices[k]));
+                    top = fmaxf(top, m->vertices[k+1]);
+                }
+            }
+
+        }
+    }
+    spSkeleton_setToSetupPose(m->s);
+    spSkeleton_updateWorldTransform(m->s);
+    out[0] = extentX; out[1] = top;
+}
+
+// Kristen's inactive left glove is parked above the character in Move_A
+// and Idle_A. The visible cuff is at the end of the forearm in those clips.
+static int use_cuff(Model *m, int side) {
+    spBone *wrist = m->hand[side], *elbow = m->forearm[side];
+    return !m->glove[side]->attachment && elbow->data->length > 0.f &&
+           hypotf(wrist->x, wrist->y) > 2.f * elbow->data->length;
+}
+
+void model_palm(Model *m, int side, float *out) {
+    const float *uv; const unsigned short *tri; int count;
+    int n = geometry(m->glove[side], m->vertices, &uv, &tri, &count);
+    if (!n || m->glove[side]->color.a < .05f) {
+        if (use_cuff(m, side))
+            spBone_localToWorld(m->forearm[side], m->forearm[side]->data->length, 0, out, out+1);
+        else {
+            out[0] = m->hand[side]->worldX; out[1] = m->hand[side]->worldY;
+        }
+        return;
+    }
+    out[0] = out[1] = 0;
+    for (int j = 0; j < n; j += 2) {
+        out[0] += m->vertices[j]; out[1] += m->vertices[j+1];
+    }
+    out[0] /= n/2; out[1] /= n/2;
+}
+
+// Rotate a joint until its child points along the suspension line. Working
+// in parent space also handles the rig's nonuniform and reflected transforms.
+static void aim_segment(Model *m, spBone *joint, spBone *child, float dx, float dy, float weight) {
+    float px, py, tx, ty;
+    float x, y;
+    if (child) { x = child->worldX; y = child->worldY; }
+    else spBone_localToWorld(joint, joint->data->length, 0, &x, &y);
+    spBone_worldToLocal(joint->parent, x, y, &px, &py);
+    spBone_worldToLocal(joint->parent, joint->worldX + dx, joint->worldY + dy, &tx, &ty);
+    float angle = atan2f(ty - joint->y, tx - joint->x) - atan2f(py - joint->y, px - joint->x);
+    joint->rotation += weight * remainderf(angle * 57.29578f, 360.f);
+    spSkeleton_updateWorldTransform(m->s);
+}
+
+// Move the existing foot targets, so the original rig chooses the knee bend
+// and keeps the shoe attached to the shin through pickup and touchdown.
+static void offset_world(spBone *b, float dx, float dy) {
+    spBone_worldToLocal(b->parent, b->worldX + dx, b->worldY + dy, &b->x, &b->y);
+}
+
+static void pose_legs(Model *m, float air, float lag, float impact, int side) {
+    if (air < .001f && impact < .001f) return;
+    offset_world(m->waist, 0, -26.f * impact);
+    for (int i = 0; i < 2; i++) {
+        spBone *toe = m->toeIK[i]->target;
+        float trailing = i == side ? 1.f : .64f;
+        // At rest the ankles hang below the hips. The toe target sits
+        // forward of the ankle in this rig.
+        float restX = m->ankleIK[i]->bones[0]->worldX + 15.f + (i ? -6.f : 6.f);
+        float dx = restX - toe->worldX - lag * 54.f * trailing;
+        float dy = (i == side ? 10.f : 1.f) + fabsf(lag) * 18.f * trailing;
+        offset_world(toe, dx * air, dy * air);
+        toe->rotation += air * (12.f + lag * 16.f * trailing);
+        float blend = fmaxf(air, impact);
+        m->toeIK[i]->mix += (1.f - m->toeIK[i]->mix) * blend;
+        m->ankleIK[i]->mix += (1.f - m->ankleIK[i]->mix) * blend;
+    }
+    spSkeleton_updateWorldTransform(m->s);
+}
+
+float model_walk_speed(Model *m) {
+    return m->cycles * m->stride / m->walk->duration;
+}
+
+static float turn_toward(float dx, float dy, float tx, float ty) {
+    return atan2f(dx * ty - dy * tx, dx * tx + dy * ty) * 57.29578f;
+}
+
+typedef struct {
+    float fromX, fromY, toX, toY, sine, cosine, degrees;
+} JointMotion;
+
+static JointMotion joint_motion(spBone *b, float x, float y, float degrees) {
+    float radians = degrees * .017453293f;
+    return (JointMotion){b->worldX, b->worldY, x, y, sinf(radians), cosf(radians), degrees};
+}
+
+// Solve the two-link leg in world space after the authored Spine constraints.
+// Rigidly carry every bone of each segment, including separately rigged soles.
+static void plant_shoe(Model *m, int i, float relativePhase, float contact) {
+    spBone *hip = m->thigh[i], *knee = m->shin[i], *shoe = m->ankle[i];
+    spBone *tread = m->shoe[i]->bone;
+    Sole sole = m->sole[i];
+    float x, y;
+    spBone_localToWorld(tread, sole.x, sole.y, &x, &y);
+    float tilt = remainderf(spBone_getWorldRotationX(tread) - sole.pitch, 360.f);
+    float shoeTurn = -tilt * contact;
+    float angle = shoeTurn * .017453293f;
+    float ox = x-shoe->worldX, oy = y-shoe->worldY;
+    float plantedX = sole.anchor - m->stride * relativePhase;
+    float swing = fmaxf(0.f, -cosf(6.2831853f * relativePhase));
+    float clearance = swing*swing*(4.f + fmaxf(0.f, y-m->floor));
+    float ankleX = x + (plantedX-x)*contact - (cosf(angle)*ox - sinf(angle)*oy);
+    float ankleY = m->floor + clearance - (sinf(angle)*ox + cosf(angle)*oy);
+
+    float dx = ankleX - hip->worldX, dy = ankleY - hip->worldY;
+    float distance = hypotf(dx, dy);
+    float upper = hypotf(knee->worldX - hip->worldX, knee->worldY - hip->worldY);
+    float lower = hypotf(shoe->worldX - knee->worldX, shoe->worldY - knee->worldY);
+    if (distance < .001f || upper < .001f || lower < .001f) return;
+    float ux = dx / distance, uy = dy / distance;
+    float reach = fminf(upper + lower, fmaxf(fabsf(upper - lower) + .001f, distance));
+    float along = (upper * upper - lower * lower + reach * reach) / (2.f * reach);
+    float bend = sqrtf(fmaxf(0.f, upper * upper - along * along));
+    float thighX = ux * along - uy * bend, thighY = uy * along + ux * bend;
+    float hipTurn = turn_toward(knee->worldX-hip->worldX, knee->worldY-hip->worldY, thighX, thighY);
+    float shinTurn = turn_toward(shoe->worldX-knee->worldX, shoe->worldY-knee->worldY,
+                                 ux*reach-thighX, uy*reach-thighY);
+    JointMotion motion[3];
+    motion[0] = joint_motion(hip, hip->worldX, hip->worldY, hipTurn*m->walkMix);
+    JointMotion h = motion[0];
+    float kx = knee->worldX-h.fromX, ky = knee->worldY-h.fromY;
+    motion[1] = joint_motion(knee, h.toX+h.cosine*kx-h.sine*ky, h.toY+h.sine*kx+h.cosine*ky,
+                             shinTurn*m->walkMix);
+    JointMotion k = motion[1];
+    float ax = shoe->worldX-k.fromX, ay = shoe->worldY-k.fromY;
+    motion[2] = joint_motion(shoe, k.toX+k.cosine*ax-k.sine*ay, k.toY+k.sine*ax+k.cosine*ay,
+                             shoeTurn*m->walkMix);
+    for (int j = 0; j < m->s->bonesCount; j++) {
+        int segment = (int)m->legGroup[j] - 3*i - 1;
+        if (segment < 0 || segment > 2) continue;
+        spBone *b = m->s->bones[j];
+        JointMotion t = motion[segment];
+        float bx = b->worldX-t.fromX, by = b->worldY-t.fromY;
+        CONST_CAST(float, b->worldX) = t.toX+t.cosine*bx-t.sine*by;
+        CONST_CAST(float, b->worldY) = t.toY+t.sine*bx+t.cosine*by;
+        spBone_rotateWorld(b, t.degrees);
+    }
+}
+
+static void settle_walk_feet(Model *m) {
+    spTrackEntry *entry = spAnimationState_getCurrent(m->state, 0);
+    float mix = entry->mixingFrom && entry->mixDuration > 0
+        ? fminf(1.f, entry->mixTime / entry->mixDuration) : 1.f;
+    if (entry->animation != m->walk) {
+        entry = entry->mixingFrom;
+        mix = 1.f - mix;
+    }
+    m->walkMix = entry && entry->animation == m->walk ? mix : 0.f;
+    if (m->walkMix <= 0.f) return;
+
+    float phase = m->cycles * spTrackEntry_getAnimationTime(entry) / entry->animation->duration;
+    float left = phase - m->leftPhase;
+    float t = fminf(1.f, fmaxf(0.f, .5f + 1.7f*cosf(6.2831853f*left)));
+    m->leftSupport = t*t*(3.f-2.f*t);
+    // A skipping clip already supplies its push-off, toe roll and airborne
+    // pose. Keep the walking floor fixed while Spine animates both legs.
+    if (m->keepAuthoredPose) return;
+    for (int i = 0; i < 2; i++) {
+        float contact = i ? 1.f-m->leftSupport : m->leftSupport;
+        plant_shoe(m, i, remainderf(left-.5f*i, 1.f), contact);
+    }
+}
+
+void model_support(Model *m, float angle, float *out) {
+    float lowest = 0.f;
+    float c = cosf(angle), s = sinf(angle);
+    for (int i = 0; i < 2; i++) {
+        spSlot *shoe = m->shoe[i];
+        const float *uv; const unsigned short *tri; int count;
+        int n = geometry(shoe, m->vertices, &uv, &tri, &count);
+        float low = shoe->bone->worldY;
+        for (int k = 0; k < n; k += 2) {
+            float y = c * m->vertices[k + 1] - s * m->vertices[k];
+            low = k ? fminf(low, y) : y;
+        }
+        float x, y;
+        spBone_localToWorld(shoe->bone, m->sole[i].x, m->sole[i].y, &x, &y);
+        out[i] = c * x + s * y;
+        if (i == 0 || low < lowest) lowest = low;
+    }
+    out[2] = lowest + (m->floor - lowest) * m->walkMix;
+    out[3] = m->leftSupport;
+}
+
+// Use the authored walk on each additional rig. In air, release only IK
+// constraints that drive the grabbed arm or the legs, then add the swing.
+static void pose_variant(Model *m, int side, float weight, float air, float lag, float impact) {
+    for (int i = 0; i < m->s->ikConstraintsCount; i++) {
+        spIkConstraint *ik = m->s->ikConstraints[i];
+        for (int j = 0; j < ik->bonesCount; j++) {
+            spBone *bone = ik->bones[j];
+            if (bone == m->arm[side] || bone == m->forearm[side]) {
+                ik->mix *= 1.f-weight;
+                break;
+            }
+            if (bone == m->thigh[0] || bone == m->thigh[1] ||
+                bone == m->shin[0] || bone == m->shin[1]) {
+                ik->mix *= 1.f-fmaxf(air, impact);
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        float trailing = i == side ? 1.f : .65f;
+        m->thigh[i]->rotation += air*(i ? -4.f : 4.f) - lag*air*22.f*trailing + impact*12.f;
+        m->shin[i]->rotation -= air*(i == side ? 13.f : 6.f) + impact*24.f;
+    }
+    spSkeleton_updateWorldTransform(m->s);
+}
+
+// Keep the original eye and mouth artwork on rigs with separate facial
+// layers. Deform the visible features in head space for the three reactions.
+static void expression_vertices(float *v, int n, int part, int face) {
+    if (!face || !part || !n) return;
+    float minY = v[1], maxY = v[1];
+    for (int k = 1; k < n; k += 2) {
+        minY = fminf(minY, v[k]); maxY = fmaxf(maxY, v[k]);
+    }
+    float center = (minY + maxY)*.5f;
+    float scale = 1.f, offset = 0.f;
+    if (part == 1) scale = face == 3 ? .09f : face == 2 ? 1.13f : .84f;
+    if (part == 2) offset = face == 2 ? 3.f : -1.f;
+    if (part == 3) scale = face == 2 ? 1.6f : .88f;
+    for (int k = 1; k < n; k += 2) v[k] = center + (v[k]-center)*scale + offset;
+}
+
+static void pose_face(Model *m, int face) {
+    static const char *slots[] = {"F_Eye", "F_Eyebrow", "F_Mouth"};
+    static const char *expressions[][3] = {
+        {"F_Eye", "F_Eyebrow_4", "F_Mouth_4"},
+        {"F_Eye_4", "F_Eyebrow_3", "F_Mouth_2"},
+        {"F_Eye_3", "F_Eyebrow_2", "F_Mouth_3"}
+    };
+    if (face < 1 || face > 3) return;
+    for (int i = 0; i < 3; i++)
+        spSkeleton_setAttachment(m->s, slots[i], expressions[face - 1][i]);
+}
+
+void model_step(Model *m, float dt, int side, float weight, float lean,
+                float air, float lag, float impact, int face) {
+    spSkeleton_setToSetupPose(m->s);
+    spAnimationState_update(m->state, dt);
+    spAnimationState_apply(m->state, m->s);
+    spSkeleton_updateWorldTransform(m->s);
+    if (m->variant) {
+        if (weight > .001f || air > .001f || impact > .001f)
+            pose_variant(m, side, weight, air, lag, impact);
+        m->face = face;
+    } else {
+        pose_legs(m, air, lag, impact, side);
+        pose_face(m, face);
+    }
+    m->liftedSide = side;
+    m->lift = weight;
+    if (weight > .001f) {
+        spBone *arm = m->arm[side], *elbow = m->forearm[side];
+        float outward = arm->worldX > m->arm[1-side]->worldX ? 1 : -1;
+        float dx = outward * .56f + lean * .22f;
+        aim_segment(m, arm, elbow, dx, 1.f, weight);
+        aim_segment(m, elbow, use_cuff(m, side) ? NULL : m->hand[side], dx, 1.f, weight);
+    }
+    settle_walk_feet(m);
+}
+
+static int lifted_slot(Model *m, spSlot *slot) {
+    int side = m->liftedSide;
+    if (slot == m->glove[side] || slot->bone == m->arm[side] ||
+        slot->bone == m->forearm[side]) return 1;
+    const char *name = slot->data->name;
+    if (!strstr(name, "Hand") && !strstr(name, "Fin") && !strstr(name, "Palm")) return 0;
+    for (spBone *b = slot->bone; b; b = b->parent)
+        if (b == m->hand[side]) return 1;
+    return 0;
+}
+
+// Composite atlas triangles directly into Qt's premultiplied RGBA framebuffer.
+void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex,
+                int tw, int th, float scale, float ox, float oy) {
+    memset(dst,0,(size_t)size*size*4);
+    int slots = m->s->slotsCount;
+    // The base rig draws the face over the hands. Bring the raised glove and
+    // sleeve forward gradually so the contact stays visible as the arm lifts.
+    float front = fminf(1, fmaxf(0, (m->lift-.30f)/.65f));
+    for (int s=0; s<(front > 0 ? 2*slots : slots); ++s) {
+        spSlot *slot=m->s->drawOrder[s % slots];
+        if (s >= slots && !lifted_slot(m, slot)) continue;
+        const float *uv; const unsigned short *tri; int count;
+        float *v=m->vertices;
+        int n=geometry(slot,v,&uv,&tri,&count);
+        if (!n || slot->color.a<=0) continue;
+        if (m->variant) expression_vertices(v, n, m->facePart[slot->data->index], m->face);
+        for (int j=0;j<n;j+=2) { v[j]=ox+v[j]*scale; v[j+1]=oy-v[j+1]*scale; }
+        for (int j=0;j<count;j+=3) {
+            int a=2*tri[j],b=2*tri[j+1],c=2*tri[j+2];
+            float x=v[a], y=v[a+1], bx=v[b]-x, by=v[b+1]-y, cx=v[c]-x, cy=v[c+1]-y;
+            float det=bx*cy-by*cx;
+            if (fabsf(det)<1e-5f) continue;
+            int left=fmaxf(0,floorf(fminf(x,fminf(v[b],v[c]))));
+            int top=fmaxf(0,floorf(fminf(y,fminf(v[b+1],v[c+1]))));
+            int right=fminf(size,ceilf(fmaxf(x,fmaxf(v[b],v[c]))));
+            int bottom=fminf(size,ceilf(fmaxf(y,fmaxf(v[b+1],v[c+1]))));
+            for (int iy=top;iy<bottom;iy++) for(int ix=left;ix<right;ix++) {
+                float dx=ix+.5f-x, dy=iy+.5f-y;
+                float wb=(dx*cy-dy*cx)/det, wc=(bx*dy-by*dx)/det, wa=1-wb-wc;
+                if(wa<0 || wb<0 || wc<0) continue;
+                int u=fminf(tw-1,fmaxf(0,tw*(wa*uv[a]+wb*uv[b]+wc*uv[c])));
+                int t=fminf(th-1,fmaxf(0,th*(wa*uv[a+1]+wb*uv[b+1]+wc*uv[c+1])));
+                const unsigned char *p=tex+4*(t*tw+u);
+                unsigned char *q=dst+4*(iy*size+ix);
+                float alpha=slot->color.a*(s >= slots ? front : 1.f), inv=1-p[3]*alpha/255.f;
+                q[0]=fminf(255,p[0]*alpha*slot->color.r+q[0]*inv);
+                q[1]=fminf(255,p[1]*alpha*slot->color.g+q[1]*inv);
+                q[2]=fminf(255,p[2]*alpha*slot->color.b+q[2]*inv);
+                q[3]=p[3]*alpha+q[3]*inv;
+            }
+        }
+    }
+}
