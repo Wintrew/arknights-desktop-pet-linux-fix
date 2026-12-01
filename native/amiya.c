@@ -18,6 +18,8 @@ typedef struct {
     spBone *hand[2], *arm[2], *forearm[2];
     spSlot *glove[2], *shoe[2];
     spBone *waist, *lowerBack, *chest, *head;
+    spSlot **greetingOrder;
+    unsigned char *greetingLayer;
     spIkConstraint *ankleIK[2], *toeIK[2];
     int liftedSide;
     float greeting, lift, walkMix, leftSupport;
@@ -43,6 +45,8 @@ void model_close(Model *m) {
     if (m->s) spSkeleton_dispose(m->s);
     if (m->data) spSkeletonData_dispose(m->data);
     if (m->atlas) spAtlas_dispose(m->atlas);
+    free(m->greetingOrder);
+    free(m->greetingLayer);
     free(m->legGroup);
     free(m->facePart);
     free(m->vertices);
@@ -163,6 +167,19 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
     if (!m->vertices || !m->idle || !m->walk || !bind_legs(m, gait)) goto failed;
     m->head = spSkeleton_findBone(m->s, "F_Head");
     if (!m->head || !m->head->parent || !m->head->parent->parent) goto failed;
+    // Include sleeves, individual fingers and accessories parented to a hand.
+    // Cache layer membership by slot index; Spine may change the draw order.
+    m->greetingOrder = calloc(m->s->slotsCount, sizeof(*m->greetingOrder));
+    m->greetingLayer = calloc(m->s->slotsCount, sizeof(*m->greetingLayer));
+    if (!m->greetingOrder || !m->greetingLayer) goto failed;
+    for (int i = 0; i < m->s->slotsCount; ++i) {
+        spSlot *slot = m->s->slots[i];
+        for (spBone *b = slot->bone; b; b = b->parent) {
+            if (b == m->head) { m->greetingLayer[i] = 3; break; }
+            if (b == m->arm[0] || slot == m->glove[0]) { m->greetingLayer[i] = 1; break; }
+            if (b == m->arm[1] || slot == m->glove[1]) { m->greetingLayer[i] = 2; break; }
+        }
+    }
     m->chest = m->head->parent;
     m->lowerBack = m->chest->parent;
     spAnimationState_setAnimation(m->state, 0, m->walk, 1);
@@ -539,8 +556,8 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
         spSkeleton_updateWorldTransform(m->s);
         for (int i = 0; i < 2; i++) {
             float outward = m->arm[i]->worldX > m->arm[1-i]->worldX ? 1.f : -1.f;
-            aim_segment(m, m->arm[i], m->forearm[i], .92f*outward, .75f, greeting);
-            aim_segment(m, m->forearm[i], use_cuff(m, i) ? NULL : m->hand[i], .22f*outward, 1.f, greeting);
+            aim_segment(m, m->arm[i], m->forearm[i], outward, outward > 0 ? .48f : .78f, greeting);
+            aim_segment(m, m->forearm[i], use_cuff(m, i) ? NULL : m->hand[i], outward > 0 ? .72f : -.22f, 1.f, greeting);
         }
     }
     m->liftedSide = side;
@@ -570,6 +587,27 @@ static int lifted_slot(Model *m, spSlot *slot, int side) {
     return 0;
 }
 
+static spSlot **greeting_order(Model *m, int farSide) {
+    spSlot **order = m->s->drawOrder;
+    int slots = m->s->slotsCount, head = 0;
+    while (head < slots) {
+        spSlot *slot = order[head];
+        if (m->greetingLayer[slot->data->index] == 3 && slot->attachment && slot->color.a > 0.f) break;
+        ++head;
+    }
+    // Leave the background intact. Move only the forward arm's later slots
+    // just behind the head, preserving the order of the parts within each layer.
+    memcpy(m->greetingOrder, order, head * sizeof(*order));
+    int write = head;
+    for (int armPass = 1; armPass >= 0; --armPass) {
+        for (int i = head; i < slots; ++i) {
+            int isFarArm = m->greetingLayer[order[i]->data->index] == 1 + farSide;
+            if (isFarArm == armPass) m->greetingOrder[write++] = order[i];
+        }
+    }
+    return m->greetingOrder;
+}
+
 // Composite atlas triangles directly into Qt's premultiplied RGBA framebuffer.
 void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex,
                 int tw, int th, float scale, float ox, float oy) {
@@ -577,11 +615,18 @@ void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex
     int slots = m->s->slotsCount;
     // The base rig draws the face over the hands. Bring the raised glove and
     // sleeve forward gradually so the contact stays visible as the arm lifts.
+    // The unmirrored model faces +X. Qt mirrors the final composite as a unit.
+    int farSide = m->arm[1]->worldX > m->arm[0]->worldX ? 1 : 0;
+    int greeting = m->greeting > .001f && m->greeting > m->lift;
+    spSlot **order = greeting ? greeting_order(m, farSide) : m->s->drawOrder;
     float front = fminf(1, fmaxf(0, (fmaxf(m->lift, m->greeting)-.30f)/.65f));
     for (int s=0; s<(front > 0 ? 2*slots : slots); ++s) {
-        spSlot *slot=m->s->drawOrder[s % slots];
-        if (s >= slots && !lifted_slot(m, slot, m->liftedSide) &&
-            !(m->greeting > .30f && lifted_slot(m, slot, 1-m->liftedSide))) continue;
+        spSlot *slot = order[s % slots];
+        if (s >= slots) {
+            int foreground = greeting ? m->greetingLayer[slot->data->index] == 2-farSide
+                                      : lifted_slot(m, slot, m->liftedSide);
+            if (!foreground) continue;
+        }
         const float *uv; const unsigned short *tri; int count;
         float *v=m->vertices;
         int n=geometry(slot,v,&uv,&tri,&count);
