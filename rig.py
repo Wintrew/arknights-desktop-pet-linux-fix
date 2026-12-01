@@ -93,8 +93,17 @@ class Rig:
             self.size, self.base = 1024, QPointF(512, 800)
             self.full_scale = min(1.15, 425 / layout[1], 450 / layout[0])
         self.set_scale(factor)
-        self.frame = QImage(self.size, self.size, QImage.Format_RGBA8888_Premultiplied)
+        self.frame = QImage()
+        self.set_render_density(DENSITY)
+
+    def set_render_density(self, device_ratio):
+        # Keep at least two samples per logical pixel even on low-DPI screens.
+        pixels = round(self.size * max(DENSITY, device_ratio) / DENSITY)
+        if self.frame.width() == pixels:
+            return False
+        self.frame = QImage(pixels, pixels, QImage.Format_RGBA8888_Premultiplied)
         self.pixels = ct.addressof(ct.c_ubyte.from_buffer(self.frame.bits()))
+        return True
 
     def set_scale(self, factor):
         self.scale = self.full_scale * factor
@@ -106,8 +115,10 @@ class Rig:
         self.draw()
 
     def draw(self):
-        self.api.model_draw(self.handle, self.pixels, self.size, self.texture, self.width, self.height,
-                            self.scale, self.base.x(), self.base.y())
+        pixels = self.frame.width()
+        multiplier = pixels / self.size
+        self.api.model_draw(self.handle, self.pixels, pixels, self.texture, self.width, self.height,
+                            self.scale*multiplier, self.base.x()*multiplier, self.base.y()*multiplier)
 
     def flip_center(self):
         xy = (ct.c_float * 2)()

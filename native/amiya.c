@@ -682,15 +682,28 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
             float dx=ix+.5f-x, dy=iy+.5f-y;
             float wb=(dx*cy-dy*cx)/det, wc=(bx*dy-by*dx)/det, wa=1-wb-wc;
             if(wa<0 || wb<0 || wc<0) continue;
-            int u=fminf(tw-1,fmaxf(0,tw*(wa*uv[a]+wb*uv[b]+wc*uv[c])));
-            int t=fminf(th-1,fmaxf(0,th*(wa*uv[a+1]+wb*uv[b+1]+wc*uv[c+1])));
-            const unsigned char *p=tex+4*(t*tw+u);
+            // The atlases specify linear filtering. UVs address texel edges;
+            // interpolate around the texel centers in premultiplied RGBA.
+            float u = tw*(wa*uv[a]+wb*uv[b]+wc*uv[c]) - .5f;
+            float t = th*(wa*uv[a+1]+wb*uv[b+1]+wc*uv[c+1]) - .5f;
+            u = fminf(tw-1, fmaxf(0, u));
+            t = fminf(th-1, fmaxf(0, t));
+            int u0 = (int)u, t0 = (int)t;
+            int u1 = u0 + (u0 < tw-1), t1 = t0 + (t0 < th-1);
+            const unsigned char *top0 = tex+4*(t0*tw+u0), *top1 = tex+4*(t0*tw+u1);
+            const unsigned char *bot0 = tex+4*(t1*tw+u0), *bot1 = tex+4*(t1*tw+u1);
+            float fu = u-u0, ft = t-t0, color[4];
+            for (int k=0; k<4; ++k) {
+                float upper = top0[k]+fu*(top1[k]-top0[k]);
+                float lower = bot0[k]+fu*(bot1[k]-bot0[k]);
+                color[k] = upper+ft*(lower-upper);
+            }
             unsigned char *q=dst+4*(iy*size+ix);
-            float alpha=slot->color.a*opacity, inv=1-p[3]*alpha/255.f;
-            q[0]=fminf(255,p[0]*alpha*slot->color.r+q[0]*inv);
-            q[1]=fminf(255,p[1]*alpha*slot->color.g+q[1]*inv);
-            q[2]=fminf(255,p[2]*alpha*slot->color.b+q[2]*inv);
-            q[3]=p[3]*alpha+q[3]*inv;
+            float alpha=slot->color.a*opacity, inv=1-color[3]*alpha/255.f;
+            q[0]=fminf(255,color[0]*alpha*slot->color.r+q[0]*inv);
+            q[1]=fminf(255,color[1]*alpha*slot->color.g+q[1]*inv);
+            q[2]=fminf(255,color[2]*alpha*slot->color.b+q[2]*inv);
+            q[3]=color[3]*alpha+q[3]*inv;
         }
     }
 }

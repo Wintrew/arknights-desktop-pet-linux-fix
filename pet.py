@@ -90,7 +90,7 @@ class Amiya(QWidget):
         self.angle = self.spin = self.weight = self.grip_speed = 0.
         self.velocity = QPointF()
         self.last_cursor = self.grip_offset = QPointF()
-        self.frame = QImage(self.size(), QImage.Format_ARGB32_Premultiplied)
+        self.frame = QImage()
         self.redraw()
         self.last_time = time.monotonic()
         self.timer = QTimer(self)
@@ -152,6 +152,13 @@ class Amiya(QWidget):
         corner = (self.root - self.window_anchor).toPoint()
         self.move(corner)
         self.origin = self.root - QPointF(corner)
+        ratio = self.devicePixelRatioF()
+        physical_size = self.size() * ratio
+        if self.frame.size() != physical_size or self.frame.devicePixelRatio() != ratio:
+            self.frame = QImage(physical_size, QImage.Format_ARGB32_Premultiplied)
+            self.frame.setDevicePixelRatio(ratio)
+        if self.rig.set_render_density(ratio):
+            self.rig.draw()
         self.frame.fill(Qt.transparent)
         painter = QPainter(self.frame)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -175,7 +182,10 @@ class Amiya(QWidget):
                 painter.drawEllipse(rect)
         painter.end()
         # Shape the native input region to the character, including on X11.
-        mask = self.frame.createAlphaMask(Qt.ThresholdDither)
+        # Window masks use logical pixels. Downsample only the hit-test image.
+        hit_image = self.frame.scaled(self.size()) if ratio != 1. else self.frame
+        mask = hit_image.createAlphaMask(Qt.ThresholdDither)
+        mask.setDevicePixelRatio(1.)
         self.body_region = QRegion(QBitmap.fromImage(mask)) | handles
         if refresh_hover_area and self.mode == "hover":
             self.hover_area = self.body_region
