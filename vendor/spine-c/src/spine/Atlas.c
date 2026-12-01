@@ -249,7 +249,7 @@ spAtlas* spAtlas_create(const char* begin, int length, const char* dir, void* re
 				region->degrees = 0;
 			else
 				region->degrees = toInt(&str);
-			region->rotate = region->degrees == 90;
+			region->rotate = region->degrees == 90 || region->degrees == 270;
 
 			if (readTuple(&begin, end, tuple) != 2) return abortAtlas(self);
 			region->x = toInt(tuple);

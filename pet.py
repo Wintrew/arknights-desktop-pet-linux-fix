@@ -282,8 +282,7 @@ class Amiya(QWidget):
         painter.setTransform(self.basis(), True)
         painter.drawImage(QRectF(-self.rig.base.x()/DENSITY, -self.rig.base.y()/DENSITY,
                                  self.rig.size/DENSITY, self.rig.size/DENSITY), self.rig.frame)
-        # Cocoa hit-tests composited pixels. Give the expanded targets a tiny
-        # alpha as well as including them in the native window's input mask.
+        # Keep expanded grips hittable on per-pixel transparent windows.
         handles = QRegion()
         if self.mode not in ("held", "flip"):
             painter.resetTransform()
@@ -296,8 +295,7 @@ class Amiya(QWidget):
                 handles |= QRegion(rect, QRegion.Ellipse)
                 painter.drawEllipse(rect)
         painter.end()
-        # Shape the native input region to the character, including on X11.
-        # Window masks use logical pixels. Downsample only the hit-test image.
+        # Classify hover and grip areas in logical coordinates.
         hit_image = self.frame.scaled(self.size()) if ratio != 1. else self.frame
         mask = hit_image.createAlphaMask(Qt.ThresholdDither)
         mask.setDevicePixelRatio(1.)
@@ -310,7 +308,11 @@ class Amiya(QWidget):
             cx = clamp(self.origin.x(), area.left()+width/2, area.right()-width/2)
             top = max(1, area.top()+1, self.body_region.boundingRect().top()-25)
             self.name_rect = QRect(round(cx-width/2), top, width, 22)
-        self.setMask(self.body_region | QRegion(self.name_rect) | self.layout_media())
+        self.input_region = self.body_region | QRegion(self.name_rect) | self.layout_media()
+        # Layered Windows windows and transparent Cocoa windows use per-pixel
+        # alpha. A native 1-bit window mask would also clip visible pixels.
+        if sys.platform not in ("darwin", "win32"):
+            self.setMask(self.input_region)
         self.update()
 
     def activate_media(self, index):
@@ -346,7 +348,10 @@ class Amiya(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
+        # Replace the previous frame, including pixels that became transparent.
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.drawImage(0, 0, self.frame)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         if self.owner:
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(Qt.NoPen)
@@ -418,7 +423,7 @@ class Amiya(QWidget):
         if self.mode not in ("walk", "hover"):
             return
         local = self.mapFromGlobal(cursor.toPoint())
-        over_body = self.mask().contains(local)
+        over_body = self.input_region.contains(local)
         if self.mode == "walk":
             if not (over_body or self.menu_open):
                 return

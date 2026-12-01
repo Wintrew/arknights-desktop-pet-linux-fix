@@ -46,6 +46,7 @@ def load_library():
     ptr, f, i = ct.c_void_p, ct.c_float, ct.c_int
     for name, result, args in [
         ("model_open", ptr, [ct.c_char_p, i, ct.c_char_p, i, ct.POINTER(ct.c_char_p), ct.POINTER(f), i]),
+        ("model_prepare_atlas", None, [ptr, i]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
         ("model_walk_speed", f, [ptr]),
@@ -73,8 +74,9 @@ class Rig:
         texture = QImage(str(asset.with_suffix(".png"))).convertToFormat(QImage.Format_RGBA8888)
         if texture.isNull():
             raise RuntimeError(f"无法读取{name}的贴图")
-        self.texture = bytes(texture.constBits())
         self.width, self.height = texture.width(), texture.height()
+        self.api.model_prepare_atlas(ct.addressof(ct.c_ubyte.from_buffer(texture.bits())), self.width*self.height)
+        self.texture = bytes(texture.constBits())
         bindings = None
         if profile.left:
             names = (profile.walk, profile.idle, *profile.left, *profile.right)

@@ -157,8 +157,8 @@ void spMeshAttachment_updateUVs (spMeshAttachment* self) {
 		return;
 	}
 	case 270: {
-		float textureHeight = self->regionHeight / (self->regionV2 - self->regionV);
-		float textureWidth = self->regionWidth / (self->regionU2 - self->regionU);
+		float textureHeight = self->regionWidth / (self->regionV2 - self->regionV);
+		float textureWidth = self->regionHeight / (self->regionU2 - self->regionU);
 		u -= self->regionOffsetY / textureWidth;
 		v -= self->regionOffsetX / textureHeight;
 		width = self->regionOriginalHeight / textureWidth;

@@ -716,6 +716,23 @@ static inline uint32_t texel(const unsigned char *p) {
     return rgba;
 }
 
+// The supplied atlases already contain premultiplied color. A few
+// compressed edge texels exceed their alpha; repair only those channels.
+void model_prepare_atlas(unsigned char *rgba, int pixels) {
+    for (int i=0; i<pixels; i++, rgba+=4) {
+        if (rgba[0] > rgba[3]) rgba[0] = rgba[3];
+        if (rgba[1] > rgba[3]) rgba[1] = rgba[3];
+        if (rgba[2] > rgba[3]) rgba[2] = rgba[3];
+    }
+}
+
+typedef struct { int left, top, right, bottom; } AtlasBounds;
+
+static inline uint32_t border_texel(const unsigned char *texture, int stride, AtlasBounds tile, int x, int y) {
+    if (x < tile.left || y < tile.top || x >= tile.right || y >= tile.bottom) return 0;
+    return texel(texture + 4*(y*stride+x));
+}
+
 static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity,
                       unsigned char *dst, int size, const unsigned char *tex, int tw, int th,
                       float scale, float ox, float oy) {
@@ -723,6 +740,11 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
     float *v = m->vertices;
     int n = geometry(slot, v, &uv, &tri, &count);
     if (!n || slot->color.a <= 0.f) return;
+    spAtlasRegion *region = slot->attachment->type == SP_ATTACHMENT_REGION ?
+        ((spRegionAttachment*)slot->attachment)->rendererObject : ((spMeshAttachment*)slot->attachment)->rendererObject;
+    AtlasBounds tile = {region->x, region->y, region->x + (region->rotate ? region->height : region->width),
+                        region->y + (region->rotate ? region->width : region->height)};
+    if (tile.left < 0 || tile.top < 0 || tile.right > tw || tile.bottom > th) return;
     if (slot == m->amiyaMouth && m->face >= 4 && n == 8) {
         // Keep the small upturned mouth legible at desktop-pet sizes.
         float cx = (v[0]+v[4])*.5f, cy = (v[1]+v[5])*.5f;
@@ -764,21 +786,31 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
             for (int e=0; e<3; e++) {
                 int j0=edges[e], j1=edges[e+1];
                 float y0=v[j0+1], y1=v[j1+1];
-                if (y0 == y1 || row < fminf(y0,y1) || row > fmaxf(y0,y1)) continue;
+                // Traverse shared edges in the same direction. Top/left
+                // are inclusive, bottom/right exclusive, including on seams.
+                if (y1 < y0) { int tmp=j0; j0=j1; j1=tmp; y0=v[j0+1]; y1=v[j1+1]; }
+                if (row < y0 || row >= y1) continue;
                 float cross = v[j0] + (row-y0)*(v[j1]-v[j0])/(y1-y0);
                 lo=fminf(lo,cross); hi=fmaxf(hi,cross);
             }
-            int first = fmaxf(left, ceilf(lo-.5f)), last = fminf(right-1, floorf(hi-.5f));
+            int first = fmaxf(left, ceilf(lo-.5f)), last = fminf(right-1, ceilf(hi-.5f)-1);
             float rowU = tw*uv[a] - .5f + (row-y)*duY;
             float rowV = th*uv[a+1] - .5f + (row-y)*dvY;
             for (int ix=first; ix<=last; ix++) {
                 float dx = ix+.5f-x;
-                float u = fminf(tw-1, fmaxf(0.f, rowU + dx*du));
-                float t = fminf(th-1, fmaxf(0.f, rowV + dx*dv));
-                int u0=(int)u, t0=(int)t;
-                const unsigned char *p = tex + 4*(t0*tw+u0);
-                int nextX = u0 < tw-1 ? 4 : 0, nextY = t0 < th-1 ? 4*tw : 0;
-                uint32_t tl=texel(p), tr=texel(p+nextX), bl=texel(p+nextY), br=texel(p+nextY+nextX);
+                float u = rowU + dx*du, t = rowV + dx*dv;
+                if (u <= tile.left-1 || t <= tile.top-1 || u >= tile.right || t >= tile.bottom) continue;
+                int u0=(int)floorf(u), t0=(int)floorf(t);
+                uint32_t tl, tr, bl, br;
+                if (u0 >= tile.left && t0 >= tile.top && u0+1 < tile.right && t0+1 < tile.bottom) {
+                    const unsigned char *p = tex + 4*(t0*tw+u0);
+                    tl=texel(p); tr=texel(p+4); bl=texel(p+4*tw); br=texel(p+4*tw+4);
+                } else {
+                    // Spine mesh UVs can extend into a trimmed transparent
+                    // margin. Filter it as transparent black on all four taps.
+                    tl=border_texel(tex,tw,tile,u0,t0); tr=border_texel(tex,tw,tile,u0+1,t0);
+                    bl=border_texel(tex,tw,tile,u0,t0+1); br=border_texel(tex,tw,tile,u0+1,t0+1);
+                }
                 if (!(tl | tr | bl | br)) continue;
                 unsigned fu=(unsigned)((u-u0)*256.f+.5f), ft=(unsigned)((t-t0)*256.f+.5f);
                 uint32_t color = lerp_rgba(lerp_rgba(tl,tr,fu), lerp_rgba(bl,br,fu), ft);

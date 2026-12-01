@@ -43,7 +43,10 @@ spAttachment* _spAtlasAttachmentLoader_createAttachment (spAttachmentLoader* loa
 		}
 		attachment = spRegionAttachment_create(name);
 		attachment->rendererObject = region;
-		spRegionAttachment_setUVs(attachment, region->u, region->v, region->u2, region->v2, region->rotate);
+		if (region->degrees == 180 || region->degrees == 270)
+			spRegionAttachment_setUVs(attachment, region->u2, region->v2, region->u, region->v, region->rotate);
+		else
+			spRegionAttachment_setUVs(attachment, region->u, region->v, region->u2, region->v2, region->rotate);
 		attachment->regionOffsetX = region->offsetX;
 		attachment->regionOffsetY = region->offsetY;
 		attachment->regionWidth = region->width;
