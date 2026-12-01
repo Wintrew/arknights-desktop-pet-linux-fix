@@ -1,0 +1,40 @@
+# 明日方舟桌宠
+
+七位角色会沿桌面下沿行走。把鼠标停在角色身上可以切换角色，用鼠标拉住手掌可以把她提起来。
+
+## 安装 macOS 版
+
+从 [GitHub Releases](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。应用自带七套模型、Python、Qt 和 Spine 运行时，安装后可离线使用。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
+
+## 从源码运行
+
+双击 macOS 的 `启动阿米娅.command`。首次启动需要 Python 3.10+、C 编译器（macOS 可用 Xcode Command Line Tools）和网络来安装 PySide6。脚本在项目内创建虚拟环境，首次运行或 C 源码更改后编译 Spine 模块。之后可以离线运行。
+
+- 鼠标移到角色身上，她会停下待机。停留约半秒，旁边会弹出「切换角色」。选择角色后，移开鼠标即可恢复行走。右键菜单也可以切换。
+- 可选阿米娅、克丽斯腾、缪尔赛思、塞雷娅、淬羽赫默、新约能天使和霍尔海雅。克丽斯腾使用战斗模型的 `Move_A` 和 `Idle_A`，其他角色使用默认服装的基建行走和待机动画。
+- 指针进入手掌周围 32 个逻辑像素时会变成手形。按住左键提起任意一只手，左右拖动或突然停下，可以看到身体摆动并逐渐稳定。
+- 松手会保留拖动速度，角色落回桌面下沿后恢复行走。切换到其他普通窗口后桌宠仍保持置顶。右键打开「表情」，可选择随互动变化、微笑、紧张或闭眼，也可以从右键菜单退出。
+
+## 动画实现
+
+Qt 6 提供透明置顶窗口、鼠标事件与桌面坐标。每帧由 Spine 3.8 采样骨骼、插槽和蒙皮网格，原生模块按模型绘制顺序将图集纹理合成到 Qt 图像。
+
+提起时会冻结行走轨道的最后一个姿势，并过渡到待机。肩、肘逐渐伸直，桌宠根据当前手掌坐标跟随鼠标，拖动加速度驱动身体摆动。克丽斯腾的左手在袖内，使用可见袖口作为抓取点。每套模型单独绑定骨骼和插槽。七套步态分别校准了步幅、支撑相、左右鞋底接触点和地面高度。新约能天使使用完整的原版蹦跳步，用短暂踩实地面的两段动作匹配桌面移动速度。其余角色承重时由髋膝 IK 抵消身体前进的位移，换脚时渐进交接。缪尔赛思的鞋底单独跟踪，霍尔海雅按一个动画循环内的两轮步态处理。
+
+## 构建 macOS 发布包
+
+在安装了 Xcode Command Line Tools 的 Mac 上，使用 python.org 的通用版 Python 3.12 创建 `.venv`。以下命令在仓库根目录执行，产物位于 `dist/`。
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install PySide6-Essentials==6.12.1 pyinstaller==6.22.3
+./packaging/build-macos.sh
+```
+
+## 素材和运行时
+
+角色素材、Spine Runtimes 和发行包中的第三方库各有相应许可。使用前请阅读[第三方声明](THIRD_PARTY.md)。
+
+图集、纹理和骨骼文件来自 Ark-Models 的[干员基建模型](https://github.com/isHarryh/Ark-Models/tree/main/models)与[克丽斯腾战斗模型](https://github.com/isHarryh/Ark-Models/tree/main/models_enemies/1543_cstlrs)。角色素材版权归上海鹰角网络有限公司所有，上游注明仅限非商业使用。
+
+项目使用 [Esoteric Software 的 spine-c 3.8](https://github.com/EsotericSoftware/spine-runtimes/tree/3.8/spine-c)。运行时的使用与分发条件见 [随附许可证](vendor/spine-c/LICENSE)。
