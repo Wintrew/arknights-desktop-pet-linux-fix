@@ -283,6 +283,20 @@ void model_palm(Model *m, int side, float *out) {
     out[0] /= n/2; out[1] /= n/2;
 }
 
+enum Grip { HAND, CHEST, LEG };
+
+void model_grip(Model *m, int grip, int side, float *out) {
+    if (grip == HAND) {
+        model_palm(m, side, out);
+        return;
+    }
+    spBone *a = grip == CHEST ? m->chest : m->shin[side];
+    spBone *b = grip == CHEST ? m->head : m->ankle[side];
+    float t = grip == CHEST ? .45f : .72f;
+    out[0] = a->worldX + (b->worldX-a->worldX)*t;
+    out[1] = a->worldY + (b->worldY-a->worldY)*t;
+}
+
 // Rotate a joint until its child points along the suspension line. Working
 // in parent space also handles the rig's nonuniform and reflected transforms.
 static void aim_segment(Model *m, spBone *joint, spBone *child, float dx, float dy, float weight) {
@@ -544,7 +558,7 @@ typedef struct {
     float fold, thigh, shin, arm, forearm, reach;
 } FlipPose;
 
-static void pose_flip_trunk(Model *m, const FlipPose *p) {
+static void pose_trunk(Model *m, const FlipPose *p) {
     bend_joint(m->lowerBack, -.49f*p->fold);
     bend_joint(m->chest, -.37f*p->fold);
     bend_joint(m->head, -.14f*p->fold);
@@ -571,33 +585,38 @@ void model_flip_center(Model *m, float *out) {
 }
 
 void model_step(Model *m, float dt, int side, float weight, float lean,
-                float air, float lag, float impact, int face, const FlipPose *flip, float greeting) {
+                float air, float lag, float impact, int face, const FlipPose *flip, float greeting, int grip) {
     spSkeleton_setToSetupPose(m->s);
     spAnimationState_update(m->state, dt);
     spAnimationState_apply(m->state, m->s);
     spSkeleton_updateWorldTransform(m->s);
+    float handLift = grip == HAND ? weight : 0.f;
     if (m->variant) {
         if (weight > .001f || air > .001f || impact > .001f)
-            pose_variant(m, side, weight, air, lag, impact);
+            pose_variant(m, side, handLift, air, lag, impact);
         m->face = face;
     } else {
         pose_legs(m, air, lag, impact, side);
         pose_face(m, face);
     }
     m->greeting = greeting;
-    if (greeting > .001f) {
-        // Free both arms from any authored idle IK before posing the elbows.
+    float freeArms = greeting;
+    if (grip != HAND) freeArms = fmaxf(freeArms, fmaxf(weight, flip ? flip->reach : 0.f));
+    if (freeArms > .001f) {
+        // Procedural arm directions need both elbows free of idle constraints.
         for (int i = 0; i < m->s->ikConstraintsCount; i++) {
             spIkConstraint *ik = m->s->ikConstraints[i];
             for (int j = 0; j < ik->bonesCount; j++) {
                 spBone *b = ik->bones[j];
                 if (b == m->arm[0] || b == m->arm[1] || b == m->forearm[0] || b == m->forearm[1]) {
-                    ik->mix *= 1.f - greeting;
+                    ik->mix *= 1.f - freeArms;
                     break;
                 }
             }
         }
         spSkeleton_updateWorldTransform(m->s);
+    }
+    if (greeting > .001f) {
         for (int i = 0; i < 2; i++) {
             float outward = m->arm[i]->worldX > m->arm[1-i]->worldX ? 1.f : -1.f;
             aim_segment(m, m->arm[i], m->forearm[i], outward, outward > 0 ? .48f : .78f, greeting);
@@ -605,16 +624,35 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
         }
     }
     m->liftedSide = side;
-    m->lift = weight;
-    if (weight > .001f) {
+    m->lift = handLift;
+    if (handLift > .001f) {
         spBone *arm = m->arm[side], *elbow = m->forearm[side];
         float outward = arm->worldX > m->arm[1-side]->worldX ? 1 : -1;
         float dx = outward * .56f + lean * .22f;
         aim_segment(m, arm, elbow, dx, 1.f, weight);
         aim_segment(m, elbow, use_cuff(m, side) ? NULL : m->hand[side], dx, 1.f, weight);
     }
-    if (flip) pose_flip_trunk(m, flip);
+    if (grip != HAND && weight > .001f) {
+        // In model space gravity turns with the window as the body tips over.
+        float arm = grip == CHEST ? 10.f + lag*12.f : lean*57.29578f;
+        FlipPose hang = {(grip == CHEST ? 25.f : 10.f)*weight, 0, 0,
+                         arm, arm + (grip == CHEST ? 34.f : 14.f), weight*.90f};
+        pose_trunk(m, &hang);
+    }
+    if (flip) pose_trunk(m, flip);
     settle_walk_feet(m);
+    if (grip != HAND && weight > .001f) {
+        for (int i = 0; i < 2; i++) {
+            float thigh = (i ? 34.f : 22.f) + lag*11.f;
+            float shin = (i ? -40.f : -28.f) + lag*14.f;
+            if (grip == LEG && i == side) {
+                spBone *hip = m->thigh[i], *knee = m->shin[i], *ankle = m->ankle[i];
+                thigh = turn_toward(knee->worldX-hip->worldX, knee->worldY-hip->worldY, .04f, -1.f);
+                shin = turn_toward(ankle->worldX-knee->worldX, ankle->worldY-knee->worldY, .08f, -1.f);
+            }
+            rotate_leg(m, i, thigh*weight, shin*weight, .34f*shin*weight);
+        }
+    }
     if (flip) {
         for (int i = 0; i < 2; i++)
             rotate_leg(m, i, flip->thigh, flip->shin, .22f*flip->shin);

@@ -7,7 +7,7 @@ from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPaint
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
 from media_controls import MEDIA_LABELS, MediaButton, send_media
-from rig import DENSITY, Rig
+from rig import CHEST, DENSITY, HAND, LEG, Rig
 from roster import ROSTER
 
 
@@ -52,6 +52,38 @@ def sample_flip(elapsed):
     return FLIP_POSES[-1][2], 360.
 
 
+def smooth(t):
+    t = clamp(t, 0., 1.)
+    return t*t*(3.-2.*t)
+
+
+# Grounded recovery, sampled from first contact through standing. Each key
+# gives trunk flexion, hip/knee turns, and upper/lower arm reach in degrees.
+CHEST_RECOVERY = (
+    (0.,  (0, 0, 0, 0, 0, 0.)),
+    (.17, (35, 46, -36, 40, 64, .82)),
+    (.45, (13, 18, -12, 27, 35, .52)),
+    (.67, (0, 0, 0, 0, 0, 0.)),
+)
+LEG_RECOVERY = (
+    (0.,  (0, 0, 0, 0, 0, 0.)),
+    (.20, (52, 64, -43, 58, 72, .90)),
+    (.50, (43, 71, -53, 29, 18, .97)),
+    (.75, (24, 32, -27, 14, 24, .75)),
+    (1.,  (0, 0, 0, 0, 0, 0.)),
+)
+
+
+def recovery_pose(keys, elapsed, contact):
+    for (start, a), (end, b) in zip(keys, keys[1:]):
+        if start == 0.:
+            a = contact
+        if elapsed < end:
+            t = smooth((elapsed-start)/(end-start))
+            return tuple(x+(y-x)*t for x, y in zip(a, b))
+    return keys[-1][1]
+
+
 SIZE_OPTIONS = {"大": 100, "中": 80, "小": 60}
 
 
@@ -84,6 +116,9 @@ class Amiya(QWidget):
         self.root = QPointF(area.center().x(), area.bottom() - 6)
         self.mode = "walk"
         self.side, self.facing = 1, 1
+        self.grip = HAND
+        self.turn_sign = 1
+        self.fall_time = self.touch_angle = 0.
         self.air = self.leg_lag = self.leg_rate = 0.
         self.land_time = self.land_strength = self.startle = 0.
         self.face_override = None
@@ -98,10 +133,6 @@ class Amiya(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
 
-    @property
-    def grip_radius(self):
-        return round(32*self.size_percent/100)
-
     def set_character_size(self, percent):
         if percent not in SIZE_OPTIONS.values() or percent == self.size_percent:
             return
@@ -112,7 +143,7 @@ class Amiya(QWidget):
         screen = QApplication.screenAt(self.root.toPoint()) or self.screen()
         floor = screen.availableGeometry().bottom() - 6
         if self.mode == "held":
-            self.root = QPointF(QCursor.pos()) + self.grip_offset - self.hand_offset(self.side)
+            self.place_held(QPointF(QCursor.pos()) + self.grip_offset, floor)
         elif self.mode == "flip":
             anchor = QPointF(self.flip_start.x(), floor)
             self.root = anchor + (self.root - anchor)*ratio
@@ -122,7 +153,7 @@ class Amiya(QWidget):
                 self.flip_landing_foot_x = anchor.x() + (self.flip_landing_foot_x-anchor.x())*ratio
             self.flip_pivot = self.rig.flip_center()
         elif self.mode != "fall":
-            self.root.setY(floor + self.rig.support(self.angle*self.facing)[2])
+            self.root.setY(floor + self.ground_offset())
         self.redraw(refresh_hover_area=True)
         self.settings.setValue("sizePercent", percent)
 
@@ -138,18 +169,75 @@ class Amiya(QWidget):
         transform.scale(self.facing, 1)
         return transform
 
-    def hand_offset(self, side):
-        return self.basis().map(self.rig.palm(side))
+    def held_offset(self):
+        return self.basis().map(self.rig.grip_point(self.grip, self.side))
 
-    def nearest(self, local):
-        distances = []
-        for side in (1, 0):
-            delta = local - self.origin - self.hand_offset(side)
-            distances.append((math.hypot(delta.x(), delta.y()), side))
-        return min(distances)
+    def grip_targets(self):
+        basis = self.basis()
+        factor = self.size_percent/100
+        for kind, side, radius in ((CHEST, 0, 19), (LEG, 0, 18), (LEG, 1, 18),
+                                   (HAND, 0, 32), (HAND, 1, 32)):
+            center = self.origin + basis.map(self.rig.grip_point(kind, side))
+            yield kind, side, center, round(radius*factor)
+
+    def pick_grip(self, local):
+        candidates = []
+        for kind, side, center, radius in self.grip_targets():
+            delta = local-center
+            distance = math.hypot(delta.x(), delta.y())
+            if distance <= radius:
+                candidates.append((distance, kind, side))
+        if candidates:
+            _, kind, side = min(candidates)
+            return kind, side
+        return None
+
+    def ground_offset(self):
+        sole = self.rig.support(self.angle*self.facing)[2]
+        if self.grip != LEG or abs(self.angle) < .12:
+            return sole
+        # Find the lowest opaque pixel, including the head or shoulder when
+        # sideways. Work in logical pixels and disregard empty atlas margins.
+        body = self.silhouette()
+        bottom = self.basis().map(body).boundingRect().bottom()
+        return sole + (min(sole, -bottom)-sole)*smooth((abs(self.angle)-.12)/.40)
+
+    def silhouette(self):
+        size = self.rig.size // DENSITY
+        mask = self.rig.frame.scaled(size, size).createAlphaMask(Qt.ThresholdDither)
+        body = QRegion(QBitmap.fromImage(mask))
+        return body.translated(round(-self.rig.base.x()/DENSITY), round(-self.rig.base.y()/DENSITY))
+
+    def place_held(self, anchor, floor):
+        if self.grip == LEG and abs(self.angle) > .12:
+            # Roll on the silhouette until the mouse is high enough for the
+            # head to clear the floor. Keep the ankle pinned during contact.
+            body = self.silhouette()
+            ankle = self.rig.grip_point(LEG, self.side)
+
+            def bottom_at(angle):
+                transform = QTransform().rotate(math.degrees(angle)).scale(self.facing, 1.)
+                return anchor.y() - transform.map(ankle).y() + transform.map(body).boundingRect().bottom()
+
+            if bottom_at(self.angle) > floor + 1.:
+                lo, hi = 0., self.angle
+                for _ in range(8):
+                    mid = (lo+hi)*.5
+                    if bottom_at(mid) <= floor + 1.:
+                        lo = mid
+                    else:
+                        hi = mid
+                self.angle = lo
+                if self.spin*hi > 0.:
+                    self.spin = 0.
+        self.root = anchor - self.held_offset()
 
     def redraw(self, refresh_hover_area=False):
-        corner = (self.root - self.window_anchor).toPoint()
+        corner = self.root - self.window_anchor
+        if self.mode in ("held", "fall", "land"):
+            center = self.rig.flip_center()
+            corner += self.basis().map(center) - QPointF(self.facing*center.x(), center.y())
+        corner = corner.toPoint()
         self.move(corner)
         self.origin = self.root - QPointF(corner)
         ratio = self.devicePixelRatioF()
@@ -174,9 +262,8 @@ class Amiya(QWidget):
             painter.setCompositionMode(QPainter.CompositionMode_DestinationOver)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(0, 0, 0, 2))
-            for side in (0, 1):
-                center = (self.origin + self.hand_offset(side)).toPoint()
-                r = self.grip_radius
+            for _, _, point, r in self.grip_targets():
+                center = point.toPoint()
                 rect = QRect(center.x()-r, center.y()-r, 2*r+1, 2*r+1)
                 handles |= QRegion(rect, QRegion.Ellipse)
                 painter.drawEllipse(rect)
@@ -228,18 +315,23 @@ class Amiya(QWidget):
 
     def mouseMoveEvent(self, event):
         if self.mode not in ("held", "flip"):
-            close = self.nearest(event.position())[0] < self.grip_radius
+            close = self.pick_grip(event.position()) is not None
             self.setCursor(Qt.OpenHandCursor if close else Qt.ArrowCursor)
 
     def mousePressEvent(self, event):
         if event.button() != Qt.LeftButton or self.mode == "flip":
             return
-        distance, side = self.nearest(event.position())
-        if distance >= self.grip_radius:
+        target = self.pick_grip(event.position())
+        if target is None:
             return
-        self.side = side
+        self.grip, self.side = target
+        if self.grip == LEG:
+            lever = self.rig.flip_center() - self.rig.grip_point(LEG, self.side)
+            self.turn_sign = 1 if self.facing*lever.x() >= 0 else -1
+            if abs(self.angle) > .6:
+                self.turn_sign = math.copysign(1., self.angle)
         self.last_cursor = event.globalPosition()
-        self.grip_offset = self.root + self.hand_offset(side) - self.last_cursor
+        self.grip_offset = self.root + self.held_offset() - self.last_cursor
         self.velocity = QPointF()
         self.grip_speed = 0.
         if self.mode == "walk":
@@ -254,6 +346,8 @@ class Amiya(QWidget):
             self.releaseMouse()
             self.unsetCursor()
             self.mode = "fall"
+            self.release_angle = self.angle
+            self.fall_time = 0.
 
     def switch_role(self, name):
         if name != self.rig.name:
@@ -265,9 +359,11 @@ class Amiya(QWidget):
             if self.mode != "walk":
                 replacement.walk(False)
             replacement.step(0, self.side, self.weight, self.angle*self.facing,
-                             self.air, self.leg_lag, 0., self.face_override or 0)
+                             self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip)
             previous, self.rig = self.rig, replacement
             previous.close()
+            if self.mode == "held":
+                self.root = QPointF(QCursor.pos()) + self.grip_offset - self.held_offset()
             self.setWindowTitle(name)
             self.hands = self.hover_time = 0.
             self.redraw(refresh_hover_area=True)
@@ -391,7 +487,7 @@ class Amiya(QWidget):
         if held and abs(self.spin) > 2.8:
             self.startle = .28
         # A damped leg swing follows body rotation and horizontal pull with a delay.
-        target = (self.grip_speed / 750. + self.angle * .75) * self.facing if held else 0.
+        target = (self.grip_speed / 750. + math.sin(self.angle) * .75) * self.facing if held else 0.
         self.leg_rate += (42 * (clamp(target, -1., 1.) - self.leg_lag) - 6 * self.leg_rate) * dt
         self.leg_lag += self.leg_rate * dt
         air_target = 1. if held else .25 if self.mode == "fall" else 0.
@@ -401,7 +497,9 @@ class Amiya(QWidget):
             self.land_time += dt
             phase = min(1., self.land_time / .36)
             impact = self.land_strength * math.sin(math.pi * phase) * (1. - .4 * phase)
-            if phase >= 1.:
+            duration = (LEG_RECOVERY[-1][0] if self.grip == LEG else
+                        CHEST_RECOVERY[-1][0] if self.grip == CHEST else .36)
+            if self.land_time >= duration:
                 self.mode = "walk"
                 self.rig.walk(True)
         face = 0
@@ -412,6 +510,49 @@ class Amiya(QWidget):
         elif held or self.mode == "land":
             face = 1
         return impact, face if self.face_override is None else self.face_override
+
+    def advance_swing(self, dt, held):
+        previous_angle = self.angle
+        if self.grip == LEG and held:
+            lever = self.rig.flip_center() - self.rig.grip_point(LEG, self.side)
+            rest = math.atan2(lever.x()*self.facing, lever.y())
+            rest = self.turn_sign*math.pi + math.remainder(rest-self.turn_sign*math.pi, 2*math.pi)
+            self.spin += (23.*(rest-self.angle) - 6.8*self.spin)*dt
+        elif self.grip == LEG and self.mode == "fall":
+            rest = clamp(self.release_angle, -1.30, 1.30)
+            self.spin += (22.*(rest-self.angle) - 6.*self.spin)*dt
+        elif self.grip == LEG and self.mode == "land":
+            self.angle = self.touch_angle*(1.-smooth((self.land_time+dt)/.78))
+            self.spin = 0.
+        else:
+            rest = (.16 if self.side else -.16)*self.facing*self.weight if self.grip == HAND else 0.
+            displacement = self.angle-rest
+            torque = math.sin(displacement) if abs(displacement) < 1. else displacement
+            self.spin += (-32*torque - (3.6 if held else 7.)*self.spin)*dt
+        if not (self.grip == LEG and self.mode == "land"):
+            self.angle += self.spin*dt
+            if self.grip != LEG and abs(previous_angle) <= 1.:
+                self.angle = clamp(self.angle, -1., 1.)
+
+    def release_pose(self, dt):
+        if self.grip == HAND or self.mode not in ("fall", "land"):
+            return None
+        if self.mode == "fall":
+            self.fall_time += dt
+        reach = smooth(self.fall_time/.26)
+        if self.grip == LEG:
+            contact = (25*reach, 33*reach, -24*reach, 9., 4., .82*reach)
+            keys = LEG_RECOVERY
+        else:
+            contact = (7*reach, 10*reach, -6*reach, 26., 42., .38*reach)
+            keys = CHEST_RECOVERY
+        pose = recovery_pose(keys, self.land_time, contact) if self.mode == "land" else contact
+        if self.grip == LEG:
+            # Reach toward the floor throughout the fall and the sideways roll.
+            fold, hip, knee, arm, elbow, mix = pose
+            tilt = math.degrees(self.angle*self.facing)
+            return fold, hip, knee, arm+tilt, elbow+tilt, mix
+        return pose
 
     def tick(self):
         now = time.monotonic()
@@ -436,22 +577,32 @@ class Amiya(QWidget):
                               - self.velocity) * (1-math.exp(-14*dt))
             self.spin += (self.grip_speed-previous)/125.
             self.last_cursor = cursor
-        rest_angle = (0.16 if self.side else -0.16)*self.facing*self.weight
-        self.spin += (-32*math.sin(self.angle-rest_angle) - (3.6 if held else 7.)*self.spin)*dt
-        self.angle = clamp(self.angle + self.spin*dt, -1., 1.)
+        old_angle = self.angle
+        recovering = self.mode in ("fall", "land") and self.grip == LEG
+        old_center = self.basis().map(self.rig.flip_center()) if recovering else QPointF()
+        self.advance_swing(dt, held)
         impact, face = self.reaction(dt)
         greeting = self.mode == "hover" and not self.menu_open and self.hover_time < .66
         speed = dt / (.24 if greeting else .30)
         self.hands = clamp(self.hands + (speed if greeting else -speed), 0., 1.)
         reach = self.hands*self.hands*(3. - 2.*self.hands)
+        pose = self.release_pose(dt)
         self.rig.step(dt, self.side, self.weight, self.angle*self.facing,
-                      self.air, self.leg_lag, impact, face, hands=reach*(1.-self.weight))
-        ground_offset = self.rig.support(self.angle * self.facing)[2]
-        ground_y = floor + ground_offset
+                      self.air, self.leg_lag, impact, face, flip=pose,
+                      hands=reach*(1.-self.weight), grip=self.grip)
+        if recovering:
+            # In flight the center of mass carries its momentum. On contact
+            # it travels along the floor as the body rolls onto its feet.
+            self.root += old_center - self.basis().map(self.rig.flip_center())
+            if self.mode == "land":
+                radius = abs(old_center.y())*.6
+                self.root.setX(clamp(self.root.x() + (self.angle-old_angle)*radius,
+                                     area.left()+60, area.right()-60))
+        ground_y = floor + self.ground_offset() if not held else floor
         left, right = area.left()+60, area.right()-60
         if held:
             self.grip_offset *= math.exp(-12 * dt)
-            self.root = cursor + self.grip_offset - self.hand_offset(self.side)
+            self.place_held(cursor + self.grip_offset, floor)
         elif self.mode == "fall":
             self.velocity.setY(self.velocity.y()+1450*dt)
             self.root += self.velocity*dt
@@ -459,6 +610,7 @@ class Amiya(QWidget):
             if self.root.y() >= ground_y:
                 self.root.setY(ground_y)
                 self.land_strength = clamp(self.velocity.y() / 750., .25, 1.)
+                self.touch_angle = self.angle
                 self.land_time = 0.
                 self.mode = "land"
         elif self.mode in ("land", "hover"):
@@ -480,9 +632,11 @@ if __name__ == "__main__":
             try:
                 for walking in (True, False):
                     model.walk(walking)
-                    model.step(.3, 0, 0 if walking else 1, 0)
-                    if not any(model.frame.constBits()[3::4]):
-                        raise RuntimeError(f"{role} 渲染为空")
+                    grips = ((HAND, 0),) if walking else ((HAND, 0), (CHEST, 0), (LEG, 0), (LEG, 1))
+                    for grip, side in grips:
+                        model.step(.3, side, 0 if walking else 1, math.pi if grip == LEG else 0, grip=grip)
+                        if not any(model.frame.constBits()[3::4]):
+                            raise RuntimeError(f"{role} 渲染为空")
             finally:
                 model.close()
         sys.exit(0)

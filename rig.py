@@ -15,6 +15,7 @@ SIZE = 512
 BASE = QPointF(256, 456)
 SCALE = 0.94
 DENSITY = 2
+HAND, CHEST, LEG = range(3)
 
 
 def library_path():
@@ -49,10 +50,10 @@ def load_library():
         ("model_close", None, [ptr]),
         ("model_walk_speed", f, [ptr]),
         ("model_motion", None, [ptr, i]),
-        ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f]),
+        ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f, i]),
         ("model_flip_center", None, [ptr, ct.POINTER(f)]),
         ("model_support", None, [ptr, f, ct.POINTER(f)]),
-        ("model_palm", None, [ptr, i, ct.POINTER(f)]),
+        ("model_grip", None, [ptr, i, i, ct.POINTER(f)]),
         ("model_draw", None, [ptr, ptr, i, ptr, i, i, f, f, f]),
     ]:
         fn = getattr(api, name)
@@ -109,9 +110,9 @@ class Rig:
         self.scale = self.full_scale * factor
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0.):
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
-        self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands)
+        self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands, grip)
         self.draw()
 
     def draw(self):
@@ -132,8 +133,11 @@ class Rig:
         return feet[0] * scale, feet[1] * scale, feet[2] * scale, feet[3]
 
     def palm(self, side):
+        return self.grip_point(HAND, side)
+
+    def grip_point(self, grip, side):
         xy = (ct.c_float * 2)()
-        self.api.model_palm(self.handle, side, xy)
+        self.api.model_grip(self.handle, grip, side, xy)
         return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
 
     def walk(self, enabled):
