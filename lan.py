@@ -1,0 +1,295 @@
+"""Local IPv4 discovery and owner-controlled desktop pet visits."""
+from dataclasses import dataclass
+import json
+import random
+import time
+import uuid
+
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtNetwork import QAbstractSocket, QHostAddress, QNetworkInterface, QTcpServer, QTcpSocket, QUdpSocket
+
+from roster import ROSTER
+
+
+DISCOVERY_PORT = 45932
+PROTOCOL = "ark-desktop-pet/1"
+TIMEOUT = 9.
+MAX_FRAME = 1024
+
+
+def clean_name(value):
+    if not isinstance(value, str):
+        return ""
+    return "".join(c for c in value if c.isprintable()).strip()[:32].strip()
+
+
+def decode(data):
+    try:
+        value = json.loads(bytes(data).decode("utf-8"))
+    except (ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def node_id(value):
+    return isinstance(value, str) and len(value) == 32 and all(c in "0123456789abcdef" for c in value)
+
+
+@dataclass
+class Peer:
+    address: QHostAddress
+    port: int
+    seen: float
+
+
+class Link(QObject):
+    """One framed TCP connection represents one cancellable visit."""
+    packet = Signal(object, object)
+    ended = Signal(object)
+
+    def __init__(self, sock, parent):
+        super().__init__(parent)
+        self.sock = sock
+        sock.setParent(self)
+        sock.setReadBufferSize(MAX_FRAME * 4)
+        self.peer = ""
+        self.offer = None
+        self.live = self.closed = False
+        self.deadline = time.monotonic() + 5.
+        sock.readyRead.connect(self.read)
+        sock.disconnected.connect(self.close)
+        sock.errorOccurred.connect(self.close)
+
+    def send(self, kind, **values):
+        if not self.closed:
+            self.sock.write(encode(dict(type=kind, **values)) + b"\n")
+
+    def read(self):
+        while not self.closed and self.sock.canReadLine():
+            line = self.sock.readLine(MAX_FRAME + 1)
+            msg = decode(line) if line.endsWith(b"\n") else {}
+            if not isinstance(msg.get("type"), str):
+                self.close()
+                return
+            self.packet.emit(self, msg)
+        if not self.closed and self.sock.bytesAvailable() >= MAX_FRAME:
+            self.close()
+
+    def close(self, *_):
+        if not self.closed:
+            self.closed = True
+            self.sock.abort()
+            self.ended.emit(self)
+            self.deleteLater()
+
+
+class Roaming(QObject):
+    awayChanged = Signal(bool)
+    visitorArrived = Signal(object, dict)
+    visitorLeft = Signal(object)
+    visitorRenamed = Signal(object, str)
+
+    def __init__(self, name, parent=None):
+        super().__init__(parent)
+        self.name = name
+        self.identity = ""
+        self.peers = {}
+        self.incoming = set()
+        self.active = self.pending = None
+        self.return_direction = 0
+        self.networks = []
+        self.udp = QUdpSocket(self)
+        self.server = QTcpServer(self)
+        self.udp.readyRead.connect(self.discover)
+        self.server.newConnection.connect(self.accept)
+        self.timer = QTimer(self)
+        self.timer.setInterval(1800)
+        self.timer.timeout.connect(self.pulse)
+
+    def start(self, address=QHostAddress.AnyIPv4, discovery_port=DISCOVERY_PORT):
+        if self.identity:
+            return
+        flags = QUdpSocket.ShareAddress | QUdpSocket.ReuseAddressHint
+        if not self.server.listen(address, 0):
+            raise OSError(self.server.errorString())
+        if not self.udp.bind(address, discovery_port, flags):
+            self.server.close()
+            raise OSError(self.udp.errorString())
+        self.identity = uuid.uuid4().hex
+        self.pulse()
+        self.timer.start()
+
+    def stop(self):
+        self.identity = ""
+        self.timer.stop()
+        self.server.close()
+        self.udp.close()
+        self.recall()
+        for link in tuple(self.incoming):
+            link.close()
+        self.peers.clear()
+
+    def local_networks(self):
+        entries = []
+        for interface in QNetworkInterface.allInterfaces():
+            flags = interface.flags()
+            if not (flags & QNetworkInterface.IsUp and flags & QNetworkInterface.CanBroadcast):
+                continue
+            for entry in interface.addressEntries():
+                if (entry.ip().protocol() == QAbstractSocket.IPv4Protocol
+                        and entry.prefixLength() > 0 and not entry.broadcast().isNull()):
+                    entries.append(entry)
+        return entries
+
+    def local(self, address):
+        return address.isLoopback() or any(address.isInSubnet(n.ip(), n.prefixLength()) for n in self.networks)
+
+    def discover(self):
+        while self.udp.hasPendingDatagrams():
+            datagram = self.udp.receiveDatagram(MAX_FRAME)
+            msg = decode(datagram.data())
+            address = datagram.senderAddress()
+            peer, port = msg.get("id"), msg.get("port")
+            if (self.identity and msg.get("app") == PROTOCOL and node_id(peer) and peer != self.identity
+                    and type(port) is int and 0 < port <= 65535 and self.local(address)
+                    and (peer in self.peers or len(self.peers) < 256)):
+                self.peers[peer] = Peer(address, port, time.monotonic())
+
+    def announce(self, address, port):
+        beacon = encode(dict(app=PROTOCOL, id=self.identity, port=self.server.serverPort()))
+        self.udp.writeDatagram(beacon, address, port)
+
+    def pulse(self):
+        now = time.monotonic()
+        self.networks = self.local_networks()
+        for network in self.networks:
+            self.announce(network.broadcast(), self.udp.localPort())
+        self.peers = {key: peer for key, peer in self.peers.items() if now-peer.seen < TIMEOUT}
+        for link in (*self.incoming, self.pending, self.active):
+            if link is None:
+                continue
+            if now >= link.deadline:
+                link.close()
+            elif link.live:
+                link.send("ping")
+
+    def watch(self, sock):
+        link = Link(sock, self)
+        link.packet.connect(self.receive)
+        link.ended.connect(self.ended)
+        return link
+
+    def accept(self):
+        while self.server.hasPendingConnections():
+            sock = self.server.nextPendingConnection()
+            if not self.identity or len(self.incoming) >= 8 or not self.local(sock.peerAddress()):
+                sock.abort()
+                sock.deleteLater()
+                continue
+            link = self.watch(sock)
+            self.incoming.add(link)
+            link.read()
+
+    def rename(self, name):
+        self.name = name
+        if self.active:
+            self.active.send("name", name=name)
+
+    def wall(self, direction, role, size):
+        if self.identity and self.active is None:
+            self.travel(direction, role, size)
+
+    def travel(self, direction, role, size):
+        if self.pending or random.random() >= .25:
+            return
+        choices = [key for key in self.peers if not self.active or key != self.active.peer]
+        if self.active:
+            choices.append(self.identity)
+        if not choices:
+            return
+        target = random.choice(choices)
+        if target == self.identity:
+            self.recall(direction)
+            return
+        peer = self.peers[target]
+        link = self.watch(QTcpSocket())
+        self.pending = link
+        link.peer = target
+        link.offer = dict(role=role, size=size, direction=direction)
+        link.sock.connected.connect(lambda: link.send("visit", app=PROTOCOL, src=self.identity,
+                                    dst=target, name=self.name, **link.offer))
+        link.sock.connectToHost(peer.address, peer.port)
+
+    def guest_wall(self, link, direction):
+        if link in self.incoming and link.live:
+            link.send("wall", direction=direction)
+
+    def receive(self, link, msg):
+        kind = msg["type"]
+        if link.live:
+            link.deadline = time.monotonic() + TIMEOUT
+            if kind == "ping":
+                return
+        if link is self.pending and kind == "ready" and msg.get("id") == link.peer:
+            previous = self.active
+            self.active, self.pending = link, None
+            link.live = True
+            link.deadline = time.monotonic() + TIMEOUT
+            if previous:
+                previous.close()
+            self.awayChanged.emit(True)
+            link.send("show", name=self.name)
+        elif link is self.active and kind == "wall" and self.direction(msg):
+            self.travel(msg["direction"], link.offer["role"], link.offer["size"])
+        elif link in self.incoming and not link.offer and kind == "visit":
+            name = clean_name(msg.get("name"))
+            src = msg.get("src")
+            if (msg.get("app") != PROTOCOL or msg.get("dst") != self.identity or not node_id(src)
+                    or src == self.identity or not name or not isinstance(msg.get("role"), str)
+                    or msg["role"] not in ROSTER or type(msg.get("size")) is not int
+                    or msg["size"] not in (60, 80, 100) or not self.direction(msg)):
+                link.close()
+                return
+            link.peer = src
+            link.offer = {k: msg[k] for k in ("role", "size", "direction")}
+            link.send("ready", id=self.identity)
+        elif link in self.incoming and link.offer and not link.live and kind == "show" and clean_name(msg.get("name")):
+            link.live = True
+            link.deadline = time.monotonic() + TIMEOUT
+            for other in tuple(self.incoming):
+                if other is not link and other.peer == link.peer and other.live:
+                    other.close()
+            self.visitorArrived.emit(link, dict(link.offer, name=clean_name(msg["name"])))
+        elif link in self.incoming and link.live and kind == "name" and clean_name(msg.get("name")):
+            self.visitorRenamed.emit(link, clean_name(msg["name"]))
+        else:
+            link.close()
+
+    @staticmethod
+    def direction(msg):
+        return type(msg.get("direction")) is int and msg["direction"] in (-1, 1)
+
+    def recall(self, direction=0):
+        self.return_direction = direction
+        if self.pending:
+            self.pending.close()
+        if self.active:
+            self.active.close()
+        self.return_direction = 0
+
+    def ended(self, link):
+        if self.pending is link:
+            self.pending = None
+        if self.active is link:
+            self.active = None
+            if self.pending:
+                self.pending.close()
+            self.awayChanged.emit(False)
+        if link in self.incoming:
+            self.incoming.remove(link)
+            if link.live:
+                self.visitorLeft.emit(link)

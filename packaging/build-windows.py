@@ -20,12 +20,13 @@ def main():
     from rig import library_path
 
     library_path()
+    subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], check=True)
     subprocess.run([sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm",
                     "packaging/desktop-pet.spec"], check=True)
     dist = ROOT / "dist"
     folder = "ArknightsDesktopPet"
     with tempfile.TemporaryDirectory(dir=dist) as staging:
-        archive = shutil.make_archive(str(Path(staging) / "Arknights-Desktop-Pet-1.5.1-Windows-x64"),
+        archive = shutil.make_archive(str(Path(staging) / "Arknights-Desktop-Pet-1.6.0-Windows-x64"),
                                       "zip", dist, folder)
         with tempfile.TemporaryDirectory(prefix="桌宠测试 ") as unpack:
             with zipfile.ZipFile(archive) as package:

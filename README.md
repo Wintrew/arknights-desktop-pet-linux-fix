@@ -10,6 +10,14 @@
 
 从 [GitHub Releases](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。应用自带七套模型、Python、Qt 和 Spine 运行时，安装后可离线使用。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
 
+## 局域网穿屏
+
+两台电脑连到同一个可互访的局域网，在各自的桌宠上右键打开「局域网穿屏」，勾选「开启局域网穿屏」。菜单会显示已发现的电脑数。名字默认取自电脑账号，可在「修改我的名字」中更改，重启后会记住名字和开关。
+
+- 每次走到桌面的左墙或右墙，桌宠有 **25%** 的概率随机去另一台已开启的电脑。访客从对面屏幕相应的边缘走进来，头顶显示主人的名字，也可以和当地桌宠一起活动。访客再次碰壁可以继续串门或回家。
+- 在 Mac 菜单栏或 Windows 系统托盘右键点击阿米娅图标，选择「召回我的桌宠」，她就会回到鼠标所在的屏幕。接待方也可以右键访客选择「送回主人身边」。关闭穿屏或连接中断时，桌宠会自动回家。
+- 两端通过 IPv4 广播发现彼此（UDP 45932），再建立局域网 TCP 连接。第一次开启时，如系统询问，请允许桌宠访问本地网络；Windows 防火墙需允许应用在对应的专用网络通信。访客 Wi-Fi 的设备隔离或跨子网会影响发现。
+
 ## 从源码运行
 
 双击 macOS 的 `启动阿米娅.command`。首次启动需要 Python 3.10+、C 编译器（macOS 可用 Xcode Command Line Tools）和网络来安装 PySide6。脚本在项目内创建虚拟环境，首次运行或 C 源码更改后编译 Spine 模块。之后可以离线运行。

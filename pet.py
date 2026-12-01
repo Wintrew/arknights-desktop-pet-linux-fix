@@ -2,7 +2,7 @@ import math
 import sys
 import time
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, Qt, QTimer
+from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
@@ -91,10 +91,17 @@ class Amiya(QWidget):
     # Keep space around the skeleton origin for ears and swinging arms.
     window_anchor = QPointF(240, 298)
 
-    def __init__(self):
+    wallHit = Signal(int)
+    sendHome = Signal()
+    interactionStarted = Signal()
+
+    def __init__(self, role="阿米娅", size=None, owner=""):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
                          Qt.WindowDoesNotAcceptFocus)
-        self.setWindowTitle("阿米娅")
+        self.setWindowTitle(role)
+        self.owner = owner
+        self.desktop = None
+        self.name_rect = QRect()
         self.setAttribute(Qt.WA_TranslucentBackground)
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
@@ -103,7 +110,9 @@ class Amiya(QWidget):
         self.settings = QSettings("ArknightsDesktopPet", "ArknightsDesktopPet")
         saved = str(self.settings.value("sizePercent", 100))
         self.size_percent = next((v for v in SIZE_OPTIONS.values() if str(v) == saved), 100)
-        self.rig = Rig(factor=self.size_percent/100)
+        if size in SIZE_OPTIONS.values():
+            self.size_percent = size
+        self.rig = Rig(role, factor=self.size_percent/100)
         self.hover_area = QRegion()
         self.leave_time = 0.
         self.menu_open = False
@@ -131,6 +140,25 @@ class Amiya(QWidget):
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.tick)
+        self.timer.start(16)
+
+    def enter_screen(self, direction):
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        x = area.center().x()
+        if direction:
+            x = area.left()+61 if direction == 1 else area.right()-61
+            self.facing = direction
+        self.mode = "walk"
+        self.angle = self.spin = self.weight = self.air = self.hands = self.hover_time = 0.
+        self.leg_lag = self.leg_rate = self.leave_time = 0.
+        self.unsetCursor()
+        self.rig.walk(True)
+        self.rig.step(0, self.side, 0., 0.)
+        self.root = QPointF(x, area.bottom()-6+self.rig.support()[2])
+        self.last_time = time.monotonic()
+        self.redraw()
+        self.show()
         self.timer.start(16)
 
     def set_character_size(self, percent):
@@ -276,7 +304,13 @@ class Amiya(QWidget):
         self.body_region = QRegion(QBitmap.fromImage(mask)) | handles
         if refresh_hover_area and self.mode == "hover":
             self.hover_area = self.body_region
-        self.setMask(self.body_region | self.layout_media())
+        if self.owner:
+            area = self.screen().availableGeometry().translated(-self.pos())
+            width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
+            cx = clamp(self.origin.x(), area.left()+width/2, area.right()-width/2)
+            top = max(1, area.top()+1, self.body_region.boundingRect().top()-25)
+            self.name_rect = QRect(round(cx-width/2), top, width, 22)
+        self.setMask(self.body_region | QRegion(self.name_rect) | self.layout_media())
         self.update()
 
     def activate_media(self, index):
@@ -300,6 +334,8 @@ class Amiya(QWidget):
             pop = 1. + 2.5*u**3 + 1.5*u**2
             size = max(1, round(38*pop))
             cy = max(22., self.hover_area.boundingRect().top() - 22., area.top()+22.)
+            if self.owner:
+                cy = max(22., area.top()+22., self.name_rect.top()-22.)
             rect = QRect(0, 0, size, size)
             rect.moveCenter(QPointF(cx + (i-1)*43, cy + 12*(1.-t)**2).toPoint())
             button.setGeometry(rect)
@@ -311,6 +347,14 @@ class Amiya(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.drawImage(0, 0, self.frame)
+        if self.owner:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(30, 30, 35, 218))
+            painter.drawRoundedRect(self.name_rect, 9, 9)
+            painter.setPen(Qt.white)
+            name = self.fontMetrics().elidedText(self.owner, Qt.ElideRight, self.name_rect.width()-12)
+            painter.drawText(self.name_rect, Qt.AlignCenter | Qt.TextSingleLine, name)
         painter.end()
 
     def mouseMoveEvent(self, event):
@@ -324,6 +368,7 @@ class Amiya(QWidget):
         target = self.pick_grip(event.position())
         if target is None:
             return
+        self.interactionStarted.emit()
         self.grip, self.side = target
         if self.grip == LEG:
             lever = self.rig.flip_center() - self.rig.grip_point(LEG, self.side)
@@ -393,10 +438,23 @@ class Amiya(QWidget):
                 self.rig.walk(True)
 
     def contextMenuEvent(self, event):
+        self.interactionStarted.emit()
         self.menu_open = True
         menu = QMenu(self)
         flip = menu.addAction("后空翻")
         flip.setEnabled(self.mode in ("walk", "hover"))
+        if self.owner:
+            send_home = menu.addAction("送回主人身边")
+            selected = menu.exec(event.globalPos())
+            self.menu_open = False
+            if selected == flip:
+                self.start_flip()
+            elif selected == send_home:
+                self.sendHome.emit()
+            menu.deleteLater()
+            return
+        if self.desktop:
+            self.desktop.actions(menu.addMenu("局域网穿屏"))
         roles = menu.addMenu("切换角色")
         roles.setEnabled(self.mode != "flip")
         for name in ROSTER:
@@ -628,8 +686,9 @@ class Amiya(QWidget):
         else:
             self.root.setY(ground_y)
             x = self.root.x() + self.facing * self.rig.walk_speed * dt
-            if x >= right or x <= left:
-                self.facing = -1 if x >= right else 1
+            if (x >= right and self.facing == 1) or (x <= left and self.facing == -1):
+                self.wallHit.emit(self.facing)
+                self.facing = -self.facing
             self.root.setX(clamp(x, left, right))
         self.redraw()
 
@@ -650,7 +709,10 @@ if __name__ == "__main__":
             finally:
                 model.close()
         sys.exit(0)
+    from roaming_ui import RoamingDesktop
+    app.setQuitOnLastWindowClosed(False)
     pet = Amiya()
-    app.aboutToQuit.connect(lambda: pet.rig.close())
+    desktop = RoamingDesktop(pet)
+    app.aboutToQuit.connect(desktop.close)
     pet.show()
     sys.exit(app.exec())

@@ -23,7 +23,7 @@ for pkg in ("pyinstaller", "PySide6-Essentials", "shiboken6"):
 analysis = Analysis(
     [str(root / "pet.py")], pathex=[str(root)],
     binaries=[(str(native_library), ".")],
-    datas=[(str(root / "assets"), "assets"), *notices],
+    datas=[(str(root / "assets"), "assets"), (str(root / "packaging/Amiya.ico"), "packaging"), *notices],
 )
 archive = PYZ(analysis.pure)
 exe = EXE(archive, analysis.scripts, [], exclude_binaries=True, name="ArknightsDesktopPet",
@@ -33,5 +33,6 @@ files = COLLECT(exe, analysis.binaries, analysis.datas, name="ArknightsDesktopPe
 if not windows:
     app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
                  bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
-                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.5.1",
-                             "CFBundleVersion": "10", "LSMinimumSystemVersion": "14.4", "LSUIElement": True})
+                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.6.0",
+                             "CFBundleVersion": "11", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
+                             "NSLocalNetworkUsageDescription": "发现开启穿屏的桌宠，让角色在局域网电脑之间串门。"})
