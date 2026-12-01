@@ -20,7 +20,7 @@ typedef struct {
     spAnimationState *state;
     spSkeletonClipping *clipper;
     spBone *hand[2], *arm[2], *forearm[2];
-    spSlot *glove[2], *shoe[2];
+    spSlot *glove[2], *shoe[2], *amiyaMouth;
     spBone *waist, *lowerBack, *chest, *head;
     spSlot **greetingOrder;
     unsigned char *greetingLayer;
@@ -157,6 +157,7 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
     if (bindings) {
         if (!bind_variant(m, bindings)) goto failed;
     } else {
+        m->amiyaMouth = spSkeleton_findSlot(m->s, "F_Mouth");
         m->waist = spSkeleton_findBone(m->s, "F_Waist");
         if (!m->waist) goto failed;
         for (int i = 0; i < 2; ++i) {
@@ -535,6 +536,15 @@ static void expression_vertices(float *v, int n, int part, int face, const EyeLi
 }
 
 static void pose_face(Model *m, int face) {
+    // Amiya's automatic expressions share her relaxed brows and smile.
+    // Leave the eye slot to the Spine animation outside a glance or blink.
+    if (face >= 4 && face <= 6) {
+        spSkeleton_setAttachment(m->s, "F_Eyebrow", "F_Eyebrow_4");
+        spSkeleton_setAttachment(m->s, "F_Mouth", "F_Mouth_4");
+        if (face == 5) spSkeleton_setAttachment(m->s, "F_Eye", "F_Eye_4");
+        if (face == 6) spSkeleton_setAttachment(m->s, "F_Eye", "F_Eye_3");
+        return;
+    }
     static const char *slots[] = {"F_Eye", "F_Eyebrow", "F_Mouth"};
     static const char *expressions[][3] = {
         {"F_Eye", "F_Eyebrow_4", "F_Mouth_4"},
@@ -590,11 +600,11 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     spAnimationState_update(m->state, dt);
     spAnimationState_apply(m->state, m->s);
     spSkeleton_updateWorldTransform(m->s);
+    m->face = face;
     float handLift = grip == HAND ? weight : 0.f;
     if (m->variant) {
         if (weight > .001f || air > .001f || impact > .001f)
             pose_variant(m, side, handLift, air, lag, impact);
-        m->face = face;
     } else {
         pose_legs(m, air, lag, impact, side);
         pose_face(m, face);
@@ -697,6 +707,14 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
     float *v = m->vertices;
     int n = geometry(slot, v, &uv, &tri, &count);
     if (!n || slot->color.a <= 0.f) return;
+    if (slot == m->amiyaMouth && m->face >= 4 && n == 8) {
+        // Keep the small upturned mouth legible at desktop-pet sizes.
+        float cx = (v[0]+v[4])*.5f, cy = (v[1]+v[5])*.5f;
+        for (int j = 0; j < n; j += 2) {
+            v[j] = cx + 1.45f*(v[j]-cx);
+            v[j+1] = cy + 1.45f*(v[j+1]-cy);
+        }
+    }
     if (spSkeletonClipping_isClipping(m->clipper)) {
         spSkeletonClipping_clipTriangles(m->clipper, v, n, (unsigned short*)tri, count, (float*)uv, 2);
         v = m->clipper->clippedVertices->items;

@@ -445,7 +445,9 @@ class Amiya(QWidget):
         self.flip_time += dt
         t = clamp((self.flip_time - FLIP_TAKEOFF) / (FLIP_TOUCHDOWN - FLIP_TAKEOFF), 0., 1.)
         pose, self.flip_degrees = sample_flip(self.flip_time)
-        face = 1 if self.face_override is None else self.face_override
+        face = self.face_override
+        if face is None:
+            face = 4 if self.rig.name == "阿米娅" else 1
         self.rig.step(dt, self.side, 0., 0., face=face, flip=pose)
         self.flip_pivot = self.rig.flip_center()
         pivot = QPointF(self.facing*self.flip_pivot.x(), self.flip_pivot.y())
@@ -502,6 +504,14 @@ class Amiya(QWidget):
             if self.land_time >= duration:
                 self.mode = "walk"
                 self.rig.walk(True)
+        if self.face_override is not None:
+            return impact, self.face_override
+        if self.rig.name == "阿米娅":
+            if self.mode == "land" and self.land_time < .12:
+                return impact, 6  # Soft blink on contact.
+            if held and self.startle > .32:
+                return impact, 5  # A brief upward glance at pickup.
+            return impact, 4      # Relaxed smile with the authored eye animation.
         face = 0
         if self.mode == "land" and self.land_time < .16:
             face = 3
@@ -509,7 +519,7 @@ class Amiya(QWidget):
             face = 2
         elif held or self.mode == "land":
             face = 1
-        return impact, face if self.face_override is None else self.face_override
+        return impact, face
 
     def advance_swing(self, dt, held):
         previous_angle = self.angle
