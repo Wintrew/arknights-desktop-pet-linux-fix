@@ -1,9 +1,12 @@
 #include <spine/spine.h>
 #include <spine/extension.h>
 #include <math.h>
+#include <float.h>
 #include <stdio.h>
 #include <ctype.h>
 #include <string.h>
+
+enum FacePart { FACE_NONE, EYE_LEFT, BROW, MOUTH, EYE_RIGHT };
 
 typedef struct {
     float anchor, x, y, pitch;
@@ -15,6 +18,7 @@ typedef struct {
     spSkeleton *s;
     spAnimationStateData *mix;
     spAnimationState *state;
+    spSkeletonClipping *clipper;
     spBone *hand[2], *arm[2], *forearm[2];
     spSlot *glove[2], *shoe[2];
     spBone *waist, *lowerBack, *chest, *head;
@@ -40,6 +44,7 @@ char *_spUtil_readFile(const char *path, int *length) { return _spReadFile(path,
 
 void model_close(Model *m) {
     if (!m) return;
+    if (m->clipper) spSkeletonClipping_dispose(m->clipper);
     if (m->state) spAnimationState_dispose(m->state);
     if (m->mix) spAnimationStateData_dispose(m->mix);
     if (m->s) spSkeleton_dispose(m->s);
@@ -76,9 +81,12 @@ static int bind_variant(Model *m, const char *const *names) {
         char name[128];
         snprintf(name, sizeof(name), "%s", m->s->slots[i]->data->name);
         for (char *c = name; *c; c++) *c = (char)tolower((unsigned char)*c);
-        if (strstr(name,"brow") || strstr(name,"eyebow")) m->facePart[i] = 2;
-        else if (strstr(name,"mouth")) m->facePart[i] = 3;
-        else if (strstr(name,"eye")) m->facePart[i] = 1;
+        if (strstr(name,"brow") || strstr(name,"eyebow")) m->facePart[i] = BROW;
+        else if (strstr(name,"mouth")) m->facePart[i] = MOUTH;
+        else if (strstr(name,"eye") || strstr(name,"white") || strstr(name,"eyelash")) {
+            const char *right = strstr(name, "_r");
+            m->facePart[i] = right && (right[2] == '_' || !right[2]) ? EYE_RIGHT : EYE_LEFT;
+        }
     }
     return m->walk && m->idle;
 }
@@ -122,6 +130,8 @@ static int bind_legs(Model *m, const float *gait) {
 Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength, const char *const *bindings, const float *gait, int keepAuthoredPose) {
     Model *m = calloc(1, sizeof(Model));
     if (!m) return NULL;
+    m->clipper = spSkeletonClipping_create();
+    if (!m->clipper) goto failed;
     m->keepAuthoredPose = keepAuthoredPose;
     m->atlas = spAtlas_create(atlas, atlasLength, "", NULL);
     if (!m->atlas) goto failed;
@@ -460,19 +470,53 @@ static void pose_variant(Model *m, int side, float weight, float air, float lag,
     spSkeleton_updateWorldTransform(m->s);
 }
 
-// Keep the original eye and mouth artwork on rigs with separate facial
-// layers. Deform the visible features in head space for the three reactions.
-static void expression_vertices(float *v, int n, int part, int face) {
+typedef struct {
+    float upX, upY, center[2];
+} EyeLine;
+
+// Use one line per eye for the full stack of white, pupil, glint, and lashes.
+static EyeLine eye_line(Model *m) {
+    EyeLine line = {0.f, 1.f, {0.f, 0.f}};
+    if (!m->variant || !m->face) return line;
+    float dx = m->head->worldX - m->chest->worldX, dy = m->head->worldY - m->chest->worldY;
+    float length = hypotf(dx, dy);
+    if (length > .001f) { line.upX = dx/length; line.upY = dy/length; }
+    float low[2] = {FLT_MAX, FLT_MAX}, high[2] = {-FLT_MAX, -FLT_MAX};
+    for (int i = 0; i < m->s->slotsCount; ++i) {
+        int part = m->facePart[i], side = part == EYE_RIGHT;
+        spSlot *slot = m->s->slots[i];
+        if ((part != EYE_LEFT && part != EYE_RIGHT) || !slot->bone->active || slot->color.a <= 0) continue;
+        const float *uv; const unsigned short *tri; int count;
+        int n = geometry(slot, m->vertices, &uv, &tri, &count);
+        for (int j = 0; j < n; j += 2) {
+            float projection = m->vertices[j]*line.upX + m->vertices[j+1]*line.upY;
+            low[side] = fminf(low[side], projection);
+            high[side] = fmaxf(high[side], projection);
+        }
+    }
+    for (int i = 0; i < 2; ++i) line.center[i] = (low[i]+high[i])*.5f;
+    return line;
+}
+
+static void expression_vertices(float *v, int n, int part, int face, const EyeLine *eyes) {
     if (!face || !part || !n) return;
+    if (part == EYE_LEFT || part == EYE_RIGHT) {
+        float scale = face == 3 ? .075f : face == 2 ? 1.13f : .84f;
+        for (int j = 0; j < n; j += 2) {
+            float y = v[j]*eyes->upX + v[j+1]*eyes->upY;
+            float delta = (scale-1.f)*(y-eyes->center[part == EYE_RIGHT]);
+            v[j] += delta*eyes->upX;
+            v[j+1] += delta*eyes->upY;
+        }
+        return;
+    }
     float minY = v[1], maxY = v[1];
     for (int k = 1; k < n; k += 2) {
         minY = fminf(minY, v[k]); maxY = fmaxf(maxY, v[k]);
     }
     float center = (minY + maxY)*.5f;
-    float scale = 1.f, offset = 0.f;
-    if (part == 1) scale = face == 3 ? .09f : face == 2 ? 1.13f : .84f;
-    if (part == 2) offset = face == 2 ? 3.f : -1.f;
-    if (part == 3) scale = face == 2 ? 1.6f : .88f;
+    float scale = part == MOUTH ? (face == 2 ? 1.6f : .88f) : 1.f;
+    float offset = part == BROW ? (face == 2 ? 3.f : -1.f) : 0.f;
     for (int k = 1; k < n; k += 2) v[k] = center + (v[k]-center)*scale + offset;
 }
 
@@ -608,6 +652,49 @@ static spSlot **greeting_order(Model *m, int farSide) {
     return m->greetingOrder;
 }
 
+static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity,
+                      unsigned char *dst, int size, const unsigned char *tex, int tw, int th,
+                      float scale, float ox, float oy) {
+    const float *uv; const unsigned short *tri; int count;
+    float *v = m->vertices;
+    int n = geometry(slot, v, &uv, &tri, &count);
+    if (!n || slot->color.a <= 0.f) return;
+    if (spSkeletonClipping_isClipping(m->clipper)) {
+        spSkeletonClipping_clipTriangles(m->clipper, v, n, (unsigned short*)tri, count, (float*)uv, 2);
+        v = m->clipper->clippedVertices->items;
+        n = m->clipper->clippedVertices->size;
+        uv = m->clipper->clippedUVs->items;
+        tri = m->clipper->clippedTriangles->items;
+        count = m->clipper->clippedTriangles->size;
+    }
+    if (m->variant) expression_vertices(v, n, m->facePart[slot->data->index], m->face, eyes);
+    for (int j=0;j<n;j+=2) { v[j]=ox+v[j]*scale; v[j+1]=oy-v[j+1]*scale; }
+    for (int j=0;j<count;j+=3) {
+        int a=2*tri[j],b=2*tri[j+1],c=2*tri[j+2];
+        float x=v[a], y=v[a+1], bx=v[b]-x, by=v[b+1]-y, cx=v[c]-x, cy=v[c+1]-y;
+        float det=bx*cy-by*cx;
+        if (fabsf(det)<1e-5f) continue;
+        int left=fmaxf(0,floorf(fminf(x,fminf(v[b],v[c]))));
+        int top=fmaxf(0,floorf(fminf(y,fminf(v[b+1],v[c+1]))));
+        int right=fminf(size,ceilf(fmaxf(x,fmaxf(v[b],v[c]))));
+        int bottom=fminf(size,ceilf(fmaxf(y,fmaxf(v[b+1],v[c+1]))));
+        for (int iy=top;iy<bottom;iy++) for(int ix=left;ix<right;ix++) {
+            float dx=ix+.5f-x, dy=iy+.5f-y;
+            float wb=(dx*cy-dy*cx)/det, wc=(bx*dy-by*dx)/det, wa=1-wb-wc;
+            if(wa<0 || wb<0 || wc<0) continue;
+            int u=fminf(tw-1,fmaxf(0,tw*(wa*uv[a]+wb*uv[b]+wc*uv[c])));
+            int t=fminf(th-1,fmaxf(0,th*(wa*uv[a+1]+wb*uv[b+1]+wc*uv[c+1])));
+            const unsigned char *p=tex+4*(t*tw+u);
+            unsigned char *q=dst+4*(iy*size+ix);
+            float alpha=slot->color.a*opacity, inv=1-p[3]*alpha/255.f;
+            q[0]=fminf(255,p[0]*alpha*slot->color.r+q[0]*inv);
+            q[1]=fminf(255,p[1]*alpha*slot->color.g+q[1]*inv);
+            q[2]=fminf(255,p[2]*alpha*slot->color.b+q[2]*inv);
+            q[3]=p[3]*alpha+q[3]*inv;
+        }
+    }
+}
+
 // Composite atlas triangles directly into Qt's premultiplied RGBA framebuffer.
 void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex,
                 int tw, int th, float scale, float ox, float oy) {
@@ -620,42 +707,22 @@ void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex
     int greeting = m->greeting > .001f && m->greeting > m->lift;
     spSlot **order = greeting ? greeting_order(m, farSide) : m->s->drawOrder;
     float front = fminf(1, fmaxf(0, (fmaxf(m->lift, m->greeting)-.30f)/.65f));
-    for (int s=0; s<(front > 0 ? 2*slots : slots); ++s) {
-        spSlot *slot = order[s % slots];
-        if (s >= slots) {
-            int foreground = greeting ? m->greetingLayer[slot->data->index] == 2-farSide
-                                      : lifted_slot(m, slot, m->liftedSide);
-            if (!foreground) continue;
-        }
-        const float *uv; const unsigned short *tri; int count;
-        float *v=m->vertices;
-        int n=geometry(slot,v,&uv,&tri,&count);
-        if (!n || slot->color.a<=0) continue;
-        if (m->variant) expression_vertices(v, n, m->facePart[slot->data->index], m->face);
-        for (int j=0;j<n;j+=2) { v[j]=ox+v[j]*scale; v[j+1]=oy-v[j+1]*scale; }
-        for (int j=0;j<count;j+=3) {
-            int a=2*tri[j],b=2*tri[j+1],c=2*tri[j+2];
-            float x=v[a], y=v[a+1], bx=v[b]-x, by=v[b+1]-y, cx=v[c]-x, cy=v[c+1]-y;
-            float det=bx*cy-by*cx;
-            if (fabsf(det)<1e-5f) continue;
-            int left=fmaxf(0,floorf(fminf(x,fminf(v[b],v[c]))));
-            int top=fmaxf(0,floorf(fminf(y,fminf(v[b+1],v[c+1]))));
-            int right=fminf(size,ceilf(fmaxf(x,fmaxf(v[b],v[c]))));
-            int bottom=fminf(size,ceilf(fmaxf(y,fmaxf(v[b+1],v[c+1]))));
-            for (int iy=top;iy<bottom;iy++) for(int ix=left;ix<right;ix++) {
-                float dx=ix+.5f-x, dy=iy+.5f-y;
-                float wb=(dx*cy-dy*cx)/det, wc=(bx*dy-by*dx)/det, wa=1-wb-wc;
-                if(wa<0 || wb<0 || wc<0) continue;
-                int u=fminf(tw-1,fmaxf(0,tw*(wa*uv[a]+wb*uv[b]+wc*uv[c])));
-                int t=fminf(th-1,fmaxf(0,th*(wa*uv[a+1]+wb*uv[b+1]+wc*uv[c+1])));
-                const unsigned char *p=tex+4*(t*tw+u);
-                unsigned char *q=dst+4*(iy*size+ix);
-                float alpha=slot->color.a*(s >= slots ? front : 1.f), inv=1-p[3]*alpha/255.f;
-                q[0]=fminf(255,p[0]*alpha*slot->color.r+q[0]*inv);
-                q[1]=fminf(255,p[1]*alpha*slot->color.g+q[1]*inv);
-                q[2]=fminf(255,p[2]*alpha*slot->color.b+q[2]*inv);
-                q[3]=p[3]*alpha+q[3]*inv;
+    EyeLine eyes = eye_line(m);
+    for (int pass = 0; pass < (front > 0.f ? 2 : 1); ++pass) {
+        for (int i = 0; i < slots; ++i) {
+            spSlot *slot = order[i];
+            spAttachment *a = slot->attachment;
+            if (slot->bone->active && a) {
+                if (a->type == SP_ATTACHMENT_CLIPPING) {
+                    spSkeletonClipping_clipStart(m->clipper, slot, (spClippingAttachment*)a);
+                } else if (!pass || (greeting ? m->greetingLayer[slot->data->index] == 2-farSide
+                                              : lifted_slot(m, slot, m->liftedSide))) {
+                    draw_slot(m, slot, &eyes, pass ? front : 1.f, dst, size, tex, tw, th, scale, ox, oy);
+                }
             }
+            // An invisible or empty end slot still terminates the clipping interval.
+            spSkeletonClipping_clipEnd(m->clipper, slot);
         }
+        spSkeletonClipping_clipEnd2(m->clipper);
     }
 }
