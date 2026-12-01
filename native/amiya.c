@@ -28,7 +28,9 @@ typedef struct {
     spIkConstraint *ankleIK[2], *toeIK[2];
     int liftedSide;
     float greeting, lift, walkMix, leftSupport;
-    spAnimation *walk, *idle;
+    spAnimation *walk, *idle, *sit;
+    int resting;
+    float seatBlend;
     spBone *thigh[2], *shin[2], *ankle[2];
     int variant, face, keepAuthoredPose;
     float cycles, leftPhase, stride, floor;
@@ -176,6 +178,7 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
         m->walk = spSkeletonData_findAnimation(m->data, "Move");
         m->idle = spSkeletonData_findAnimation(m->data, "Relax");
     }
+    m->sit = spSkeletonData_findAnimation(m->data, "Sit");
     if (!m->vertices || !m->idle || !m->walk || !bind_legs(m, gait)) goto failed;
     m->head = spSkeleton_findBone(m->s, "F_Head");
     if (!m->head || !m->head->parent || !m->head->parent->parent) goto failed;
@@ -201,12 +204,13 @@ failed:
     return NULL;
 }
 
-void model_motion(Model *m, int walk) {
+void model_motion(Model *m, int motion) {
+    m->resting = motion == 2;
     spTrackEntry *current = spAnimationState_getCurrent(m->state, 0);
-    spAnimation *next = walk ? m->walk : m->idle;
+    spAnimation *next = motion == 1 ? m->walk : m->resting && m->sit ? m->sit : m->idle;
     if (current && current->animation == next) return;
     // Blend out the last grounded pose without advancing the walk cycle in air.
-    if (current && !walk) current->timeScale = 0.f;
+    if (current && current->animation == m->walk) current->timeScale = 0.f;
     spAnimationState_setAnimation(m->state, 0, next, 1);
 }
 
@@ -595,6 +599,38 @@ void model_flip_center(Model *m, float *out) {
     out[1] = .56f*m->head->worldY + .20f*m->chest->worldY + .12f*(nearHip->worldY + farHip->worldY);
 }
 
+// The battle rig has no Sit clip. Keep its breathing and hair motion, then
+// aim the thighs forward and let the lower legs hang under the knees.
+static void seat_legs(Model *m, float blend) {
+    for (int i = 0; i < 2; i++) {
+        spBone *hip = m->thigh[i], *knee = m->shin[i], *ankle = m->ankle[i];
+        float thigh = turn_toward(knee->worldX-hip->worldX, knee->worldY-hip->worldY, 1.f, i ? -.28f : -.12f);
+        float shin = turn_toward(ankle->worldX-knee->worldX, ankle->worldY-knee->worldY, i ? .08f : -.15f, -1.f);
+        rotate_leg(m, i, thigh*blend, shin*blend, shin*.26f*blend);
+    }
+}
+
+void model_hip(Model *m, float *out) {
+    out[0] = .5f*(m->thigh[0]->worldX + m->thigh[1]->worldX);
+    out[1] = .5f*(m->thigh[0]->worldY + m->thigh[1]->worldY);
+}
+
+// Measure once at load time. The six dormitory rigs author their Sit clips
+// in different coordinate systems, with some shoes below the model origin.
+float model_seated_height(Model *m) {
+    spSkeleton_setToSetupPose(m->s);
+    spAnimation_apply(m->sit ? m->sit : m->idle, m->s, -1.f, 0.f, 1, NULL, NULL,
+                      1.f, SP_MIX_BLEND_REPLACE, SP_MIX_DIRECTION_IN);
+    spSkeleton_updateWorldTransform(m->s);
+    if (!m->sit) seat_legs(m, 1.f);
+    float hip[2], feet[4];
+    model_hip(m, hip);
+    model_support(m, 0.f, feet);
+    spSkeleton_setToSetupPose(m->s);
+    spSkeleton_updateWorldTransform(m->s);
+    return hip[1] - feet[2];
+}
+
 void model_step(Model *m, float dt, int side, float weight, float lean,
                 float air, float lag, float impact, int face, const FlipPose *flip, float greeting, int grip) {
     spSkeleton_setToSetupPose(m->s);
@@ -650,8 +686,16 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
                          arm, arm + (grip == CHEST ? 34.f : 14.f), weight*.90f};
         pose_trunk(m, &hang);
     }
+    if (!m->sit) {
+        m->seatBlend = fmaxf(0.f, fminf(1.f, m->seatBlend + (m->resting ? dt : -dt)/.26f));
+        if (m->seatBlend > 0.f) {
+            FlipPose rest = {8.f*m->seatBlend, 0, 0, 10.f, 58.f, .65f*m->seatBlend};
+            pose_trunk(m, &rest);
+        }
+    }
     if (flip) pose_trunk(m, flip);
     settle_walk_feet(m);
+    if (m->seatBlend > 0.f) seat_legs(m, m->seatBlend);
     if (grip != HAND && weight > .001f) {
         for (int i = 0; i < 2; i++) {
             float thigh = (i ? 34.f : 22.f) + lag*11.f;

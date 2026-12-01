@@ -7,3 +7,9 @@ Spine C Runtime 3.8 版权所有 Esoteric Software LLC。集成和分发适用�
 macOS 和 Windows 包动态加载 Qt、PySide6 和 Shiboken6（6.8.3）。这些组件按各自的开源许可证分发，LGPLv3 的库可按许可证规定进行替换，并可为调试修改后的库进行逆向工程。包内附有 GPLv3、LGPLv3 许可文本。对应源代码见 [Qt 6.8.3](https://download.qt.io/archive/qt/6.8/6.8.3/) 和 [Qt for Python](https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.8.3)。
 
 macOS 和 Windows 包随附 CPython 3.12.10 和 PyInstaller 6.22.3 引导程序。Python 许可和 PyInstaller 引导程序例外条款位于 macOS 应用的 `Contents/Resources/Licenses` 或 Windows 文件夹的 `_internal/Licenses`。[CPython 源码](https://github.com/python/cpython/tree/v3.12.10) · [PyInstaller 源码](https://github.com/pyinstaller/pyinstaller)
+
+## 板凳素材
+
+休息用的 [板凳精灵](assets/rest_bench.png) 由本项目使用内置 ImageGen 单独生成。导出时裁去了透明边距，并保留了透明通道。
+
+生成提示词为「透明背景的明日方舟基建小人家具精灵。单独一张矮而宽的无靠背木板凳，暖灰木面、深灰金属凳脚、细深色描边、简洁赛璐璐明暗。近正面略见右侧与少量坐面，长边接近水平。完整四脚，适合缩小显示，无人、无字、无地面或投影。」

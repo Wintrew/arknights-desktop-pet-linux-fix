@@ -1,3 +1,4 @@
+from functools import lru_cache
 import math
 import sys
 import time
@@ -7,8 +8,16 @@ from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPaint
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
 from media_controls import MEDIA_LABELS, MediaButton, send_media
-from rig import CHEST, DENSITY, HAND, LEG, Rig
+from rig import CHEST, DENSITY, HAND, LEG, ROOT, Rig
 from roster import ROSTER
+
+
+@lru_cache(maxsize=1)
+def bench_image():
+    image = QImage(str(ROOT / "assets/rest_bench.png"))
+    if image.isNull() or not image.hasAlphaChannel():
+        raise RuntimeError("无法读取透明板凳素材")
+    return image
 
 
 def clamp(value, low, high):
@@ -124,6 +133,9 @@ class Amiya(QWidget):
         area = QApplication.primaryScreen().availableGeometry()
         self.root = QPointF(area.center().x(), area.bottom() - 6)
         self.mode = "walk"
+        self.rest_progress = 0.
+        self.rest_press = None
+        self.skip_hover = False
         self.side, self.facing = 1, 1
         self.grip = HAND
         self.turn_sign = 1
@@ -150,6 +162,9 @@ class Amiya(QWidget):
             x = area.left()+61 if direction == 1 else area.right()-61
             self.facing = direction
         self.mode = "walk"
+        self.rest_progress = 0.
+        self.rest_press = None
+        self.skip_hover = False
         self.angle = self.spin = self.weight = self.air = self.hands = self.hover_time = 0.
         self.leg_lag = self.leg_rate = self.leave_time = 0.
         self.unsetCursor()
@@ -172,6 +187,8 @@ class Amiya(QWidget):
         floor = screen.availableGeometry().bottom() - 6
         if self.mode == "held":
             self.place_held(QPointF(QCursor.pos()) + self.grip_offset, floor)
+        elif self.mode in ("rest", "rise"):
+            self.place_on_bench(self.rest_area())
         elif self.mode == "flip":
             anchor = QPointF(self.flip_start.x(), floor)
             self.root = anchor + (self.root - anchor)*ratio
@@ -265,6 +282,8 @@ class Amiya(QWidget):
         if self.mode in ("held", "fall", "land"):
             center = self.rig.flip_center()
             corner += self.basis().map(center) - QPointF(self.facing*center.x(), center.y())
+        if self.mode in ("rest", "rise"):
+            corner.setY(self.rest_floor - self.window_anchor.y())
         corner = corner.toPoint()
         self.move(corner)
         self.origin = self.root - QPointF(corner)
@@ -278,13 +297,17 @@ class Amiya(QWidget):
         self.frame.fill(Qt.transparent)
         painter = QPainter(self.frame)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        if self.mode in ("rest", "rise"):
+            painter.setOpacity(smooth(min(1., self.rest_progress*2.5)))
+            painter.drawImage(self.bench_rect.translated(-QPointF(corner)), bench_image())
+            painter.setOpacity(1.)
         painter.translate(self.origin)
         painter.setTransform(self.basis(), True)
         painter.drawImage(QRectF(-self.rig.base.x()/DENSITY, -self.rig.base.y()/DENSITY,
                                  self.rig.size/DENSITY, self.rig.size/DENSITY), self.rig.frame)
         # Keep expanded grips hittable on per-pixel transparent windows.
         handles = QRegion()
-        if self.mode not in ("held", "flip"):
+        if self.mode not in ("held", "flip", "rest", "rise"):
             painter.resetTransform()
             painter.setCompositionMode(QPainter.CompositionMode_DestinationOver)
             painter.setPen(Qt.NoPen)
@@ -363,12 +386,22 @@ class Amiya(QWidget):
         painter.end()
 
     def mouseMoveEvent(self, event):
-        if self.mode not in ("held", "flip"):
+        if self.mode == "rest":
+            if self.rest_press is not None and self.is_rest_drag(event.globalPosition()):
+                self.rest_press = None
+            self.setCursor(Qt.PointingHandCursor)
+        elif self.mode not in ("held", "flip", "rise"):
             close = self.pick_grip(event.position()) is not None
             self.setCursor(Qt.OpenHandCursor if close else Qt.ArrowCursor)
 
     def mousePressEvent(self, event):
         if event.button() != Qt.LeftButton or self.mode == "flip":
+            return
+        if self.mode == "rest":
+            self.rest_press = event.globalPosition()
+            event.accept()
+            return
+        if self.mode == "rise":
             return
         target = self.pick_grip(event.position())
         if target is None:
@@ -391,7 +424,19 @@ class Amiya(QWidget):
         self.setCursor(Qt.ClosedHandCursor)
         self.grabMouse()
 
+    def is_rest_drag(self, position):
+        return (position-self.rest_press).manhattanLength() >= QApplication.startDragDistance()
+
     def mouseReleaseEvent(self, event):
+        if self.mode == "rest" and event.button() == Qt.LeftButton:
+            if self.rest_press is not None and not self.is_rest_drag(event.globalPosition()):
+                self.mode = "rise"
+                self.rig.walk(True)
+                self.skip_hover = True
+                self.unsetCursor()
+            self.rest_press = None
+            event.accept()
+            return
         if event.button() == Qt.LeftButton and self.mode == "held":
             self.releaseMouse()
             self.unsetCursor()
@@ -406,14 +451,18 @@ class Amiya(QWidget):
             except (RuntimeError, OSError) as error:
                 QMessageBox.warning(self, "角色切换失败", str(error))
                 return
-            if self.mode != "walk":
+            if self.mode == "rest":
+                replacement.sit()
+            elif self.mode != "walk":
                 replacement.walk(False)
-            replacement.step(0, self.side, self.weight, self.angle*self.facing,
+            replacement.step(.30 if self.mode == "rest" else 0., self.side, self.weight, self.angle*self.facing,
                              self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip)
             previous, self.rig = self.rig, replacement
             previous.close()
             if self.mode == "held":
                 self.root = QPointF(QCursor.pos()) + self.grip_offset - self.held_offset()
+            if self.mode == "rest":
+                self.place_on_bench(self.rest_area())
             self.setWindowTitle(name)
             self.hands = self.hover_time = 0.
             self.redraw(refresh_hover_area=True)
@@ -425,6 +474,10 @@ class Amiya(QWidget):
         local = self.mapFromGlobal(cursor.toPoint())
         over_body = self.input_region.contains(local)
         if self.mode == "walk":
+            if self.skip_hover:
+                if over_body and not self.menu_open:
+                    return
+                self.skip_hover = False
             if not (over_body or self.menu_open):
                 return
             self.mode = "hover"
@@ -446,13 +499,17 @@ class Amiya(QWidget):
         self.interactionStarted.emit()
         self.menu_open = True
         menu = QMenu(self)
+        rest = menu.addAction("坐下休息")
+        rest.setEnabled(self.mode in ("walk", "hover"))
         flip = menu.addAction("后空翻")
         flip.setEnabled(self.mode in ("walk", "hover"))
         if self.owner:
             send_home = menu.addAction("送回主人身边")
             selected = menu.exec(event.globalPos())
             self.menu_open = False
-            if selected == flip:
+            if selected == rest:
+                self.start_rest()
+            elif selected == flip:
                 self.start_flip()
             elif selected == send_home:
                 self.sendHome.emit()
@@ -461,7 +518,7 @@ class Amiya(QWidget):
         if self.desktop:
             self.desktop.actions(menu.addMenu("局域网穿屏"))
         roles = menu.addMenu("切换角色")
-        roles.setEnabled(self.mode != "flip")
+        roles.setEnabled(self.mode not in ("flip", "rise"))
         for name in ROSTER:
             action = roles.addAction(name)
             action.setCheckable(True)
@@ -484,11 +541,58 @@ class Amiya(QWidget):
         quit_action = menu.addAction("退出桌宠")
         selected = menu.exec(event.globalPos())
         self.menu_open = False
-        if selected == flip:
+        if selected == rest:
+            self.start_rest()
+        elif selected == flip:
             self.start_flip()
         elif selected == quit_action:
             QApplication.quit()
         menu.deleteLater()
+
+    def start_rest(self):
+        if self.mode not in ("walk", "hover"):
+            return
+        self.interactionStarted.emit()
+        self.mode = "rest"
+        self.rest_progress = 0.
+        self.rest_press = None
+        self.angle = self.spin = self.hover_time = 0.
+        self.rest_x = self.root.x()
+        self.rig.sit()
+        self.setCursor(Qt.PointingHandCursor)
+        self.advance_rest(0., self.screen().availableGeometry())
+        self.redraw()
+
+    def rest_area(self):
+        # A seated rig origin may sit below the display; the bench stays on its floor.
+        contact = QPointF(self.rest_x, self.rest_floor).toPoint()
+        return (QApplication.screenAt(contact) or self.screen()).availableGeometry()
+
+    def place_on_bench(self, area):
+        floor = self.rest_floor = area.bottom()-6
+        factor = self.size_percent/100
+        # The seat contacts the underside of the pelvis; its centre is about
+        # a tenth of the way down the transparent sprite.
+        seat_height = max(18.*factor, self.rig.seated_height-6.*factor)
+        height = seat_height/.90
+        width = height * bench_image().width()/bench_image().height()
+        cx = clamp(self.rest_x, area.left()+width/2, area.right()-width/2)
+        self.bench_rect = QRectF(cx-width/2, floor-height, width, height)
+        blend = smooth(self.rest_progress)
+        hip = self.rig.hip()
+        grounded = floor+self.rig.support()[2]
+        seated = floor-seat_height-6.*factor-hip.y()
+        self.root = QPointF(self.rest_x-self.facing*hip.x()*blend, grounded+(seated-grounded)*blend)
+
+    def advance_rest(self, dt, area):
+        delta = dt/.26
+        self.rest_progress = clamp(self.rest_progress + (delta if self.mode == "rest" else -delta), 0., 1.)
+        self.hands = max(0., self.hands-delta)
+        face = self.face_override if self.face_override is not None else (4 if self.rig.name == "阿米娅" else 0)
+        self.rig.step(dt, self.side, 0., 0., face=face, hands=smooth(self.hands))
+        self.place_on_bench(area)
+        if self.mode == "rise" and self.rest_progress == 0.:
+            self.mode = "walk"
 
     def start_flip(self):
         if self.mode not in ("walk", "hover"):
@@ -631,6 +735,10 @@ class Amiya(QWidget):
         now = time.monotonic()
         dt = clamp(now - self.last_time, .001, .04)
         self.last_time = now
+        if self.mode in ("rest", "rise"):
+            self.advance_rest(dt, self.rest_area())
+            self.redraw()
+            return
         cursor = QPointF(QCursor.pos())
         screen = QApplication.screenAt((cursor if self.mode == "held" else self.root).toPoint()) or self.screen()
         area = screen.availableGeometry()
@@ -701,6 +809,7 @@ class Amiya(QWidget):
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     if sys.argv[1:] == ["--check-assets"]:
+        bench_image()
         for role in ROSTER:
             model = Rig(role)
             try:

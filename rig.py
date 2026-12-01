@@ -11,7 +11,7 @@ from PySide6.QtGui import QImage
 from roster import ROSTER
 
 ROOT = Path(__file__).resolve().parent
-SIZE = 512
+SIZE = 576  # Leave room below the origin for Amiya's seated boots.
 BASE = QPointF(256, 456)
 SCALE = 0.94
 DENSITY = 2
@@ -52,6 +52,8 @@ def load_library():
         ("model_walk_speed", f, [ptr]),
         ("model_motion", None, [ptr, i]),
         ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f, i]),
+        ("model_seated_height", f, [ptr]),
+        ("model_hip", None, [ptr, ct.POINTER(f)]),
         ("model_flip_center", None, [ptr, ct.POINTER(f)]),
         ("model_support", None, [ptr, f, ct.POINTER(f)]),
         ("model_grip", None, [ptr, i, i, ct.POINTER(f)]),
@@ -95,6 +97,7 @@ class Rig:
             self.api.model_layout(self.handle, layout)
             self.size, self.base = 1024, QPointF(512, 800)
             self.full_scale = min(1.15, 425 / layout[1], 450 / layout[0])
+        self.seated_reach = self.api.model_seated_height(self.handle)
         self.set_scale(factor)
         self.frame = QImage()
         self.set_render_density(DENSITY)
@@ -110,6 +113,7 @@ class Rig:
 
     def set_scale(self, factor):
         self.scale = self.full_scale * factor
+        self.seated_height = self.seated_reach * self.scale / DENSITY
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
     def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND):
@@ -141,6 +145,14 @@ class Rig:
         xy = (ct.c_float * 2)()
         self.api.model_grip(self.handle, grip, side, xy)
         return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
+
+    def hip(self):
+        xy = (ct.c_float * 2)()
+        self.api.model_hip(self.handle, xy)
+        return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
+
+    def sit(self):
+        self.api.model_motion(self.handle, 2)
 
     def walk(self, enabled):
         self.api.model_motion(self.handle, enabled)
