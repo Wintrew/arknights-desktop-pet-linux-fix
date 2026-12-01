@@ -2,8 +2,8 @@ import math
 import sys
 import time
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
+from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, Qt, QTimer
+from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
 from media_controls import MEDIA_LABELS, MediaButton, send_media
@@ -52,10 +52,12 @@ def sample_flip(elapsed):
     return FLIP_POSES[-1][2], 360.
 
 
+SIZE_OPTIONS = {"大": 100, "中": 80, "小": 60}
+
+
 class Amiya(QWidget):
     # Keep space around the skeleton origin for ears and swinging arms.
     window_anchor = QPointF(240, 298)
-    grip_radius = 32
 
     def __init__(self):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
@@ -66,7 +68,10 @@ class Amiya(QWidget):
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setMouseTracking(True)
         self.resize(480, 370)
-        self.rig = Rig()
+        self.settings = QSettings("ArknightsDesktopPet", "ArknightsDesktopPet")
+        saved = str(self.settings.value("sizePercent", 100))
+        self.size_percent = next((v for v in SIZE_OPTIONS.values() if str(v) == saved), 100)
+        self.rig = Rig(factor=self.size_percent/100)
         self.hover_area = QRegion()
         self.leave_time = 0.
         self.menu_open = False
@@ -93,6 +98,34 @@ class Amiya(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
 
+    @property
+    def grip_radius(self):
+        return round(32*self.size_percent/100)
+
+    def set_character_size(self, percent):
+        if percent not in SIZE_OPTIONS.values() or percent == self.size_percent:
+            return
+        ratio = percent / self.size_percent
+        self.size_percent = percent
+        self.rig.set_scale(percent/100)
+        self.rig.draw()
+        screen = QApplication.screenAt(self.root.toPoint()) or self.screen()
+        floor = screen.availableGeometry().bottom() - 6
+        if self.mode == "held":
+            self.root = QPointF(QCursor.pos()) + self.grip_offset - self.hand_offset(self.side)
+        elif self.mode == "flip":
+            anchor = QPointF(self.flip_start.x(), floor)
+            self.root = anchor + (self.root - anchor)*ratio
+            self.flip_launch_center = anchor + (self.flip_launch_center - anchor)*ratio
+            self.flip_foot_x = anchor.x() + (self.flip_foot_x-anchor.x())*ratio
+            if self.flip_landing_foot_x is not None:
+                self.flip_landing_foot_x = anchor.x() + (self.flip_landing_foot_x-anchor.x())*ratio
+            self.flip_pivot = self.rig.flip_center()
+        elif self.mode != "fall":
+            self.root.setY(floor + self.rig.support(self.angle*self.facing)[2])
+        self.redraw(refresh_hover_area=True)
+        self.settings.setValue("sizePercent", percent)
+
     def basis(self):
         transform = QTransform()
         if self.mode == "flip":
@@ -115,7 +148,7 @@ class Amiya(QWidget):
             distances.append((math.hypot(delta.x(), delta.y()), side))
         return min(distances)
 
-    def redraw(self):
+    def redraw(self, refresh_hover_area=False):
         corner = (self.root - self.window_anchor).toPoint()
         self.move(corner)
         self.origin = self.root - QPointF(corner)
@@ -144,6 +177,8 @@ class Amiya(QWidget):
         # Shape the native input region to the character, including on X11.
         mask = self.frame.createAlphaMask(Qt.ThresholdDither)
         self.body_region = QRegion(QBitmap.fromImage(mask)) | handles
+        if refresh_hover_area and self.mode == "hover":
+            self.hover_area = self.body_region
         self.setMask(self.body_region | self.layout_media())
         self.update()
 
@@ -213,7 +248,7 @@ class Amiya(QWidget):
     def switch_role(self, name):
         if name != self.rig.name:
             try:
-                replacement = Rig(name)
+                replacement = Rig(name, self.size_percent/100)
             except (RuntimeError, OSError) as error:
                 QMessageBox.warning(self, "角色切换失败", str(error))
                 return
@@ -225,9 +260,7 @@ class Amiya(QWidget):
             previous.close()
             self.setWindowTitle(name)
             self.hands = self.hover_time = 0.
-            self.redraw()
-            if self.mode == "hover":
-                self.hover_area = self.body_region
+            self.redraw(refresh_hover_area=True)
         self.leave_time = 0.
 
     def update_hover(self, cursor, dt):
@@ -265,6 +298,14 @@ class Amiya(QWidget):
             action.setCheckable(True)
             action.setChecked(name == self.rig.name)
             action.triggered.connect(lambda checked, role=name: self.switch_role(role))
+        sizes = menu.addMenu("人物大小")
+        group = QActionGroup(sizes)
+        for label, percent in SIZE_OPTIONS.items():
+            action = sizes.addAction(f"{label}（{percent}%）")
+            group.addAction(action)
+            action.setCheckable(True)
+            action.setChecked(self.size_percent == percent)
+            action.triggered.connect(lambda checked, value=percent: self.set_character_size(value))
         faces = menu.addMenu("表情")
         for label, value in (("随互动变化", None), ("微笑", 1), ("紧张", 2), ("闭眼", 3)):
             action = faces.addAction(label)
@@ -309,12 +350,13 @@ class Amiya(QWidget):
         sole_x = self.facing*(left_foot + right_foot)*.5 + shift.x()
         ground_y = area.bottom() - 6 + sole_y - shift.y()
         start_x = self.flip_start.x()
-        end_x = clamp(start_x - self.facing*38., area.left()+60, area.right()-60)
+        factor = self.size_percent / 100
+        end_x = clamp(start_x - self.facing*38.*factor, area.left()+60, area.right()-60)
         if t == 0.:
             self.root = QPointF(self.flip_foot_x - sole_x, ground_y)
             self.flip_launch_center = self.root + pivot
         elif t < 1.:
-            height = min(115., max(0., self.flip_launch_center.y() - area.top() - 100.))
+            height = min(115.*factor, max(0., self.flip_launch_center.y() - area.top() - 100.*factor))
             # Carry the body center along the jump arc while the limbs fold.
             lift = 4.*height*t*(1.-t)
             center = self.flip_launch_center + QPointF((end_x-start_x)*t, -lift)

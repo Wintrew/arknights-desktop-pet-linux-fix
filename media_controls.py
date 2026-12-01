@@ -54,8 +54,13 @@ class MediaButton(QAbstractButton):
 
 def send_media(index, pet):
     if sys.platform == "darwin":
-        if not pet.rig.api.send_media_key(index):
-            return "请在「系统设置 → 隐私与安全性 → 辅助功能」允许桌宠发送媒体键。"
+        result = pet.rig.api.send_media_key(index)
+        if result < 0:
+            if getattr(sys, "frozen", False):
+                return "请在「辅助功能」打开桌宠的开关，然后再点媒体按钮。"
+            return "请允许系统提示中列出的启动程序；安装 .app 后会以桌宠自己的身份申请。"
+        if not result:
+            return "媒体键发送失败，请重试。"
     elif sys.platform == "win32":
         # A top-level window's default procedure routes media commands to the shell.
         dispatch = ct.windll.user32.DefWindowProcW

@@ -64,7 +64,7 @@ def load_library():
 
 
 class Rig:
-    def __init__(self, name="阿米娅"):
+    def __init__(self, name="阿米娅", factor=1.):
         self.name = name
         profile = ROSTER[name]
         asset = ROOT / "assets" / profile.asset
@@ -86,19 +86,26 @@ class Rig:
                                           bindings, gait, g.keep_authored_pose)
         if not self.handle:
             raise RuntimeError(f"无法加载{name}的模型或骨骼绑定")
-        self.size, self.base, self.scale = SIZE, BASE, SCALE
+        self.size, self.base, self.full_scale = SIZE, BASE, SCALE
         if bindings:
             layout = (ct.c_float * 2)()
             self.api.model_layout(self.handle, layout)
             self.size, self.base = 1024, QPointF(512, 800)
-            self.scale = min(1.15, 425 / layout[1], 450 / layout[0])
-        self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
+            self.full_scale = min(1.15, 425 / layout[1], 450 / layout[0])
+        self.set_scale(factor)
         self.frame = QImage(self.size, self.size, QImage.Format_RGBA8888_Premultiplied)
         self.pixels = ct.addressof(ct.c_ubyte.from_buffer(self.frame.bits()))
+
+    def set_scale(self, factor):
+        self.scale = self.full_scale * factor
+        self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
     def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0.):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands)
+        self.draw()
+
+    def draw(self):
         self.api.model_draw(self.handle, self.pixels, self.size, self.texture, self.width, self.height,
                             self.scale, self.base.x(), self.base.y())
 
