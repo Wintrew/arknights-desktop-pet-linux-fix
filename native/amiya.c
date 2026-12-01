@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <ctype.h>
 #include <string.h>
+#include <stdint.h>
 
 enum FacePart { FACE_NONE, EYE_LEFT, BROW, MOUTH, EYE_RIGHT };
 
@@ -700,6 +701,21 @@ static spSlot **greeting_order(Model *m, int farSide) {
     return m->greetingOrder;
 }
 
+// Bilinear atlas sampling in premultiplied RGBA. Interpolate two byte
+// channels together; the eight-bit gap holds the intermediate fraction.
+static inline uint32_t lerp_rgba(uint32_t a, uint32_t b, unsigned f) {
+    const uint32_t mask = 0x00ff00ffu, half = 0x00800080u;
+    uint32_t rb = (((a & mask)*(256-f) + (b & mask)*f + half) >> 8) & mask;
+    uint32_t ga = (((a >> 8) & mask)*(256-f) + ((b >> 8) & mask)*f + half) & (mask << 8);
+    return rb | ga;
+}
+
+static inline uint32_t texel(const unsigned char *p) {
+    uint32_t rgba;
+    memcpy(&rgba, p, sizeof(rgba));
+    return rgba;
+}
+
 static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity,
                       unsigned char *dst, int size, const unsigned char *tex, int tw, int th,
                       float scale, float ox, float oy) {
@@ -725,6 +741,8 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
     }
     if (m->variant) expression_vertices(v, n, m->facePart[slot->data->index], m->face, eyes);
     for (int j=0;j<n;j+=2) { v[j]=ox+v[j]*scale; v[j+1]=oy-v[j+1]*scale; }
+    float alpha = slot->color.a * opacity;
+    int untinted = alpha == 1.f && slot->color.r == 1.f && slot->color.g == 1.f && slot->color.b == 1.f;
     for (int j=0;j<count;j+=3) {
         int a=2*tri[j],b=2*tri[j+1],c=2*tri[j+2];
         float x=v[a], y=v[a+1], bx=v[b]-x, by=v[b+1]-y, cx=v[c]-x, cy=v[c+1]-y;
@@ -734,32 +752,48 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
         int top=fmaxf(0,floorf(fminf(y,fminf(v[b+1],v[c+1]))));
         int right=fminf(size,ceilf(fmaxf(x,fmaxf(v[b],v[c]))));
         int bottom=fminf(size,ceilf(fmaxf(y,fmaxf(v[b+1],v[c+1]))));
-        for (int iy=top;iy<bottom;iy++) for(int ix=left;ix<right;ix++) {
-            float dx=ix+.5f-x, dy=iy+.5f-y;
-            float wb=(dx*cy-dy*cx)/det, wc=(bx*dy-by*dx)/det, wa=1-wb-wc;
-            if(wa<0 || wb<0 || wc<0) continue;
-            // The atlases specify linear filtering. UVs address texel edges;
-            // interpolate around the texel centers in premultiplied RGBA.
-            float u = tw*(wa*uv[a]+wb*uv[b]+wc*uv[c]) - .5f;
-            float t = th*(wa*uv[a+1]+wb*uv[b+1]+wc*uv[c+1]) - .5f;
-            u = fminf(tw-1, fmaxf(0, u));
-            t = fminf(th-1, fmaxf(0, t));
-            int u0 = (int)u, t0 = (int)t;
-            int u1 = u0 + (u0 < tw-1), t1 = t0 + (t0 < th-1);
-            const unsigned char *top0 = tex+4*(t0*tw+u0), *top1 = tex+4*(t0*tw+u1);
-            const unsigned char *bot0 = tex+4*(t1*tw+u0), *bot1 = tex+4*(t1*tw+u1);
-            float fu = u-u0, ft = t-t0, color[4];
-            for (int k=0; k<4; ++k) {
-                float upper = top0[k]+fu*(top1[k]-top0[k]);
-                float lower = bot0[k]+fu*(bot1[k]-bot0[k]);
-                color[k] = upper+ft*(lower-upper);
+        float invDet = 1.f / det;
+        float duB = tw*(uv[b]-uv[a]), duC = tw*(uv[c]-uv[a]);
+        float dvB = th*(uv[b+1]-uv[a+1]), dvC = th*(uv[c+1]-uv[a+1]);
+        float du = (cy*duB - by*duC)*invDet, dv = (cy*dvB - by*dvC)*invDet;
+        float duY = (bx*duC - cx*duB)*invDet, dvY = (bx*dvC - cx*dvB)*invDet;
+        for (int iy=top; iy<bottom; iy++) {
+            // Only visit pixels between the two edges that cross this row.
+            float row = iy+.5f, lo = (float)right, hi = (float)left;
+            int edges[4] = {a,b,c,a};
+            for (int e=0; e<3; e++) {
+                int j0=edges[e], j1=edges[e+1];
+                float y0=v[j0+1], y1=v[j1+1];
+                if (y0 == y1 || row < fminf(y0,y1) || row > fmaxf(y0,y1)) continue;
+                float cross = v[j0] + (row-y0)*(v[j1]-v[j0])/(y1-y0);
+                lo=fminf(lo,cross); hi=fmaxf(hi,cross);
             }
-            unsigned char *q=dst+4*(iy*size+ix);
-            float alpha=slot->color.a*opacity, inv=1-color[3]*alpha/255.f;
-            q[0]=fminf(255,color[0]*alpha*slot->color.r+q[0]*inv);
-            q[1]=fminf(255,color[1]*alpha*slot->color.g+q[1]*inv);
-            q[2]=fminf(255,color[2]*alpha*slot->color.b+q[2]*inv);
-            q[3]=color[3]*alpha+q[3]*inv;
+            int first = fmaxf(left, ceilf(lo-.5f)), last = fminf(right-1, floorf(hi-.5f));
+            float rowU = tw*uv[a] - .5f + (row-y)*duY;
+            float rowV = th*uv[a+1] - .5f + (row-y)*dvY;
+            for (int ix=first; ix<=last; ix++) {
+                float dx = ix+.5f-x;
+                float u = fminf(tw-1, fmaxf(0.f, rowU + dx*du));
+                float t = fminf(th-1, fmaxf(0.f, rowV + dx*dv));
+                int u0=(int)u, t0=(int)t;
+                const unsigned char *p = tex + 4*(t0*tw+u0);
+                int nextX = u0 < tw-1 ? 4 : 0, nextY = t0 < th-1 ? 4*tw : 0;
+                uint32_t tl=texel(p), tr=texel(p+nextX), bl=texel(p+nextY), br=texel(p+nextY+nextX);
+                if (!(tl | tr | bl | br)) continue;
+                unsigned fu=(unsigned)((u-u0)*256.f+.5f), ft=(unsigned)((t-t0)*256.f+.5f);
+                uint32_t color = lerp_rgba(lerp_rgba(tl,tr,fu), lerp_rgba(bl,br,fu), ft);
+                unsigned char *q = dst + 4*(iy*size+ix);
+                unsigned ca = color >> 24;
+                if (untinted && ca == 255) {
+                    memcpy(q, &color, sizeof(color));
+                    continue;
+                }
+                float inv = 1.f-ca*alpha/255.f;
+                q[0]=fminf(255,(color & 255)*alpha*slot->color.r+q[0]*inv);
+                q[1]=fminf(255,((color>>8) & 255)*alpha*slot->color.g+q[1]*inv);
+                q[2]=fminf(255,((color>>16) & 255)*alpha*slot->color.b+q[2]*inv);
+                q[3]=ca*alpha+q[3]*inv;
+            }
         }
     }
 }

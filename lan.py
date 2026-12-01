@@ -44,6 +44,8 @@ class Peer:
     address: QHostAddress
     port: int
     seen: float
+    accepts_invites: bool = False
+    retry_after: float = 0.
 
 
 class Link(QObject):
@@ -58,7 +60,7 @@ class Link(QObject):
         sock.setReadBufferSize(MAX_FRAME * 4)
         self.peer = ""
         self.offer = None
-        self.live = self.closed = False
+        self.standby = self.live = self.closed = False
         self.deadline = time.monotonic() + 5.
         sock.readyRead.connect(self.read)
         sock.disconnected.connect(self.close)
@@ -99,6 +101,8 @@ class Roaming(QObject):
         self.identity = ""
         self.peers = {}
         self.incoming = set()
+        self.inviting = {}  # Connections opened by us to welcome a visitor here.
+        self.invited = {}   # Peers offering their own screens over a connected socket.
         self.active = self.pending = None
         self.return_direction = 0
         self.networks = []
@@ -129,7 +133,7 @@ class Roaming(QObject):
         self.server.close()
         self.udp.close()
         self.recall()
-        for link in tuple(self.incoming):
+        for link in (*self.incoming, *self.inviting.values(), *self.invited.values()):
             link.close()
         self.peers.clear()
 
@@ -137,16 +141,21 @@ class Roaming(QObject):
         entries = []
         for interface in QNetworkInterface.allInterfaces():
             flags = interface.flags()
-            if not (flags & QNetworkInterface.IsUp and flags & QNetworkInterface.CanBroadcast):
+            if not flags & QNetworkInterface.IsUp:
                 continue
             for entry in interface.addressEntries():
-                if (entry.ip().protocol() == QAbstractSocket.IPv4Protocol
-                        and entry.prefixLength() > 0 and not entry.broadcast().isNull()):
-                    entries.append(entry)
+                ip, prefix = entry.ip(), entry.prefixLength()
+                if ip.protocol() != QAbstractSocket.IPv4Protocol or ip.isLoopback() or not 0 < prefix <= 32:
+                    continue
+                # Some adapters expose a subnet but omit its broadcast address.
+                if entry.broadcast().isNull() and flags & QNetworkInterface.CanBroadcast and prefix < 31:
+                    entry.setBroadcast(QHostAddress(ip.toIPv4Address() | ((1 << (32-prefix))-1)))
+                entries.append(entry)
         return entries
 
     def local(self, address):
-        return address.isLoopback() or any(address.isInSubnet(n.ip(), n.prefixLength()) for n in self.networks)
+        ipv4 = QHostAddress(address.toIPv4Address())
+        return ipv4.isLoopback() or any(ipv4.isInSubnet(n.ip(), n.prefixLength()) for n in self.networks)
 
     def discover(self):
         while self.udp.hasPendingDatagrams():
@@ -157,24 +166,43 @@ class Roaming(QObject):
             if (self.identity and msg.get("app") == PROTOCOL and node_id(peer) and peer != self.identity
                     and type(port) is int and 0 < port <= 65535 and self.local(address)
                     and (peer in self.peers or len(self.peers) < 256)):
-                self.peers[peer] = Peer(address, port, time.monotonic())
+                previous = self.peers.get(peer)
+                retry_after = previous.retry_after if previous and previous.address == address else 0.
+                self.peers[peer] = Peer(address, port, time.monotonic(), msg.get("invites") is True, retry_after)
+                if not msg.get("reply"):
+                    self.announce(address, datagram.senderPort(), reply=True)
 
-    def announce(self, address, port):
-        beacon = encode(dict(app=PROTOCOL, id=self.identity, port=self.server.serverPort()))
+    def announce(self, address, port, reply=False):
+        beacon = encode(dict(app=PROTOCOL, id=self.identity, port=self.server.serverPort(),
+                             invites=True, reply=reply))
         self.udp.writeDatagram(beacon, address, port)
 
     def pulse(self):
         now = time.monotonic()
         self.networks = self.local_networks()
         for network in self.networks:
-            self.announce(network.broadcast(), self.udp.localPort())
+            if not network.broadcast().isNull():
+                self.announce(network.broadcast(), self.udp.localPort())
         self.peers = {key: peer for key, peer in self.peers.items() if now-peer.seen < TIMEOUT}
-        for link in (*self.incoming, self.pending, self.active):
+        # An enabled host can offer its screen on a connection it initiates.
+        # The guest can then travel even if only this direction is reachable.
+        if len(self.inviting) < 8:
+            for key, peer in self.peers.items():
+                if peer.accepts_invites and key not in self.inviting and now >= peer.retry_after:
+                    peer.retry_after = now + 12.
+                    link = self.watch(QTcpSocket())
+                    link.peer = key
+                    self.inviting[key] = link
+                    link.sock.connected.connect(lambda conn=link: conn.send("invite", app=PROTOCOL,
+                                                src=self.identity, dst=conn.peer))
+                    link.sock.connectToHost(peer.address, peer.port)
+                    break
+        for link in (*self.incoming, *self.inviting.values(), *self.invited.values(), self.pending, self.active):
             if link is None:
                 continue
             if now >= link.deadline:
                 link.close()
-            elif link.live:
+            elif link.live or link.standby:
                 link.send("ping")
 
     def watch(self, sock):
@@ -206,7 +234,7 @@ class Roaming(QObject):
     def travel(self, direction, role, size):
         if self.pending or random.random() >= .25:
             return
-        choices = [key for key in self.peers if not self.active or key != self.active.peer]
+        choices = list(self.destinations() - ({self.active.peer} if self.active else set()))
         if self.active:
             choices.append(self.identity)
         if not choices:
@@ -215,14 +243,30 @@ class Roaming(QObject):
         if target == self.identity:
             self.recall(direction)
             return
-        peer = self.peers[target]
-        link = self.watch(QTcpSocket())
+        self.begin_visit(target, dict(role=role, size=size, direction=direction))
+
+    def destinations(self):
+        return self.peers.keys() | self.invited.keys()
+
+    def begin_visit(self, target, offer):
+        link = self.invited.pop(target, None)
+        connected = link is not None
+        if not connected:
+            link = self.watch(QTcpSocket())
         self.pending = link
         link.peer = target
-        link.offer = dict(role=role, size=size, direction=direction)
-        link.sock.connected.connect(lambda: link.send("visit", app=PROTOCOL, src=self.identity,
-                                    dst=target, name=self.name, **link.offer))
-        link.sock.connectToHost(peer.address, peer.port)
+        link.offer = offer
+        link.deadline = time.monotonic() + 5.
+
+        def request():
+            link.send("visit", app=PROTOCOL, src=self.identity, dst=target, name=self.name, **offer)
+
+        if connected:
+            request()
+        else:
+            peer = self.peers[target]
+            link.sock.connected.connect(request)
+            link.sock.connectToHost(peer.address, peer.port)
 
     def guest_wall(self, link, direction):
         if link in self.incoming and link.live:
@@ -230,10 +274,43 @@ class Roaming(QObject):
 
     def receive(self, link, msg):
         kind = msg["type"]
+        if link.standby and kind == "ping" and not link.live:
+            if link in (self.invited.get(link.peer), self.inviting.get(link.peer)):
+                link.deadline = time.monotonic() + TIMEOUT
+            return
         if link.live:
             link.deadline = time.monotonic() + TIMEOUT
             if kind == "ping":
                 return
+        if kind == "invite" and link in self.incoming and not link.offer:
+            src = msg.get("src")
+            if (msg.get("app") != PROTOCOL or msg.get("dst") != self.identity or not node_id(src)
+                    or src == self.identity or src in self.invited or len(self.invited) >= 8):
+                link.close()
+                return
+            self.incoming.remove(link)
+            self.invited[src] = link
+            link.peer, link.standby = src, True
+            link.deadline = time.monotonic() + TIMEOUT
+            link.send("invited", id=self.identity)
+            if self.pending and not self.pending.standby and self.pending.peer == src:
+                offer = self.pending.offer
+                self.pending.close()
+                self.begin_visit(src, offer)
+            return
+        if self.inviting.get(link.peer) is link:
+            if kind == "invited" and not link.standby and msg.get("id") == link.peer:
+                link.standby = True
+                link.deadline = time.monotonic() + TIMEOUT
+                return
+            if kind != "visit" or not link.standby or msg.get("src") != link.peer or len(self.incoming) >= 8:
+                link.close()
+                return
+            del self.inviting[link.peer]
+            self.incoming.add(link)
+            if link.peer in self.peers:
+                self.peers[link.peer].retry_after = 0.
+            link.deadline = time.monotonic() + 5.
         if link is self.pending and kind == "ready" and msg.get("id") == link.peer:
             previous = self.active
             self.active, self.pending = link, None
@@ -282,6 +359,9 @@ class Roaming(QObject):
         self.return_direction = 0
 
     def ended(self, link):
+        for routes in (self.inviting, self.invited):
+            if routes.get(link.peer) is link:
+                del routes[link.peer]
         if self.pending is link:
             self.pending = None
         if self.active is link:

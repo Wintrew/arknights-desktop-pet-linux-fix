@@ -40,6 +40,8 @@ class RoamingTest(unittest.TestCase):
             desk.net.local_networks = lambda: []
             desk.net.start(QHostAddress.LocalHost, 0)
         self.owner, self.host, self.third = self.desks
+
+    def discover_mesh(self):
         for desk in self.desks:
             for other in self.desks:
                 if desk != other:
@@ -71,6 +73,7 @@ class RoamingTest(unittest.TestCase):
         return next(iter(self.host.guests.values()))
 
     def test_wall_rename_hop_and_tray_recall(self):
+        self.discover_mesh()
         with patch("lan.random.random", return_value=.25):
             self.walk_to_wall(self.owner.home)
             self.assertIsNone(self.owner.net.pending)
@@ -94,7 +97,47 @@ class RoamingTest(unittest.TestCase):
         recall.trigger()
         self.until(lambda: self.owner.home.isVisible() and not self.third.guests)
 
+    def test_one_way_discovery_unicast_and_reciprocal_visits(self):
+        mac, windows = self.owner, self.host
+        self.third.net.stop()
+        # Only Windows' broadcast reaches the Mac. Its unicast answer lets
+        # Windows discover it even without the reciprocal broadcast.
+        windows.net.announce(QHostAddress.LocalHost, mac.net.udp.localPort())
+        self.until(lambda: mac.net.identity in windows.net.peers and windows.net.identity in mac.net.peers)
+        # Now remove even the Windows -> Mac discovery and listening paths.
+        # The Mac can still connect to Windows to offer its own screen.
+        windows.net.peers.clear()
+        mac.net.server.close()
+        mac.net.pulse()
+        self.until(lambda: mac.net.identity in windows.net.invited)
+        with patch("lan.random.random", return_value=0.):
+            with self.choose(windows):
+                self.walk_to_wall(mac.home)
+                self.until(lambda: len(windows.guests) == 1)
+            with self.choose(mac):
+                self.walk_to_wall(windows.home)
+                self.until(lambda: len(mac.guests) == 1)
+        self.assertTrue(mac.home.isHidden() and windows.home.isHidden())
+        self.assertEqual(windows.net.active.peer, mac.net.identity)
+        self.assertTrue(windows.net.active.standby)
+        windows.net.recall()
+        self.until(lambda: not mac.guests and windows.home.isVisible())
+        self.assertTrue(mac.home.isHidden() and windows.guests)
+        mac.net.recall()
+        self.until(lambda: not windows.guests and mac.home.isVisible())
+
+    def test_idle_invites_do_not_create_visitors(self):
+        self.discover_mesh()
+        self.owner.net.pulse()
+        self.until(lambda: any(d.net.invited for d in (self.host, self.third)))
+        for d in self.desks:
+            self.assertFalse(d.guests)
+            self.assertIsNone(d.net.active)
+        self.owner.set_enabled(False)
+        self.until(lambda: all(not d.net.invited for d in (self.host, self.third)))
+
     def test_disconnect_disable_and_canceled_handoff(self):
+        self.discover_mesh()
         self.visit()
         link = next(iter(self.host.guests))
         link.deadline = 0.

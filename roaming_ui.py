@@ -47,7 +47,7 @@ class RoamingDesktop:
         recall.setEnabled(bool(self.net.active or self.net.pending))
         recall.triggered.connect(lambda: self.net.recall())
         if self.net.identity:
-            menu.addAction(f"已发现 {len(self.net.peers)} 台电脑").setEnabled(False)
+            menu.addAction(f"已发现 {len(self.net.destinations())} 台电脑").setEnabled(False)
 
     def tray_actions(self):
         self.tray_menu.clear()
