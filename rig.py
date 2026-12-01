@@ -24,12 +24,16 @@ def library_path():
         return ROOT / name
     source = ROOT / "vendor/spine-c"
     inputs = [ROOT / "native/amiya.c", *sorted((source / "src/spine").glob("*.c"))]
+    if sys.platform == "darwin":
+        inputs.append(ROOT / "native/media.m")
     lib = ROOT / "build" / name
     lib.parent.mkdir(exist_ok=True)
     headers = list((source / "include/spine").glob("*.h"))
     if not lib.exists() or lib.stat().st_mtime < max(p.stat().st_mtime for p in inputs + headers):
         temporary = lib.with_name(f"{lib.name}.{os.getpid()}")
         flags = ["-static-libgcc", "-Wl,--export-all-symbols"] if windows else ["-fPIC"]
+        if sys.platform == "darwin":
+            flags += ["-framework", "AppKit", "-framework", "ApplicationServices"]
         subprocess.run([os.getenv("CC", "gcc" if windows else "cc"), "-O2", "-std=c99", "-shared", *flags,
                         "-I" + str(source / "include"), *inputs, "-lm", "-o", temporary], check=True)
         temporary.replace(lib)
@@ -45,7 +49,7 @@ def load_library():
         ("model_close", None, [ptr]),
         ("model_walk_speed", f, [ptr]),
         ("model_motion", None, [ptr, i]),
-        ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f)]),
+        ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f]),
         ("model_flip_center", None, [ptr, ct.POINTER(f)]),
         ("model_support", None, [ptr, f, ct.POINTER(f)]),
         ("model_palm", None, [ptr, i, ct.POINTER(f)]),
@@ -53,6 +57,9 @@ def load_library():
     ]:
         fn = getattr(api, name)
         fn.restype, fn.argtypes = result, args
+    if sys.platform == "darwin":
+        api.send_media_key.restype = i
+        api.send_media_key.argtypes = [i]
     return api
 
 
@@ -89,9 +96,9 @@ class Rig:
         self.frame = QImage(self.size, self.size, QImage.Format_RGBA8888_Premultiplied)
         self.pixels = ct.addressof(ct.c_ubyte.from_buffer(self.frame.bits()))
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None):
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0.):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
-        self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose)
+        self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands)
         self.api.model_draw(self.handle, self.pixels, self.size, self.texture, self.width, self.height,
                             self.scale, self.base.x(), self.base.y())
 

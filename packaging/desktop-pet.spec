@@ -33,5 +33,5 @@ files = COLLECT(exe, analysis.binaries, analysis.datas, name="ArknightsDesktopPe
 if not windows:
     app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
                  bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
-                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.2.0",
-                             "CFBundleVersion": "5", "LSMinimumSystemVersion": "14.4", "LSUIElement": True})
+                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.3.0",
+                             "CFBundleVersion": "6", "LSMinimumSystemVersion": "14.4", "LSUIElement": True})

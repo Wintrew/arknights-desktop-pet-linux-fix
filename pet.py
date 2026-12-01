@@ -4,8 +4,9 @@ import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
+from media_controls import MEDIA_LABELS, MediaButton, send_media
 from rig import DENSITY, Rig
 from roster import ROSTER
 
@@ -53,7 +54,7 @@ def sample_flip(elapsed):
 
 class Amiya(QWidget):
     # Keep space around the skeleton origin for ears and swinging arms.
-    window_anchor = QPointF(240, 248)
+    window_anchor = QPointF(240, 298)
     grip_radius = 32
 
     def __init__(self):
@@ -64,11 +65,15 @@ class Amiya(QWidget):
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setMouseTracking(True)
-        self.resize(480, 320)
+        self.resize(480, 370)
         self.rig = Rig()
         self.hover_area = QRegion()
         self.leave_time = 0.
         self.menu_open = False
+        self.hover_time = self.hands = 0.
+        self.buttons = [MediaButton(i, self) for i in range(len(MEDIA_LABELS))]
+        for i, button in enumerate(self.buttons):
+            button.clicked.connect(lambda checked=False, index=i: self.activate_media(index))
         self.rig.step(0, 0, 0, 0)
         area = QApplication.primaryScreen().availableGeometry()
         self.root = QPointF(area.center().x(), area.bottom() - 6)
@@ -138,8 +143,38 @@ class Amiya(QWidget):
         painter.end()
         # Shape the native input region to the character, including on X11.
         mask = self.frame.createAlphaMask(Qt.ThresholdDither)
-        self.setMask(QRegion(QBitmap.fromImage(mask)) | handles)
+        self.body_region = QRegion(QBitmap.fromImage(mask)) | handles
+        self.setMask(self.body_region | self.layout_media())
         self.update()
+
+    def activate_media(self, index):
+        message = send_media(index, self)
+        if message:
+            QToolTip.showText(QCursor.pos(), message, self.buttons[index])
+
+    def layout_media(self):
+        region = QRegion()
+        # All three controls stay within the available screen, even near a corner.
+        screen = QApplication.screenAt(self.root.toPoint()) or self.screen()
+        area = screen.availableGeometry().translated(-self.pos())
+        cx = clamp(self.origin.x(), area.left()+65, area.right()-65)
+        for i, button in enumerate(self.buttons):
+            t = clamp((self.hover_time - .28 - .075*i)/.19, 0., 1.)
+            if self.mode != "hover" or self.menu_open or t == 0.:
+                button.hide()
+                continue
+            # Fast rise, slight overshoot, then settle into the row.
+            u = t - 1.
+            pop = 1. + 2.5*u**3 + 1.5*u**2
+            size = max(1, round(38*pop))
+            cy = max(22., self.hover_area.boundingRect().top() - 22., area.top()+22.)
+            rect = QRect(0, 0, size, size)
+            rect.moveCenter(QPointF(cx + (i-1)*43, cy + 12*(1.-t)**2).toPoint())
+            button.setGeometry(rect)
+            button.setEnabled(t >= .45)
+            button.show()
+            region |= QRegion(rect, QRegion.Ellipse)
+        return region
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -189,7 +224,10 @@ class Amiya(QWidget):
             previous, self.rig = self.rig, replacement
             previous.close()
             self.setWindowTitle(name)
+            self.hands = self.hover_time = 0.
             self.redraw()
+            if self.mode == "hover":
+                self.hover_area = self.body_region
         self.leave_time = 0.
 
     def update_hover(self, cursor, dt):
@@ -202,10 +240,13 @@ class Amiya(QWidget):
                 return
             self.mode = "hover"
             self.rig.walk(False)
-            self.hover_area = self.mask()
+            self.hover_area = self.body_region
+            self.hover_time = 0.
             self.leave_time = 0.
-        if over_body or self.hover_area.contains(local) or self.menu_open:
+        if over_body or self.hover_area.contains(local) or self.menu_open or any(b.isDown() for b in self.buttons):
             self.leave_time = 0.
+            if not self.menu_open:
+                self.hover_time = min(1.2, self.hover_time + dt)
         else:
             self.leave_time += dt
             if self.leave_time >= .30:
@@ -248,7 +289,7 @@ class Amiya(QWidget):
         self.flip_foot_x = self.root.x() + self.facing*(left_foot+right_foot)*.5
         self.flip_landing_foot_x = None
         self.flip_launch_center = self.root + QPointF(self.facing*self.flip_pivot.x(), self.flip_pivot.y())
-        self.flip_time = self.flip_degrees = 0.
+        self.flip_time = self.flip_degrees = self.hands = 0.
         self.unsetCursor()
         self.rig.walk(False)
         self.mode = "flip"
@@ -347,8 +388,12 @@ class Amiya(QWidget):
         self.spin += (-32*math.sin(self.angle-rest_angle) - (3.6 if held else 7.)*self.spin)*dt
         self.angle = clamp(self.angle + self.spin*dt, -1., 1.)
         impact, face = self.reaction(dt)
+        greeting = self.mode == "hover" and not self.menu_open and self.hover_time < .66
+        speed = dt / (.24 if greeting else .30)
+        self.hands = clamp(self.hands + (speed if greeting else -speed), 0., 1.)
+        reach = self.hands*self.hands*(3. - 2.*self.hands)
         self.rig.step(dt, self.side, self.weight, self.angle*self.facing,
-                      self.air, self.leg_lag, impact, face)
+                      self.air, self.leg_lag, impact, face, hands=reach*(1.-self.weight))
         ground_offset = self.rig.support(self.angle * self.facing)[2]
         ground_y = floor + ground_offset
         left, right = area.left()+60, area.right()-60

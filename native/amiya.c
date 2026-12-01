@@ -20,7 +20,7 @@ typedef struct {
     spBone *waist, *lowerBack, *chest, *head;
     spIkConstraint *ankleIK[2], *toeIK[2];
     int liftedSide;
-    float lift, walkMix, leftSupport;
+    float greeting, lift, walkMix, leftSupport;
     spAnimation *walk, *idle;
     spBone *thigh[2], *shin[2], *ankle[2];
     int variant, face, keepAuthoredPose;
@@ -510,7 +510,7 @@ void model_flip_center(Model *m, float *out) {
 }
 
 void model_step(Model *m, float dt, int side, float weight, float lean,
-                float air, float lag, float impact, int face, const FlipPose *flip) {
+                float air, float lag, float impact, int face, const FlipPose *flip, float greeting) {
     spSkeleton_setToSetupPose(m->s);
     spAnimationState_update(m->state, dt);
     spAnimationState_apply(m->state, m->s);
@@ -522,6 +522,26 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     } else {
         pose_legs(m, air, lag, impact, side);
         pose_face(m, face);
+    }
+    m->greeting = greeting;
+    if (greeting > .001f) {
+        // Free both arms from any authored idle IK before posing the elbows.
+        for (int i = 0; i < m->s->ikConstraintsCount; i++) {
+            spIkConstraint *ik = m->s->ikConstraints[i];
+            for (int j = 0; j < ik->bonesCount; j++) {
+                spBone *b = ik->bones[j];
+                if (b == m->arm[0] || b == m->arm[1] || b == m->forearm[0] || b == m->forearm[1]) {
+                    ik->mix *= 1.f - greeting;
+                    break;
+                }
+            }
+        }
+        spSkeleton_updateWorldTransform(m->s);
+        for (int i = 0; i < 2; i++) {
+            float outward = m->arm[i]->worldX > m->arm[1-i]->worldX ? 1.f : -1.f;
+            aim_segment(m, m->arm[i], m->forearm[i], .92f*outward, .75f, greeting);
+            aim_segment(m, m->forearm[i], use_cuff(m, i) ? NULL : m->hand[i], .22f*outward, 1.f, greeting);
+        }
     }
     m->liftedSide = side;
     m->lift = weight;
@@ -540,8 +560,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     }
 }
 
-static int lifted_slot(Model *m, spSlot *slot) {
-    int side = m->liftedSide;
+static int lifted_slot(Model *m, spSlot *slot, int side) {
     if (slot == m->glove[side] || slot->bone == m->arm[side] ||
         slot->bone == m->forearm[side]) return 1;
     const char *name = slot->data->name;
@@ -558,10 +577,11 @@ void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex
     int slots = m->s->slotsCount;
     // The base rig draws the face over the hands. Bring the raised glove and
     // sleeve forward gradually so the contact stays visible as the arm lifts.
-    float front = fminf(1, fmaxf(0, (m->lift-.30f)/.65f));
+    float front = fminf(1, fmaxf(0, (fmaxf(m->lift, m->greeting)-.30f)/.65f));
     for (int s=0; s<(front > 0 ? 2*slots : slots); ++s) {
         spSlot *slot=m->s->drawOrder[s % slots];
-        if (s >= slots && !lifted_slot(m, slot)) continue;
+        if (s >= slots && !lifted_slot(m, slot, m->liftedSide) &&
+            !(m->greeting > .30f && lifted_slot(m, slot, 1-m->liftedSide))) continue;
         const float *uv; const unsigned short *tri; int count;
         float *v=m->vertices;
         int n=geometry(slot,v,&uv,&tri,&count);

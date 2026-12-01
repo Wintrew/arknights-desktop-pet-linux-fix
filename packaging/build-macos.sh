@@ -5,7 +5,7 @@ python="${PET_BUILD_PYTHON:-.venv/bin/python}"
 stage="build/release"
 mkdir -p "$stage/Amiya.iconset" dist
 cc -O2 -std=c99 -dynamiclib -arch arm64 -arch x86_64 -mmacosx-version-min=14.4 \
-    -Ivendor/spine-c/include native/amiya.c vendor/spine-c/src/spine/*.c -o "$stage/libamiya.dylib"
+    -Ivendor/spine-c/include native/amiya.c native/media.m -framework AppKit -framework ApplicationServices vendor/spine-c/src/spine/*.c -o "$stage/libamiya.dylib"
 "$python" - <<'PY'
 from pathlib import Path
 from PySide6.QtCore import Qt, QRectF
@@ -35,4 +35,4 @@ trap 'rm -rf "$image"' EXIT
 ditto "$bundle" "$image/Arknights Desktop Pet.app"
 ln -sfn /Applications "$image/Applications"
 hdiutil create -ov -format UDZO -fs HFS+ -volname "Arknights Desktop Pet" \
-    -srcfolder "$image" dist/Arknights-Desktop-Pet-1.2.0-macOS-universal.dmg
+    -srcfolder "$image" dist/Arknights-Desktop-Pet-1.3.0-macOS-universal.dmg
