@@ -26,7 +26,7 @@ for size in (16, 32, 128, 256, 512):
         assert icon.scaled(size*density, size*density, Qt.KeepAspectRatio, Qt.SmoothTransformation).save(str(path))
 PY
 iconutil -c icns "$stage/Amiya.iconset" -o "$stage/Amiya.icns"
-"$python" -m PyInstaller --clean --noconfirm packaging/macos.spec
+"$python" -m PyInstaller --clean --noconfirm packaging/desktop-pet.spec
 bundle="dist/Arknights Desktop Pet.app"
 codesign --verify --deep --strict "$bundle"
 "$bundle/Contents/MacOS/ArknightsDesktopPet" --check-assets
@@ -35,4 +35,4 @@ trap 'rm -rf "$image"' EXIT
 ditto "$bundle" "$image/Arknights Desktop Pet.app"
 ln -sfn /Applications "$image/Applications"
 hdiutil create -ov -format UDZO -fs HFS+ -volname "Arknights Desktop Pet" \
-    -srcfolder "$image" dist/Arknights-Desktop-Pet-1.0.0-macOS-universal.dmg
+    -srcfolder "$image" dist/Arknights-Desktop-Pet-1.2.0-macOS-universal.dmg

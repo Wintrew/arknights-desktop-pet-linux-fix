@@ -17,7 +17,7 @@ typedef struct {
     spAnimationState *state;
     spBone *hand[2], *arm[2], *forearm[2];
     spSlot *glove[2], *shoe[2];
-    spBone *waist;
+    spBone *waist, *lowerBack, *chest, *head;
     spIkConstraint *ankleIK[2], *toeIK[2];
     int liftedSide;
     float lift, walkMix, leftSupport;
@@ -115,13 +115,14 @@ static int bind_legs(Model *m, const float *gait) {
     return 1;
 }
 
-Model *model_open(const char *atlas, const char *skel, const char *const *bindings, const float *gait, int keepAuthoredPose) {
+Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength, const char *const *bindings, const float *gait, int keepAuthoredPose) {
     Model *m = calloc(1, sizeof(Model));
+    if (!m) return NULL;
     m->keepAuthoredPose = keepAuthoredPose;
-    m->atlas = spAtlas_createFromFile(atlas, NULL);
+    m->atlas = spAtlas_create(atlas, atlasLength, "", NULL);
     if (!m->atlas) goto failed;
     spSkeletonBinary *reader = spSkeletonBinary_create(m->atlas);
-    m->data = spSkeletonBinary_readSkeletonDataFile(reader, skel);
+    m->data = spSkeletonBinary_readSkeletonData(reader, skel, skelLength);
     if (!m->data) fprintf(stderr, "%s\n", reader->error);
     spSkeletonBinary_dispose(reader);
     if (!m->data) goto failed;
@@ -160,6 +161,10 @@ Model *model_open(const char *atlas, const char *skel, const char *const *bindin
         m->idle = spSkeletonData_findAnimation(m->data, "Relax");
     }
     if (!m->vertices || !m->idle || !m->walk || !bind_legs(m, gait)) goto failed;
+    m->head = spSkeleton_findBone(m->s, "F_Head");
+    if (!m->head || !m->head->parent || !m->head->parent->parent) goto failed;
+    m->chest = m->head->parent;
+    m->lowerBack = m->chest->parent;
     spAnimationState_setAnimation(m->state, 0, m->walk, 1);
     return m;
 failed:
@@ -308,6 +313,31 @@ static JointMotion joint_motion(spBone *b, float x, float y, float degrees) {
     return (JointMotion){b->worldX, b->worldY, x, y, sinf(radians), cosf(radians), degrees};
 }
 
+// Apply absolute world-space turns while carrying each segment to its new joint.
+static void rotate_leg(Model *m, int i, float hipTurn, float shinTurn, float shoeTurn) {
+    spBone *hip = m->thigh[i], *knee = m->shin[i], *shoe = m->ankle[i];
+    JointMotion motion[3];
+    motion[0] = joint_motion(hip, hip->worldX, hip->worldY, hipTurn);
+    JointMotion h = motion[0];
+    float kx = knee->worldX-h.fromX, ky = knee->worldY-h.fromY;
+    motion[1] = joint_motion(knee, h.toX+h.cosine*kx-h.sine*ky, h.toY+h.sine*kx+h.cosine*ky,
+                             shinTurn);
+    JointMotion k = motion[1];
+    float ax = shoe->worldX-k.fromX, ay = shoe->worldY-k.fromY;
+    motion[2] = joint_motion(shoe, k.toX+k.cosine*ax-k.sine*ay, k.toY+k.sine*ax+k.cosine*ay,
+                             shoeTurn);
+    for (int j = 0; j < m->s->bonesCount; j++) {
+        int segment = (int)m->legGroup[j] - 3*i - 1;
+        if (segment < 0 || segment > 2) continue;
+        spBone *b = m->s->bones[j];
+        JointMotion t = motion[segment];
+        float bx = b->worldX-t.fromX, by = b->worldY-t.fromY;
+        CONST_CAST(float, b->worldX) = t.toX+t.cosine*bx-t.sine*by;
+        CONST_CAST(float, b->worldY) = t.toY+t.sine*bx+t.cosine*by;
+        spBone_rotateWorld(b, t.degrees);
+    }
+}
+
 // Solve the two-link leg in world space after the authored Spine constraints.
 // Rigidly carry every bone of each segment, including separately rigged soles.
 static void plant_shoe(Model *m, int i, float relativePhase, float contact) {
@@ -339,26 +369,7 @@ static void plant_shoe(Model *m, int i, float relativePhase, float contact) {
     float hipTurn = turn_toward(knee->worldX-hip->worldX, knee->worldY-hip->worldY, thighX, thighY);
     float shinTurn = turn_toward(shoe->worldX-knee->worldX, shoe->worldY-knee->worldY,
                                  ux*reach-thighX, uy*reach-thighY);
-    JointMotion motion[3];
-    motion[0] = joint_motion(hip, hip->worldX, hip->worldY, hipTurn*m->walkMix);
-    JointMotion h = motion[0];
-    float kx = knee->worldX-h.fromX, ky = knee->worldY-h.fromY;
-    motion[1] = joint_motion(knee, h.toX+h.cosine*kx-h.sine*ky, h.toY+h.sine*kx+h.cosine*ky,
-                             shinTurn*m->walkMix);
-    JointMotion k = motion[1];
-    float ax = shoe->worldX-k.fromX, ay = shoe->worldY-k.fromY;
-    motion[2] = joint_motion(shoe, k.toX+k.cosine*ax-k.sine*ay, k.toY+k.sine*ax+k.cosine*ay,
-                             shoeTurn*m->walkMix);
-    for (int j = 0; j < m->s->bonesCount; j++) {
-        int segment = (int)m->legGroup[j] - 3*i - 1;
-        if (segment < 0 || segment > 2) continue;
-        spBone *b = m->s->bones[j];
-        JointMotion t = motion[segment];
-        float bx = b->worldX-t.fromX, by = b->worldY-t.fromY;
-        CONST_CAST(float, b->worldX) = t.toX+t.cosine*bx-t.sine*by;
-        CONST_CAST(float, b->worldY) = t.toY+t.sine*bx+t.cosine*by;
-        spBone_rotateWorld(b, t.degrees);
-    }
+    rotate_leg(m, i, hipTurn*m->walkMix, shinTurn*m->walkMix, shoeTurn*m->walkMix);
 }
 
 static void settle_walk_feet(Model *m) {
@@ -460,8 +471,46 @@ static void pose_face(Model *m, int face) {
         spSkeleton_setAttachment(m->s, slots[i], expressions[face - 1][i]);
 }
 
+// The exported characters share a head -> chest -> lower trunk chain, but
+// some of them also parent the legs to that last bone.
+static void bend_joint(spBone *bone, float degrees) {
+    spBone *parent = bone->parent;
+    float determinant = parent->a*parent->d - parent->b*parent->c;
+    bone->rotation += determinant < 0.f ? -degrees : degrees;
+}
+
+typedef struct {
+    float fold, thigh, shin, arm, forearm, reach;
+} FlipPose;
+
+static void pose_flip_trunk(Model *m, const FlipPose *p) {
+    bend_joint(m->lowerBack, -.49f*p->fold);
+    bend_joint(m->chest, -.37f*p->fold);
+    bend_joint(m->head, -.14f*p->fold);
+    for (int i = 0; i < 2; i++) {
+        if (m->thigh[i]->parent == m->lowerBack)
+            bend_joint(m->thigh[i], .49f*p->fold);
+    }
+    spSkeleton_updateWorldTransform(m->s);
+    for (int i = 0; i < 2; i++) {
+        float arm = (p->arm + (i ? 3.f : -3.f)) * .017453293f;
+        float elbow = p->forearm * .017453293f;
+        aim_segment(m, m->arm[i], m->forearm[i], sinf(arm), -cosf(arm), p->reach);
+        aim_segment(m, m->forearm[i], use_cuff(m, i) ? NULL : m->hand[i],
+                    sinf(elbow), -cosf(elbow), p->reach);
+    }
+}
+
+// A pose-dependent rotation center keeps the head and knees coming toward
+// each other even on the skins with long ears, wings or weapons.
+void model_flip_center(Model *m, float *out) {
+    spBone *nearHip = m->thigh[0], *farHip = m->thigh[1];
+    out[0] = .56f*m->head->worldX + .20f*m->chest->worldX + .12f*(nearHip->worldX + farHip->worldX);
+    out[1] = .56f*m->head->worldY + .20f*m->chest->worldY + .12f*(nearHip->worldY + farHip->worldY);
+}
+
 void model_step(Model *m, float dt, int side, float weight, float lean,
-                float air, float lag, float impact, int face) {
+                float air, float lag, float impact, int face, const FlipPose *flip) {
     spSkeleton_setToSetupPose(m->s);
     spAnimationState_update(m->state, dt);
     spAnimationState_apply(m->state, m->s);
@@ -483,7 +532,12 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
         aim_segment(m, arm, elbow, dx, 1.f, weight);
         aim_segment(m, elbow, use_cuff(m, side) ? NULL : m->hand[side], dx, 1.f, weight);
     }
+    if (flip) pose_flip_trunk(m, flip);
     settle_walk_feet(m);
+    if (flip) {
+        for (int i = 0; i < 2; i++)
+            rotate_leg(m, i, flip->thigh, flip->shin, .22f*flip->shin);
+    }
 }
 
 static int lifted_slot(Model *m, spSlot *slot) {

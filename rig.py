@@ -18,17 +18,19 @@ DENSITY = 2
 
 
 def library_path():
+    windows = sys.platform == "win32"
+    name = "amiya.dll" if windows else "libamiya.dylib" if sys.platform == "darwin" else "libamiya.so"
     if getattr(sys, "frozen", False):
-        return ROOT / "libamiya.dylib"
+        return ROOT / name
     source = ROOT / "vendor/spine-c"
     inputs = [ROOT / "native/amiya.c", *sorted((source / "src/spine").glob("*.c"))]
-    suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    lib = ROOT / "build" / ("amiya" + suffix)
+    lib = ROOT / "build" / name
     lib.parent.mkdir(exist_ok=True)
     headers = list((source / "include/spine").glob("*.h"))
     if not lib.exists() or lib.stat().st_mtime < max(p.stat().st_mtime for p in inputs + headers):
         temporary = lib.with_name(f"{lib.name}.{os.getpid()}")
-        subprocess.run([os.getenv("CC", "cc"), "-O2", "-std=c99", "-shared", "-fPIC",
+        flags = ["-static-libgcc", "-Wl,--export-all-symbols"] if windows else ["-fPIC"]
+        subprocess.run([os.getenv("CC", "gcc" if windows else "cc"), "-O2", "-std=c99", "-shared", *flags,
                         "-I" + str(source / "include"), *inputs, "-lm", "-o", temporary], check=True)
         temporary.replace(lib)
     return lib
@@ -38,12 +40,13 @@ def load_library():
     api = ct.CDLL(str(library_path()))
     ptr, f, i = ct.c_void_p, ct.c_float, ct.c_int
     for name, result, args in [
-        ("model_open", ptr, [ct.c_char_p, ct.c_char_p, ct.POINTER(ct.c_char_p), ct.POINTER(f), i]),
+        ("model_open", ptr, [ct.c_char_p, i, ct.c_char_p, i, ct.POINTER(ct.c_char_p), ct.POINTER(f), i]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
         ("model_walk_speed", f, [ptr]),
         ("model_motion", None, [ptr, i]),
-        ("model_step", None, [ptr, f, i, f, f, f, f, f, i]),
+        ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f)]),
+        ("model_flip_center", None, [ptr, ct.POINTER(f)]),
         ("model_support", None, [ptr, f, ct.POINTER(f)]),
         ("model_palm", None, [ptr, i, ct.POINTER(f)]),
         ("model_draw", None, [ptr, ptr, i, ptr, i, i, f, f, f]),
@@ -70,8 +73,10 @@ class Rig:
             bindings = (ct.c_char_p * len(names))(*(n.encode() for n in names))
         g = profile.gait
         gait = (ct.c_float * 12)(g.cycles, g.left_midstance, g.stride, g.floor, *g.left, *g.right)
-        self.handle = self.api.model_open(os.fsencode(asset.with_suffix(".atlas")),
-                                          os.fsencode(asset.with_suffix(".skel")), bindings, gait, g.keep_authored_pose)
+        atlas = asset.with_suffix(".atlas").read_bytes()
+        skeleton = asset.with_suffix(".skel").read_bytes()
+        self.handle = self.api.model_open(atlas, len(atlas), skeleton, len(skeleton),
+                                          bindings, gait, g.keep_authored_pose)
         if not self.handle:
             raise RuntimeError(f"无法加载{name}的模型或骨骼绑定")
         self.size, self.base, self.scale = SIZE, BASE, SCALE
@@ -84,10 +89,16 @@ class Rig:
         self.frame = QImage(self.size, self.size, QImage.Format_RGBA8888_Premultiplied)
         self.pixels = ct.addressof(ct.c_ubyte.from_buffer(self.frame.bits()))
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0):
-        self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face)
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None):
+        pose = (ct.c_float * 6)(*flip) if flip is not None else None
+        self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose)
         self.api.model_draw(self.handle, self.pixels, self.size, self.texture, self.width, self.height,
                             self.scale, self.base.x(), self.base.y())
+
+    def flip_center(self):
+        xy = (ct.c_float * 2)()
+        self.api.model_flip_center(self.handle, xy)
+        return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
 
     def support(self, angle=0.):
         feet = (ct.c_float * 4)()

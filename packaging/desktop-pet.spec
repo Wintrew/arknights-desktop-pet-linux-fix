@@ -1,14 +1,18 @@
 from pathlib import Path
 from importlib.metadata import distribution
+import sys
 import sysconfig
 
 root = Path(SPECPATH).parent
+windows = sys.platform == "win32"
+python_license = Path(sys.base_prefix) / "LICENSE.txt" if windows else Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
+native_library = root / "build/amiya.dll" if windows else root / "build/release/libamiya.dylib"
 notices = [
     (str(root / "THIRD_PARTY.md"), "Licenses"),
     (str(root / "vendor/spine-c/LICENSE"), "Licenses/Spine"),
     (str(root / "packaging/licenses/GPL-3.0.txt"), "Licenses/Qt"),
     (str(root / "packaging/licenses/LGPL-3.0.txt"), "Licenses/Qt"),
-    (str(Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"), "Licenses/Python"),
+    (str(python_license), "Licenses/Python"),
 ]
 for pkg in ("pyinstaller", "PySide6-Essentials", "shiboken6"):
     dist = distribution(pkg)
@@ -18,14 +22,16 @@ for pkg in ("pyinstaller", "PySide6-Essentials", "shiboken6"):
 
 analysis = Analysis(
     [str(root / "pet.py")], pathex=[str(root)],
-    binaries=[(str(root / "build/release/libamiya.dylib"), ".")],
+    binaries=[(str(native_library), ".")],
     datas=[(str(root / "assets"), "assets"), *notices],
 )
 archive = PYZ(analysis.pure)
 exe = EXE(archive, analysis.scripts, [], exclude_binaries=True, name="ArknightsDesktopPet",
-          console=False, target_arch="universal2", icon=str(root / "build/release/Amiya.icns"))
+          console=False, target_arch=None if windows else "universal2",
+          icon=str(root / ("packaging/Amiya.ico" if windows else "build/release/Amiya.icns")))
 files = COLLECT(exe, analysis.binaries, analysis.datas, name="ArknightsDesktopPet")
-app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
-             bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
-             info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.0.0",
-                         "CFBundleVersion": "1", "LSMinimumSystemVersion": "14.4", "LSUIElement": True})
+if not windows:
+    app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
+                 bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
+                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.2.0",
+                             "CFBundleVersion": "5", "LSMinimumSystemVersion": "14.4", "LSUIElement": True})

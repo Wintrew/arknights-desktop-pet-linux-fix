@@ -1,6 +1,10 @@
 # 明日方舟桌宠
 
-七位角色会沿桌面下沿行走。把鼠标停在角色身上可以切换角色，用鼠标拉住手掌可以把她提起来。
+七位角色会沿桌面下沿行走。右键可以切换角色，用鼠标拉住手掌可以把她提起来。
+
+## 安装 Windows 版
+
+从 [GitHub Releases](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。应用内置七套模型和运行环境，可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
 
 ## 安装 macOS 版
 
@@ -10,8 +14,9 @@
 
 双击 macOS 的 `启动阿米娅.command`。首次启动需要 Python 3.10+、C 编译器（macOS 可用 Xcode Command Line Tools）和网络来安装 PySide6。脚本在项目内创建虚拟环境，首次运行或 C 源码更改后编译 Spine 模块。之后可以离线运行。
 
-- 鼠标移到角色身上，她会停下待机。停留约半秒，旁边会弹出「切换角色」。选择角色后，移开鼠标即可恢复行走。右键菜单也可以切换。
+- 鼠标移到角色身上，她会停下待机。移开鼠标恢复行走。右键打开「切换角色」，再选择干员。
 - 可选阿米娅、克丽斯腾、缪尔赛思、塞雷娅、淬羽赫默、新约能天使和霍尔海雅。克丽斯腾使用战斗模型的 `Move_A` 和 `Idle_A`，其他角色使用默认服装的基建行走和待机动画。
+- 角色走路或悬停时，右键选择「后空翻」。她会先屈髋下蹲、向后摆臂，蹬地时就开始向后旋转。离地后弯腰收膝，收团越紧转得越快，落地前展体减速，脚触地后再下蹲缓冲并接回走路。
 - 指针进入手掌周围 32 个逻辑像素时会变成手形。按住左键提起任意一只手，左右拖动或突然停下，可以看到身体摆动并逐渐稳定。
 - 松手会保留拖动速度，角色落回桌面下沿后恢复行走。切换到其他普通窗口后桌宠仍保持置顶。右键打开「表情」，可选择随互动变化、微笑、紧张或闭眼，也可以从右键菜单退出。
 
@@ -29,6 +34,16 @@ Qt 6 提供透明置顶窗口、鼠标事件与桌面坐标。每帧由 Spine 3.
 python3.12 -m venv .venv
 .venv/bin/python -m pip install PySide6-Essentials==6.8.3 pyinstaller==6.22.3
 ./packaging/build-macos.sh
+```
+
+## 构建 Windows 发布包
+
+在 Windows x64 上使用 64 位 Python 3.12 和 MinGW-w64 的 `gcc`。把编译器加入 PATH，在仓库根目录运行以下命令。脚本会解压 ZIP 到含中文的临时目录，检查七套资源并测试应用启动。
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install PySide6-Essentials==6.8.3 pyinstaller==6.22.3
+.venv\Scripts\python packaging/build-windows.py
 ```
 
 ## 素材和运行时

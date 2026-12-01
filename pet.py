@@ -2,9 +2,9 @@ import math
 import sys
 import time
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
-from PySide6.QtWidgets import QApplication, QFrame, QGridLayout, QLabel, QMenu, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QWidget
 
 from rig import DENSITY, Rig
 from roster import ROSTER
@@ -12,6 +12,43 @@ from roster import ROSTER
 
 def clamp(value, low, high):
     return min(high, max(low, value))
+
+
+# Each key sets the time, relative angular speed and joint pose. The pose
+# contains trunk flexion, thigh/shin turns, upper/lower arm directions and
+# the arm blend. Angles are measured in degrees.
+FLIP_TAKEOFF = .34
+FLIP_TOUCHDOWN = 1.04
+FLIP_POSES = (
+    (0.,             0.,  ( 0,   0,   0,   0,   0, 0.)),
+    (.22,            0.,  (41,  52, -38, -43, -24, .95)),  # deepest crouch
+    (FLIP_TAKEOFF,   .64, (-7,   6,  -6, 136, 155, .96)),  # leaving the ground
+    (.45,            .87, ( 9,  36, -27, 120, 105, .97)),
+    (.57,           1.61, (63,  96, -40,  23,  65, .98)),  # knees toward chest
+    (.76,           1.65, (65, 101, -39,  20,  62, .98)),
+    (.91,            .62, (30,  44, -26,  68,  91, .90)),  # opening
+    (FLIP_TOUCHDOWN, .28, (18,  20, -16,  83, 101, .90)),
+    (1.15,           0.,  (45,  64, -46,  72,  90, .92)),  # impact absorbed
+    (1.43,           0.,  ( 0,   0,   0,   0,   0, 0.)),
+)
+FLIP_SPEED_AREA = sum((end-start)*(u+v)*.5 for (start, u, _), (end, v, _)
+                      in zip(FLIP_POSES, FLIP_POSES[1:]))
+
+
+def sample_flip(elapsed):
+    angle_area = 0.
+    for (start, u, a), (end, v, b) in zip(FLIP_POSES, FLIP_POSES[1:]):
+        duration = end - start
+        if elapsed < end:
+            t = clamp((elapsed-start)/duration, 0., 1.)
+            blend = t*t*(3. - 2.*t)
+            pose = tuple(x + (y-x)*blend for x, y in zip(a, b))
+            # Integrate the same smoothstep used for the angular speed. This
+            # keeps speed continuous across every key, independent of frame rate.
+            angle_area += duration*(u*t + (v-u)*t**3*(1. - .5*t))
+            return pose, 360.*angle_area/FLIP_SPEED_AREA
+        angle_area += duration*(u+v)*.5
+    return FLIP_POSES[-1][2], 360.
 
 
 class Amiya(QWidget):
@@ -30,9 +67,8 @@ class Amiya(QWidget):
         self.resize(480, 320)
         self.rig = Rig()
         self.hover_area = QRegion()
-        self.hover_time = self.leave_time = 0.
+        self.leave_time = 0.
         self.menu_open = False
-        self.picker = self.make_picker()
         self.rig.step(0, 0, 0, 0)
         area = QApplication.primaryScreen().availableGeometry()
         self.root = QPointF(area.center().x(), area.bottom() - 6)
@@ -54,6 +90,12 @@ class Amiya(QWidget):
 
     def basis(self):
         transform = QTransform()
+        if self.mode == "flip":
+            transform.scale(self.facing, 1)
+            transform.translate(self.flip_pivot.x(), self.flip_pivot.y())
+            transform.rotate(-self.flip_degrees)
+            transform.translate(-self.flip_pivot.x(), -self.flip_pivot.y())
+            return transform
         transform.rotate(math.degrees(self.angle))
         transform.scale(self.facing, 1)
         return transform
@@ -82,7 +124,7 @@ class Amiya(QWidget):
         # Cocoa hit-tests composited pixels. Give the expanded targets a tiny
         # alpha as well as including them in the native window's input mask.
         handles = QRegion()
-        if self.mode != "held":
+        if self.mode not in ("held", "flip"):
             painter.resetTransform()
             painter.setCompositionMode(QPainter.CompositionMode_DestinationOver)
             painter.setPen(Qt.NoPen)
@@ -105,12 +147,12 @@ class Amiya(QWidget):
         painter.end()
 
     def mouseMoveEvent(self, event):
-        if self.mode != "held":
+        if self.mode not in ("held", "flip"):
             close = self.nearest(event.position())[0] < self.grip_radius
             self.setCursor(Qt.OpenHandCursor if close else Qt.ArrowCursor)
 
     def mousePressEvent(self, event):
-        if event.button() != Qt.LeftButton:
+        if event.button() != Qt.LeftButton or self.mode == "flip":
             return
         distance, side = self.nearest(event.position())
         if distance >= self.grip_radius:
@@ -122,7 +164,6 @@ class Amiya(QWidget):
         self.grip_speed = 0.
         if self.mode == "walk":
             self.rig.walk(False)
-        self.picker.hide()
         self.mode = "held"
         self.startle = .48
         self.setCursor(Qt.ClosedHandCursor)
@@ -133,37 +174,6 @@ class Amiya(QWidget):
             self.releaseMouse()
             self.unsetCursor()
             self.mode = "fall"
-
-    def make_picker(self):
-        picker = QFrame(self, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
-                        Qt.WindowDoesNotAcceptFocus)
-        picker.setAttribute(Qt.WA_ShowWithoutActivating)
-        if sys.platform == "darwin":
-            picker.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
-        picker.setFrameShape(QFrame.StyledPanel)
-        layout = QGridLayout(picker)
-        layout.addWidget(QLabel("切换角色"), 0, 0, 1, 2)
-        self.role_buttons = {}
-        for index, name in enumerate(ROSTER):
-            button = QPushButton(name)
-            button.setCheckable(True)
-            button.clicked.connect(lambda checked, role=name: self.switch_role(role))
-            layout.addWidget(button, 1 + index // 2, index % 2)
-            self.role_buttons[name] = button
-        picker.adjustSize()
-        return picker
-
-    def open_picker(self, area):
-        for name, button in self.role_buttons.items():
-            button.setChecked(name == self.rig.name)
-        body = self.mask().boundingRect().translated(self.pos())
-        size = self.picker.size()
-        x = body.right() + 3
-        if x + size.width() > area.right():
-            x = body.left() - size.width() - 3
-        y = clamp(body.center().y() - size.height() // 2, area.top(), area.bottom()-size.height()+1)
-        self.picker.move(QPoint(int(clamp(x, area.left(), area.right()-size.width()+1)), int(y)))
-        self.picker.show()
 
     def switch_role(self, name):
         if name != self.rig.name:
@@ -180,10 +190,9 @@ class Amiya(QWidget):
             previous.close()
             self.setWindowTitle(name)
             self.redraw()
-        self.picker.hide()
-        self.hover_time = self.leave_time = 0.
+        self.leave_time = 0.
 
-    def update_hover(self, cursor, dt, area):
+    def update_hover(self, cursor, dt):
         if self.mode not in ("walk", "hover"):
             return
         local = self.mapFromGlobal(cursor.toPoint())
@@ -194,25 +203,22 @@ class Amiya(QWidget):
             self.mode = "hover"
             self.rig.walk(False)
             self.hover_area = self.mask()
-            self.hover_time = self.leave_time = 0.
-        over_picker = self.picker.isVisible() and self.picker.geometry().contains(cursor.toPoint())
-        if over_body or self.hover_area.contains(local) or over_picker or self.menu_open:
             self.leave_time = 0.
-            self.hover_time += dt
-            if self.hover_time >= .55 and not self.menu_open and not self.picker.isVisible():
-                self.open_picker(area)
+        if over_body or self.hover_area.contains(local) or self.menu_open:
+            self.leave_time = 0.
         else:
             self.leave_time += dt
             if self.leave_time >= .30:
-                self.picker.hide()
                 self.mode = "walk"
                 self.rig.walk(True)
 
     def contextMenuEvent(self, event):
-        self.picker.hide()
         self.menu_open = True
         menu = QMenu(self)
+        flip = menu.addAction("后空翻")
+        flip.setEnabled(self.mode in ("walk", "hover"))
         roles = menu.addMenu("切换角色")
+        roles.setEnabled(self.mode != "flip")
         for name in ROSTER:
             action = roles.addAction(name)
             action.setCheckable(True)
@@ -227,8 +233,64 @@ class Amiya(QWidget):
         quit_action = menu.addAction("退出桌宠")
         selected = menu.exec(event.globalPos())
         self.menu_open = False
-        if selected == quit_action:
+        if selected == flip:
+            self.start_flip()
+        elif selected == quit_action:
             QApplication.quit()
+        menu.deleteLater()
+
+    def start_flip(self):
+        if self.mode not in ("walk", "hover"):
+            return
+        self.flip_pivot = self.rig.flip_center()
+        self.flip_start = QPointF(self.root)
+        left_foot, right_foot, _, _ = self.rig.support()
+        self.flip_foot_x = self.root.x() + self.facing*(left_foot+right_foot)*.5
+        self.flip_landing_foot_x = None
+        self.flip_launch_center = self.root + QPointF(self.facing*self.flip_pivot.x(), self.flip_pivot.y())
+        self.flip_time = self.flip_degrees = 0.
+        self.unsetCursor()
+        self.rig.walk(False)
+        self.mode = "flip"
+
+    def advance_flip(self, dt, area):
+        self.flip_time += dt
+        t = clamp((self.flip_time - FLIP_TAKEOFF) / (FLIP_TOUCHDOWN - FLIP_TAKEOFF), 0., 1.)
+        pose, self.flip_degrees = sample_flip(self.flip_time)
+        face = 1 if self.face_override is None else self.face_override
+        self.rig.step(dt, self.side, 0., 0., face=face, flip=pose)
+        self.flip_pivot = self.rig.flip_center()
+        pivot = QPointF(self.facing*self.flip_pivot.x(), self.flip_pivot.y())
+        # Spine reports support about the origin. Include the translation
+        # from rotating about the body center to plant the actual tilted soles.
+        left_foot, right_foot, sole_y, _ = self.rig.support(-math.radians(self.flip_degrees))
+        shift = self.basis().map(QPointF())
+        sole_x = self.facing*(left_foot + right_foot)*.5 + shift.x()
+        ground_y = area.bottom() - 6 + sole_y - shift.y()
+        start_x = self.flip_start.x()
+        end_x = clamp(start_x - self.facing*38., area.left()+60, area.right()-60)
+        if t == 0.:
+            self.root = QPointF(self.flip_foot_x - sole_x, ground_y)
+            self.flip_launch_center = self.root + pivot
+        elif t < 1.:
+            height = min(115., max(0., self.flip_launch_center.y() - area.top() - 100.))
+            # Carry the body center along the jump arc while the limbs fold.
+            lift = 4.*height*t*(1.-t)
+            center = self.flip_launch_center + QPointF((end_x-start_x)*t, -lift)
+            self.root = center - pivot
+            blend = clamp((t-.83)/.17, 0., 1.)
+            blend = blend*blend*(3.-2.*blend)
+            self.root.setY(self.root.y() + (ground_y - lift - self.root.y())*blend)
+        else:
+            if self.flip_landing_foot_x is None:
+                landing_x = self.flip_launch_center.x() + (end_x-start_x) - pivot.x()
+                self.flip_landing_foot_x = clamp(landing_x, area.left()+60, area.right()-60) + sole_x
+            self.root = QPointF(self.flip_landing_foot_x - sole_x, ground_y)
+        self.root.setX(clamp(self.root.x(), area.left()+60, area.right()-60))
+        if self.flip_time >= FLIP_POSES[-1][0]:
+            self.mode = "walk"
+            self.angle = self.spin = 0.
+            self.rig.walk(True)
 
     def reaction(self, dt):
         held = self.mode == "held"
@@ -265,7 +327,11 @@ class Amiya(QWidget):
         cursor = QPointF(QCursor.pos())
         screen = QApplication.screenAt((cursor if self.mode == "held" else self.root).toPoint()) or self.screen()
         area = screen.availableGeometry()
-        self.update_hover(cursor, dt, area)
+        if self.mode == "flip":
+            self.advance_flip(dt, area)
+            self.redraw()
+            return
+        self.update_hover(cursor, dt)
         floor = area.bottom() - 6
         held = self.mode == "held"
         self.weight += ((1. if held else 0.) - self.weight) * (1 - math.exp(-10 * dt))
