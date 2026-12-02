@@ -2,6 +2,8 @@
 
 六位角色会沿桌面下沿行走。右键可以切换角色，按住手掌、胸口或任意一条小腿，可以用不同的姿势把她拎起来。
 
+第一次使用可以先看四页中文图文指南，里面有三个系统的安装方法、鼠标抓取位置、音乐控制和局域网串门步骤。[在线阅读](output/pdf/桌宠使用说明.pdf) · [下载 PDF](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/download/v1.16.1/Arknights-Desktop-Pet-1.16.1-User-Guide-zh-CN.pdf)
+
 ## 安装 Linux 版
 
 从 [GitHub Releases](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
