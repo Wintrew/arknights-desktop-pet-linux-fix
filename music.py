@@ -453,6 +453,22 @@ class BeatTracker:
                       self.phrases.mood, self.phrases.section, self.phrases.lyrical, self.phrases.calm)
 
 
+def capture_error(code, *, disconnected=False):
+    if sys.platform.startswith("linux"):
+        hints = {
+            1: "无法连接 PulseAudio 或 PipeWire-Pulse，请确认当前桌面会话的音频服务正在运行。",
+            2: "默认播放设备没有可用的监听源，请在声音设置中选择输出设备。",
+            3: "播放设备的监听连接已断开，请确认当前输出设备可用。",
+            4: "音频服务连接超时，请检查 PulseAudio 或 PipeWire-Pulse 的运行状态。",
+        }
+        return hints.get(abs(code), f"获取系统回放音频失败（{code}）。") + "恢复后请重新开启随音乐起舞。"
+    if disconnected:
+        return "播放设备已断开，请选择播放设备后重新开启随音乐起舞。"
+    hint = ("请在系统设置的「隐私与安全性」中允许桌宠录制系统音频，然后重新开启。"
+            if sys.platform == "darwin" else "请确认默认播放设备可用，然后重新开启。")
+    return f"无法获取系统音频（{code}）。{hint}"
+
+
 class MusicInput:
     def __init__(self, api):
         self.api = api
@@ -468,10 +484,9 @@ class MusicInput:
         api.music_stop.restype = None
         code = api.music_start()
         if code:
-            hint = ("请在系统设置的「隐私与安全性」中允许桌宠录制系统音频，然后重新开启。"
-                    if sys.platform == "darwin" else "请确认默认播放设备可用，然后重新开启。")
-            self.error = f"无法获取系统音频（{code}）。{hint}"
+            self.error = capture_error(code)
             return
+        error = ""
         try:
             buffer = (ct.c_float * (15*512))()
             tracker = BeatTracker()
@@ -479,7 +494,7 @@ class MusicInput:
             while not self.stop_event.wait(.016):
                 count = api.music_read(buffer, 512)
                 if count < 0:
-                    self.error = "播放设备已断开，请选择播放设备后重新开启随音乐起舞。"
+                    error = capture_error(count, disconnected=True)
                     break
                 if count:
                     now = time.monotonic()
@@ -492,3 +507,4 @@ class MusicInput:
                     self.state = tracker.snapshot(last)
         finally:
             api.music_stop()
+            self.error = error

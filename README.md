@@ -2,6 +2,26 @@
 
 六位角色会沿桌面下沿行走。右键可以切换角色，按住手掌、胸口或任意一条小腿，可以用不同的姿势把她拎起来。
 
+## 安装 Linux 版
+
+从 [GitHub Releases](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
+
+| 架构 | 下载文件后缀 | 构建环境 |
+| --- | --- | --- |
+| Intel 或 AMD 64 位（`x86_64`） | `Linux-x86_64.tar.gz` | Ubuntu 22.04，glibc 2.35 |
+| ARM 64 位（`aarch64`） | `Linux-aarch64.tar.gz` | Ubuntu 24.04，glibc 2.39 |
+
+在下载目录执行以下命令。解压后也可以在文件管理器里打开 `ArknightsDesktopPet` 目录，双击同名程序。程序自带 Python、Qt 和六套角色资源，移动时请保留整个目录。
+
+```sh
+tar -xzf "Arknights-Desktop-Pet-1.16.1-Linux-$(uname -m).tar.gz"
+./ArknightsDesktopPet/ArknightsDesktopPet
+```
+
+桌宠通过 X11 定位在桌面下沿。在 Wayland 会话中，只要桌面提供 XWayland，程序就会自动使用它。纯 Wayland 会话需要启用 XWayland，或在登录界面选择 X11 会话。[Qt 的窗口定位说明](https://doc.qt.io/qt-6/application-windows.html)
+
+悬停时的「上一首」「播放 / 暂停」「下一首」通过桌面会话的 MPRIS 控制播放器。右键打开「随音乐起舞」后，桌宠通过 PulseAudio 或 `pipewire-pulse` 跟随系统播放的声音。精简安装的 Ubuntu 如提示缺少 `libpulse.so.0` 或 `libxcb-cursor.so.0`，可执行 `sudo apt install libpulse0 libxcb-cursor0`。[MPRIS 播放器接口](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html)
+
 ## 安装 Windows 版
 
 从 [GitHub Releases](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。应用内置六套模型和运行环境，可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
@@ -42,7 +62,7 @@
 
 右键菜单显示跟拍 BPM、音乐氛围和段落。识别到的速度低于 80 BPM 时，桌宠把每拍分成两拍，按双倍速度显示和跟拍，例如 70 BPM 按 140 跟拍。情绪分析仍使用原始节奏。桌宠会听低音重拍是否反复出现，以及高频声音能持续多久，再结合音高变化判断氛围。慢歌遇到有力的鼓点也可以跳起来，安静的乐句可以继续轻轻摇头。对比已经听过的乐句后，会标记渐强、回落、高潮，以及可能的副歌或变奏。段落和情绪是对当前音频的实时估计。
 
-macOS 首次开启需要允许录制系统音频，可在系统设置的「隐私与安全性」检查权限。Windows 使用默认播放设备的回环声音，更换设备后可关闭再开启。特征提取在本机内存中进行，音频不会保存或发送。切换角色时可继续随音乐起舞，外出串门或退出桌宠会关闭监听。
+macOS 首次开启需要允许录制系统音频，可在系统设置的「隐私与安全性」检查权限。Windows 使用默认播放设备的回环声音。Linux 通过 PulseAudio 或 PipeWire 的 PulseAudio 兼容服务监听默认输出设备的播放声音。更换输出设备后，可关闭再开启「随音乐起舞」。特征提取在本机内存中进行，音频不会保存或发送。切换角色时可继续随音乐起舞，外出串门或退出桌宠会关闭监听。
 
 ## 同一台电脑的多显示器
 
@@ -53,7 +73,7 @@ macOS 首次开启需要允许录制系统音频，可在系统设置的「隐�
 两台电脑连到同一个可互访的局域网，在各自的桌宠上右键打开「局域网穿屏」，勾选「开启局域网穿屏」。菜单会显示已发现的电脑数。名字默认取自电脑账号，可在「修改我的名字」中更改，重启后会记住名字和开关。
 
 - 每次走到桌面的左墙或右墙，桌宠有 **25%** 的概率随机去另一台已开启的电脑。两端更新到 1.9.1 后，桌宠会沿原方向走出本机，访客在对面从对应边缘迈着相同的步子走进来，头顶显示主人的名字，也可以和当地桌宠一起活动。访客再次碰壁可以继续串门或回家。
-- 在 Mac 菜单栏或 Windows 系统托盘右键点击阿米娅图标，选择「召回我的桌宠」，她就会回到鼠标所在的屏幕。接待方也可以右键访客选择「送回主人身边」。关闭穿屏或连接中断时，桌宠会自动回家。
+- 在 Mac 菜单栏、Windows 或 Linux 系统托盘右键点击阿米娅图标，选择「召回我的桌宠」，她就会回到鼠标所在的屏幕。Linux 桌面没有托盘时，会在桌宠外出后显示召回窗口。接待方也可以右键访客选择「送回主人身边」。关闭穿屏或连接中断时，桌宠会自动回家。
 - 两端通过 IPv4 广播与单播应答发现彼此（UDP 45932）。1.6.1 起，即使只有一方能主动建立 TCP 连接，对方也可以用这条连接送桌宠来访。两台都更新即可使用双向邀请。第一次开启时，如系统询问，请允许桌宠访问本地网络；Windows 防火墙需允许应用在对应的专用网络通信。访客 Wi-Fi 的设备隔离或跨子网会影响发现。
 
 ## 从源码运行
@@ -96,6 +116,19 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install PySide6-Essentials==6.8.3 pyinstaller==6.22.3
 .venv\Scripts\python packaging/build-windows.py
 ```
+
+## 构建 Linux 发布包
+
+在目标架构的 Ubuntu 上安装 C 编译器和 PulseAudio 开发包。以下命令从仓库根目录构建便携包。只需从源码运行时，可以用最后一行的 Python 解释器运行 `pet.py`。
+
+```sh
+sudo apt install build-essential libpulse-dev python3-venv libgl1 libegl1 libxcb-cursor0 libxkbcommon-x11-0
+python3 -m venv .venv
+.venv/bin/python -m pip install PySide6-Essentials==6.8.3 pyinstaller==6.22.3
+.venv/bin/python packaging/build-linux.py
+```
+
+生成的 `.tar.gz` 位于 `dist/`。用于发布的构建环境、X11 窗口与托盘检查、虚拟音频输出测试见 [Linux 构建流程](.github/workflows/linux.yml)。
 
 ## 素材和运行时
 

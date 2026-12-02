@@ -27,10 +27,15 @@ def library_path():
         return ROOT / name
     source = ROOT / "vendor/spine-c"
     inputs = [ROOT / "native/amiya.c", *sorted((source / "src/spine").glob("*.c"))]
+    libraries = ["-lm"]
     if sys.platform == "darwin":
         inputs.extend([ROOT / "native/media.m", ROOT / "native/audio_mac.m"])
     elif windows:
         inputs.append(ROOT / "native/audio_windows.c")
+        libraries += ["-lole32", "-luuid"]
+    elif sys.platform.startswith("linux"):
+        inputs.append(ROOT / "native/audio_linux.c")
+        libraries.append("-lpulse")
     lib = ROOT / "build" / name
     lib.parent.mkdir(exist_ok=True)
     headers = [ROOT / "native/dance_tracks.h", ROOT / "native/audio_levels.h", *list((source / "include/spine").glob("*.h"))]
@@ -40,7 +45,7 @@ def library_path():
         if sys.platform == "darwin":
             flags += ["-framework", "AppKit", "-framework", "ApplicationServices", "-framework", "CoreAudio", "-mmacosx-version-min=14.4"]
         subprocess.run([os.getenv("CC", "gcc" if windows else "cc"), "-O2", "-std=c99", "-shared", *flags,
-                        "-I" + str(source / "include"), *inputs, "-lm", *(["-lole32", "-luuid"] if windows else []), "-o", temporary], check=True)
+                        "-I" + str(source / "include"), *inputs, *libraries, "-o", temporary], check=True)
         temporary.replace(lib)
     return lib
 

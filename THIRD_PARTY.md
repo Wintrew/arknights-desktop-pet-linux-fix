@@ -4,9 +4,9 @@
 
 Spine C Runtime 3.8 版权所有 Esoteric Software LLC。集成和分发适用随附的 2019 年版 Spine Runtimes License Agreement。如未按 Spine Editor License Agreement 第 2 节取得集成授权，则每位产品用户须取得自己的 Spine Editor 许可证。完整条款在仓库的 `vendor/spine-c/LICENSE` 及发行包的 Licenses/Spine 目录中。[Spine 运行时许可证](https://github.com/EsotericSoftware/spine-runtimes/blob/3.8/LICENSE)
 
-macOS 和 Windows 包动态加载 Qt、PySide6 和 Shiboken6（6.8.3）。这些组件按各自的开源许可证分发，LGPLv3 的库可按许可证规定进行替换，并可为调试修改后的库进行逆向工程。包内附有 GPLv3、LGPLv3 许可文本。对应源代码见 [Qt 6.8.3](https://download.qt.io/archive/qt/6.8/6.8.3/) 和 [Qt for Python](https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.8.3)。
+macOS、Windows 和 Linux 包动态加载 Qt、PySide6 和 Shiboken6（6.8.3）。这些组件按各自的开源许可证分发，LGPLv3 的库可按许可证规定进行替换，并可为调试修改后的库进行逆向工程。包内附有 GPLv3、LGPLv3 许可文本。对应源代码见 [Qt 6.8.3](https://download.qt.io/archive/qt/6.8/6.8.3/) 和 [Qt for Python](https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.8.3)。
 
-macOS 和 Windows 包随附 CPython 3.12.10 和 PyInstaller 6.22.3 引导程序。Python 许可和 PyInstaller 引导程序例外条款位于 macOS 应用的 `Contents/Resources/Licenses` 或 Windows 文件夹的 `_internal/Licenses`。[CPython 源码](https://github.com/python/cpython/tree/v3.12.10) · [PyInstaller 源码](https://github.com/pyinstaller/pyinstaller)
+发行包随附 CPython 3.12.10 和 PyInstaller 6.22.3 引导程序。Python 许可和 PyInstaller 引导程序例外条款位于 macOS 应用的 `Contents/Resources/Licenses` 或 Windows、Linux 文件夹的 `_internal/Licenses`。[CPython 源码](https://github.com/python/cpython/tree/v3.12.10) · [PyInstaller 源码](https://github.com/pyinstaller/pyinstaller)
 
 ## 板凳素材
 

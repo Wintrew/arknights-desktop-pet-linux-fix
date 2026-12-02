@@ -1,9 +1,10 @@
 import ctypes as ct
+from functools import lru_cache
 import sys
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QProcess
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QAbstractButton
+from PySide6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QThreadPool, Signal, Slot
+from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QPolygonF
+from PySide6.QtWidgets import QAbstractButton, QApplication, QToolTip
 
 MEDIA_LABELS = ("上一首", "播放 / 暂停", "下一首")
 MEDIA_BUTTON_SIZE = 44
@@ -55,6 +56,79 @@ class MediaButton(QAbstractButton):
         painter.end()
 
 
+def mpris_command(index, preferred=""):
+    try:
+        from PySide6.QtDBus import QDBus, QDBusConnection, QDBusMessage, QDBusVariant
+    except ImportError:
+        return preferred, "无法加载 Qt D-Bus 组件，系统播放器控制不可用。"
+
+    bus = QDBusConnection.sessionBus()
+    if not bus.isConnected():
+        return preferred, "无法连接桌面会话的 D-Bus。"
+    names = bus.interface().registeredServiceNames()
+    if not names.isValid():
+        return preferred, "无法读取系统播放器列表。"
+    player = "org.mpris.MediaPlayer2.Player"
+    path = "/org/mpris/MediaPlayer2"
+
+    def property_value(service, name):
+        request = QDBusMessage.createMethodCall(service, path, "org.freedesktop.DBus.Properties", "Get")
+        request.setArguments([player, name])
+        reply = bus.call(request, QDBus.Block, 500)
+        if reply.type() == QDBusMessage.ReplyMessage and reply.arguments():
+            value = reply.arguments()[0]
+            return value.variant() if isinstance(value, QDBusVariant) else value
+        return None
+
+    services = sorted(name for name in names.value() if name.startswith("org.mpris.MediaPlayer2."))
+    if not services:
+        return preferred, "请打开支持 MPRIS 的播放器，再点击媒体按钮。"
+    candidates = []
+    for service in services:
+        status = property_value(service, "PlaybackStatus")
+        rank = {"Playing": 0, "Paused": 1, "Stopped": 2}.get(status)
+        if rank is not None:
+            candidates.append((rank, service != preferred, service, status))
+    for _, _, service, status in sorted(candidates):
+        capability = ("CanGoPrevious", "CanPause" if status == "Playing" else "CanPlay", "CanGoNext")[index]
+        if not property_value(service, capability):
+            continue
+        method = ("Previous", "PlayPause", "Next")[index]
+        request = QDBusMessage.createMethodCall(service, path, player, method)
+        if bus.call(request, QDBus.Block, 800).type() == QDBusMessage.ReplyMessage:
+            return service, None
+        return preferred, "播放器未确认媒体指令，请重试。"
+    return preferred, "当前播放器不支持这项操作。"
+
+
+class LinuxMediaControls(QObject):
+    failed = Signal(str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.preferred = ""
+        self.pool = QThreadPool(self)
+        self.pool.setMaxThreadCount(1)
+        self.failed.connect(self.show_error)
+
+    @Slot(str)
+    def show_error(self, message):
+        QToolTip.showText(QCursor.pos(), message)
+
+    def send(self, index):
+        # Preserve click order without blocking animation on a slow player.
+        def dispatch():
+            self.preferred, message = mpris_command(index, self.preferred)
+            if message:
+                self.failed.emit(message)
+        self.pool.start(dispatch)
+
+
+@lru_cache(maxsize=1)
+def linux_media_controls():
+    return LinuxMediaControls(QApplication.instance())
+
+
 def send_media(index, pet):
     if sys.platform == "darwin":
         result = pet.rig.api.send_media_key(index)
@@ -72,6 +146,6 @@ def send_media(index, pet):
         hwnd = int(pet.winId())
         command = (12, 14, 11)[index]  # APPCOMMAND_MEDIA_PREVIOUSTRACK, PLAY_PAUSE, NEXTTRACK
         dispatch(hwnd, 0x0319, hwnd, command << 16)
-    elif not QProcess.startDetached("playerctl", [("previous", "play-pause", "next")[index]])[0]:
-        return "请安装 playerctl 以控制系统播放器。"
+    elif sys.platform.startswith("linux"):
+        linux_media_controls().send(index)
     return None

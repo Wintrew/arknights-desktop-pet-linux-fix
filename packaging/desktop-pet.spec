@@ -5,8 +5,14 @@ import sysconfig
 
 root = Path(SPECPATH).parent
 windows = sys.platform == "win32"
+macos = sys.platform == "darwin"
 python_license = Path(sys.base_prefix) / "LICENSE.txt" if windows else Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
-native_library = root / "build/amiya.dll" if windows else root / "build/release/libamiya.dylib"
+if windows:
+    native_library, icon = root / "build/amiya.dll", str(root / "packaging/Amiya.ico")
+elif macos:
+    native_library, icon = root / "build/release/libamiya.dylib", str(root / "build/release/Amiya.icns")
+else:
+    native_library, icon = root / "build/libamiya.so", None
 notices = [
     (str(root / "THIRD_PARTY.md"), "Licenses"),
     (str(root / "vendor/spine-c/LICENSE"), "Licenses/Spine"),
@@ -25,15 +31,40 @@ analysis = Analysis(
     binaries=[(str(native_library), ".")],
     datas=[(str(root / "assets"), "assets"), (str(root / "packaging/Amiya.ico"), "packaging"), *notices],
 )
+if sys.platform.startswith("linux"):
+    import subprocess
+
+    # PulseAudio's client and private companion must come from the same distro.
+    # Keep both on the host, including when PyInstaller follows libamiya's dependencies.
+    analysis.binaries = [item for item in analysis.binaries if not
+                         Path(item[0]).name.startswith(("libpulse.so", "libpulsecommon-"))]
+    paths = set()
+    for _, src, kind in analysis.binaries:
+        if kind != "BINARY":
+            continue
+        source = Path(src).resolve()
+        if source.is_relative_to("/usr/lib") or source.is_relative_to("/lib"):
+            paths.add(str(source))
+            # Debian package records can retain names from before the /usr merge.
+            paths.add(str(source).removeprefix("/usr") if source.is_relative_to("/usr") else "/usr" + str(source))
+    if paths and Path("/usr/bin/dpkg-query").exists():
+        result = subprocess.run(["dpkg-query", "-S", *sorted(paths)], capture_output=True, text=True)
+        packages = {line.split(":", 1)[0] for line in result.stdout.splitlines()}
+        for package in sorted(packages):
+            copyright = Path("/usr/share/doc", package, "copyright")
+            if copyright.is_file():
+                analysis.datas.append((f"Licenses/Ubuntu/{package}/copyright", str(copyright), "DATA"))
+        for license in Path("/usr/share/common-licenses").iterdir():
+            if license.is_file():
+                analysis.datas.append((f"Licenses/Ubuntu/common-licenses/{license.name}", str(license), "DATA"))
 archive = PYZ(analysis.pure)
 exe = EXE(archive, analysis.scripts, [], exclude_binaries=True, name="ArknightsDesktopPet",
-          console=False, target_arch=None if windows else "universal2",
-          icon=str(root / ("packaging/Amiya.ico" if windows else "build/release/Amiya.icns")))
+          console=False, target_arch="universal2" if macos else None, icon=icon)
 files = COLLECT(exe, analysis.binaries, analysis.datas, name="ArknightsDesktopPet")
-if not windows:
+if macos:
     app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
                  bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
-                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.16.0",
-                             "CFBundleVersion": "26", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
+                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.16.1",
+                             "CFBundleVersion": "27", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
                              "NSAudioCaptureUsageDescription": "开启随音乐起舞时，在本机分析系统音频的节拍和强弱，驱动桌宠跳舞。",
                              "NSLocalNetworkUsageDescription": "发现开启穿屏的桌宠，让角色在局域网电脑之间串门。"})

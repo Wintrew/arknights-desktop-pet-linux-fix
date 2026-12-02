@@ -1,13 +1,29 @@
 import getpass
+import sys
 import time
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QCursor, QIcon
-from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox, QPushButton, QSystemTrayIcon
 
 from displays import display_distance, display_neighbor
 from duet import Duet
 from lan import Roaming, clean_name
+
+
+class RecallButton(QPushButton):
+    def __init__(self, icon, recall):
+        super().__init__("召回我的桌宠")
+        self.recall = recall
+        self.setWindowTitle("明日方舟桌宠 · 正在串门")
+        self.setWindowIcon(icon)
+        self.setMinimumSize(180, 54)
+        self.clicked.connect(lambda: self.recall())
+
+    def closeEvent(self, event):
+        self.recall()
+        super().closeEvent(event)
 
 
 class RoamingDesktop:
@@ -41,6 +57,13 @@ class RoamingDesktop:
         self.tray.setContextMenu(self.tray_menu)
         self.tray.setToolTip("明日方舟桌宠")
         self.tray.show()
+        self.recall_button = None
+        self.tray_watch = None
+        if sys.platform.startswith("linux"):
+            self.recall_button = RecallButton(icon, self.net.recall)
+            self.tray_watch = QTimer(home)
+            self.tray_watch.setInterval(1500)
+            self.tray_watch.timeout.connect(self.sync_recall_button)
         if self.settings.value("lan/enabled", False, type=bool):
             self.set_enabled(True)
 
@@ -174,7 +197,20 @@ class RoamingDesktop:
                 return True
         return False
 
+    def sync_recall_button(self):
+        needed = bool(self.net.active) and not QSystemTrayIcon.isSystemTrayAvailable()
+        if needed and self.recall_button.isHidden():
+            self.recall_button.showNormal()
+        elif not needed:
+            self.recall_button.hide()
+
     def away_changed(self, away):
+        if self.tray_watch:
+            if away:
+                self.tray_watch.start()
+            else:
+                self.tray_watch.stop()
+            self.sync_recall_button()
         if away:
             self.drop_duet(self.home)
             self.home.stop_music()
@@ -255,6 +291,9 @@ class RoamingDesktop:
         guest.deleteLater()
 
     def close(self):
+        if self.tray_watch:
+            self.tray_watch.stop()
+            self.recall_button.hide()
         self.drop_duet(self.home)
         self.home.stop_music()
         self.net.stop()

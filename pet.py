@@ -1,5 +1,6 @@
 from functools import lru_cache
 import math
+import os
 import random
 import sys
 import time
@@ -25,6 +26,28 @@ def bench_image():
 
 def clamp(value, low, high):
     return min(high, max(low, value))
+
+
+def configure_linux_display(env, check_assets=False):
+    if env.get("QT_QPA_PLATFORM"):
+        return
+    if env.get("DISPLAY"):
+        env["QT_QPA_PLATFORM"] = "xcb"
+    elif check_assets:
+        env["QT_QPA_PLATFORM"] = "offscreen"
+    elif env.get("WAYLAND_DISPLAY") or env.get("WAYLAND_SOCKET"):
+        env["QT_QPA_PLATFORM"] = "wayland"
+    else:
+        raise SystemExit("未找到图形桌面。请在 X11 或启用了 XWayland 的 Wayland 桌面启动明日方舟桌宠。")
+
+
+def visible_region(image):
+    # XCB applies a window mask to both drawing and pointer input. Include
+    # every nontransparent pixel, even translucent hair and antialiased edges.
+    mask = image.createMaskFromColor(0, Qt.MaskOutColor)
+    mask.setColorTable([0xffffffff, 0xff000000])
+    mask.setDevicePixelRatio(1.)
+    return QRegion(QBitmap.fromImage(mask))
 
 
 # Each key sets the time, relative angular speed and joint pose. The pose
@@ -168,6 +191,7 @@ class Amiya(QWidget):
         self.next_rest = time.monotonic()+random.uniform(120, 240)
         self.rest_until = None
         self.name_rect = QRect()
+        self.x11_shape = sys.platform.startswith("linux") and QApplication.platformName() == "xcb"
         self.setAttribute(Qt.WA_TranslucentBackground)
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
@@ -402,7 +426,11 @@ class Amiya(QWidget):
                 painter.drawEllipse(rect)
         painter.end()
         # Classify hover and grip areas in logical coordinates.
-        hit_image = self.frame.scaled(self.size()) if ratio != 1. else self.frame
+        if ratio != 1.:
+            sampling = Qt.SmoothTransformation if self.x11_shape else Qt.FastTransformation
+            hit_image = self.frame.scaled(self.size(), Qt.IgnoreAspectRatio, sampling)
+        else:
+            hit_image = self.frame
         mask = hit_image.createAlphaMask(Qt.ThresholdDither)
         mask.setDevicePixelRatio(1.)
         self.body_region = QRegion(QBitmap.fromImage(mask)) | handles
@@ -419,7 +447,9 @@ class Amiya(QWidget):
         self.input_region = self.body_region | QRegion(self.name_rect) | media_region
         # Layered Windows windows and transparent Cocoa windows use per-pixel
         # alpha. A native 1-bit window mask would also clip visible pixels.
-        if sys.platform not in ("darwin", "win32"):
+        if self.x11_shape:
+            self.setMask(self.input_region | visible_region(hit_image))
+        elif sys.platform not in ("darwin", "win32"):
             self.setMask(self.input_region)
         self.update()
 
@@ -617,7 +647,7 @@ class Amiya(QWidget):
                 self.sendHome.emit()
             menu.deleteLater()
             return
-        if sys.platform in ("darwin", "win32"):
+        if sys.platform in ("darwin", "win32") or sys.platform.startswith("linux"):
             dance = menu.addAction("随音乐起舞")
             dance.setCheckable(True)
             dance.setChecked(self.music is not None and not self.music.stop_event.is_set())
@@ -1108,6 +1138,15 @@ class Amiya(QWidget):
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
             self.edge_badge = QRect(-width//2, self.silhouette().boundingRect().top()-25, width, 22)
             self.name_rect = self.edge_badge.translated(self.origin.toPoint())
+        if self.x11_shape:
+            rig = self.rig
+            size = rig.size // DENSITY
+            pixels = visible_region(rig.frame.scaled(size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+            pixels.translate(round(-rig.base.x()/DENSITY), round(-rig.base.y()/DENSITY))
+            pixels = QTransform().scale(self.facing, 1).map(pixels)
+            if self.owner:
+                pixels |= QRegion(self.edge_badge)
+            self.setMask(pixels.translated(self.origin.toPoint()))
         for button in self.buttons:
             button.hide()
         self.update()
@@ -1117,6 +1156,8 @@ class Amiya(QWidget):
                 self.edge_view = EdgeView(self)
             root = self.project_root(area, target)
             self.edge_view.origin = self.place_view(self.edge_view, target, root, -side)
+            if self.x11_shape:
+                self.edge_view.setMask(pixels.translated(self.edge_view.origin.toPoint()))
             self.edge_view.show()
             self.edge_view.update()
 
@@ -1288,7 +1329,22 @@ class Amiya(QWidget):
 
 
 if __name__ == "__main__":
+    wayland_message = ("原生 Wayland 桌面由合成器决定窗口位置，桌宠无法沿屏幕行走或跨屏。"
+                       "请启用 XWayland 后重启桌宠，或登录 X11 桌面。"
+                       "如果已启用 XWayland 并手动选择了 Qt 平台，请使用 QT_QPA_PLATFORM=xcb。")
+    if sys.platform.startswith("linux"):
+        configure_linux_display(os.environ, "--check-assets" in sys.argv)
+        # Some minimal installations do not even ship Qt's Wayland plugin.
+        if os.environ.get("QT_QPA_PLATFORM") == "wayland" and "--check-assets" not in sys.argv:
+            print(wayland_message, file=sys.stderr, flush=True)
     app = QApplication(sys.argv)
+    if sys.argv[1:] == ["--check-linux-desktop"]:
+        from linux_desktop_check import check_desktop
+        sys.exit(check_desktop(app, Amiya))
+    if (sys.platform.startswith("linux") and "--check-assets" not in sys.argv
+            and app.platformName().startswith("wayland")):
+        QMessageBox.information(None, "明日方舟桌宠 · 需要 X11 或 XWayland", wayland_message)
+        sys.exit(1)
     if sys.argv[1:] == ["--check-assets"]:
         bench_image()
         for role in ROSTER:
