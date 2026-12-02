@@ -95,5 +95,5 @@ class RestTest(unittest.TestCase):
                                        p.bench_rect.top()+.10*p.bench_rect.height(), places=3)
                 self.assertEqual(p.mode, "rest")
         p.enter_screen(1)
-        self.assertEqual(p.mode, "walk")
+        self.assertEqual(p.mode, "enter")
         self.assertEqual(p.rest_progress, 0.)

@@ -139,12 +139,28 @@ class Bench:
         return None
 
 
+class EdgeView(QWidget):
+    """Second viewport onto the same animated rig during a local crossing."""
+    def __init__(self, pet):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
+                         Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
+        self.pet = pet
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        if sys.platform == "darwin":
+            self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+        self.origin = QPointF()
+
+    def paintEvent(self, event):
+        self.pet.paint_edge(self, self.origin)
+
+
 class Amiya(QWidget):
     # Keep space around the skeleton origin for ears and swinging arms.
     window_anchor = QPointF(240, 298)
 
     wallHit = Signal(int)
     sendHome = Signal()
+    walkedOut = Signal()
     interactionStarted = Signal()
 
     def __init__(self, role="阿米娅", size=None, owner=""):
@@ -195,6 +211,9 @@ class Amiya(QWidget):
         self.angle = self.spin = self.weight = self.grip_speed = 0.
         self.velocity = QPointF()
         self.last_cursor = self.grip_offset = QPointF()
+        self.edge_view = None
+        self.cross_target = None
+        self.wall_attempt = 0
         self.frame = QImage()
         self.redraw()
         self.last_time = time.monotonic()
@@ -203,7 +222,9 @@ class Amiya(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
 
-    def enter_screen(self, direction):
+    def enter_screen(self, direction, phase=0., distance=None):
+        self.clear_crossing()
+        self.wall_attempt = 0
         self.leave_bench()
         self.join_after = 0.
         self.next_rest = time.monotonic()+random.uniform(120, 240)
@@ -212,7 +233,8 @@ class Amiya(QWidget):
         area = screen.availableGeometry()
         x = area.center().x()
         if direction:
-            x = area.left()+61 if direction == 1 else area.right()-61
+            edge = area.left() if direction == 1 else area.right()+1
+            x = edge-direction*(self.edge_span() if distance is None else distance)
             self.facing = direction
         self.mode = "walk"
         self.rest_progress = 0.
@@ -223,6 +245,10 @@ class Amiya(QWidget):
         self.unsetCursor()
         self.rig.walk(True)
         self.rig.step(0, self.side, 0., 0.)
+        if direction:
+            self.mode = "enter"
+            self.rig.set_walk_phase(phase)
+            self.rig.step(0, self.side, 0., 0.)
         self.root = QPointF(x, area.bottom()-6+self.rig.support()[2])
         self.last_time = time.monotonic()
         self.redraw()
@@ -331,12 +357,19 @@ class Amiya(QWidget):
         self.root = anchor - self.held_offset()
 
     def redraw(self, refresh_hover_area=False):
+        if self.mode in ("cross", "enter", "exit"):
+            self.draw_crossing()
+            return
         corner = self.root - self.window_anchor
         if self.mode in ("held", "fall", "land"):
             center = self.rig.flip_center()
             corner += self.basis().map(center) - QPointF(self.facing*center.x(), center.y())
         if self.mode in ("rest", "rise"):
             corner.setY(self.rest_floor - self.window_anchor.y())
+        if self.mode in ("walk", "hover"):
+            area = self.display.availableGeometry()
+            corner.setX(clamp(corner.x(), area.left(), area.right()+1-self.width()))
+            corner.setY(clamp(corner.y(), area.top(), area.bottom()+1-self.height()))
         corner = corner.toPoint()
         self.move(corner)
         self.origin = self.root - QPointF(corner)
@@ -423,20 +456,26 @@ class Amiya(QWidget):
         return region
 
     def paintEvent(self, event):
+        if self.mode in ("cross", "enter", "exit"):
+            self.paint_edge(self, self.origin)
+            return
         painter = QPainter(self)
         # Replace the previous frame, including pixels that became transparent.
         painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.drawImage(0, 0, self.frame)
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        self.paint_badge(painter, self.name_rect)
+        painter.end()
+
+    def paint_badge(self, painter, rect):
         if self.owner:
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(30, 30, 35, 218))
-            painter.drawRoundedRect(self.name_rect, 9, 9)
+            painter.drawRoundedRect(rect, 9, 9)
             painter.setPen(Qt.white)
-            name = self.fontMetrics().elidedText(self.owner, Qt.ElideRight, self.name_rect.width()-12)
-            painter.drawText(self.name_rect, Qt.AlignCenter | Qt.TextSingleLine, name)
-        painter.end()
+            name = self.fontMetrics().elidedText(self.owner, Qt.ElideRight, rect.width()-12)
+            painter.drawText(rect, Qt.AlignCenter | Qt.TextSingleLine, name)
 
     def mouseMoveEvent(self, event):
         if self.mode == "rest":
@@ -448,7 +487,7 @@ class Amiya(QWidget):
             self.setCursor(Qt.OpenHandCursor if close else Qt.ArrowCursor)
 
     def mousePressEvent(self, event):
-        if event.button() != Qt.LeftButton or self.mode == "flip":
+        if event.button() != Qt.LeftButton or self.mode in ("flip", "cross", "exit", "enter"):
             return
         if self.mode == "rest":
             self.rest_press = event.globalPosition()
@@ -547,6 +586,8 @@ class Amiya(QWidget):
                 self.rig.walk(True)
 
     def contextMenuEvent(self, event):
+        if self.mode in ("cross", "exit", "enter"):
+            return
         self.interactionStarted.emit()
         self.menu_open = True
         menu = QMenu(self)
@@ -835,10 +876,113 @@ class Amiya(QWidget):
             return fold, hip, knee, arm+tilt, elbow+tilt, mix
         return pose
 
+    def edge_span(self):
+        # Includes long hair, carried weapons and the widest visitor badge.
+        return max(100., 165.*self.size_percent/100)
+
+    def clear_crossing(self):
+        if self.edge_view:
+            self.edge_view.hide()
+            self.edge_view.deleteLater()
+            self.edge_view = None
+        self.cross_target = None
+
+    def start_exit(self, direction):
+        self.clear_crossing()
+        self.mode = "exit"
+        self.facing = direction
+        self.rig.walk(True)
+        self.last_time = time.monotonic()
+        self.timer.start(16)
+        self.redraw()
+
+    def paint_edge(self, widget, origin):
+        painter = QPainter(widget)
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
+        painter.fillRect(widget.rect(), Qt.transparent)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.save()
+        painter.translate(origin)
+        painter.scale(self.facing, 1)
+        rig = self.rig
+        painter.drawImage(QRectF(-rig.base.x()/DENSITY, -rig.base.y()/DENSITY,
+                                 rig.size/DENSITY, rig.size/DENSITY), rig.frame)
+        painter.restore()
+        if self.owner:
+            self.paint_badge(painter, self.edge_badge.translated(origin.toPoint()))
+        painter.end()
+
+    @staticmethod
+    def place_view(widget, area, root, edge):
+        width = min(480, area.width())
+        height = min(370, area.height())
+        x = area.left() if edge < 0 else area.right()+1-width
+        widget.setGeometry(x, area.bottom()+1-height, width, height)
+        return root-QPointF(widget.pos())
+
+    def draw_crossing(self):
+        area = self.display.availableGeometry()
+        side = -self.facing if self.mode == "enter" else self.facing
+        self.origin = self.place_view(self, area, self.root, side)
+        if self.owner:
+            width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
+            self.edge_badge = QRect(-width//2, self.silhouette().boundingRect().top()-25, width, 22)
+            self.name_rect = self.edge_badge.translated(self.origin.toPoint())
+        for button in self.buttons:
+            button.hide()
+        self.update()
+        if self.cross_target:
+            target = self.cross_target.availableGeometry()
+            if not self.edge_view:
+                self.edge_view = EdgeView(self)
+            root = self.project_root(area, target)
+            self.edge_view.origin = self.place_view(self.edge_view, target, root, -side)
+            self.edge_view.show()
+            self.edge_view.update()
+
+    def project_root(self, area, target):
+        exit_x = area.right()+1 if self.facing > 0 else area.left()
+        entry_x = target.left() if self.facing > 0 else target.right()+1
+        return self.root + QPointF(entry_x-exit_x, target.bottom()-area.bottom())
+
+    def advance_crossing(self, dt):
+        area = self.display.availableGeometry()
+        self.rig.step(dt, self.side, 0., 0., face=self.face_override or 0)
+        self.root += QPointF(self.facing*self.rig.walk_speed*dt, 0)
+        self.root.setY(area.bottom()-6+self.ground_offset())
+        side = -self.facing if self.mode == "enter" else self.facing
+        edge = area.right()+1 if side > 0 else area.left()
+        if self.facing*(self.root.x()-edge) < self.edge_span():
+            self.draw_crossing()
+            return
+        if self.mode == "exit":
+            self.timer.stop()
+            self.hide()
+            self.walkedOut.emit()
+            return
+        if self.cross_target:
+            self.hide()
+            self.root = self.project_root(area, self.cross_target.availableGeometry())
+            self.display = self.cross_target
+        self.mode = "walk"
+        self.wall_attempt = 0
+        self.redraw()
+        self.show()
+        self.repaint()
+        self.clear_crossing()
+
     def display_removed(self, removed):
+        if self.cross_target == removed:
+            self.clear_crossing()
+            self.facing *= -1
+            self.mode = "enter"
         if self.display == removed:
             replacement = next((s for s in QApplication.screens() if s != removed), None)
             if replacement:
+                self.clear_crossing()
+                if self.mode in ("cross", "enter"):
+                    self.mode = "walk"
                 self.display = replacement
                 area = replacement.availableGeometry()
                 self.root.setX(area.center().x())
@@ -847,29 +991,32 @@ class Amiya(QWidget):
     def walk_across_displays(self, area, stride):
         direction = self.facing
         x = self.root.x() + direction*stride
-        wall = area.right()-60 if direction > 0 else area.left()+60
-        if direction*(x-wall) < 0:
-            self.root.setX(x)
-            return
-        neighbor = display_neighbor(self.display, direction)
-        if neighbor is None:
-            self.root.setX(wall)
-            self.wallHit.emit(direction)
-            self.facing = -direction
-            return
         edge = area.right()+1 if direction > 0 else area.left()
-        if direction*(x-edge) >= 0:
-            target = neighbor.availableGeometry()
-            entry = target.left() if direction > 0 else target.right()+1
-            x = entry + (x-edge)
-            self.root.setY(self.root.y()+target.bottom()-area.bottom())
-            self.display = neighbor
+        remaining = direction*(edge-x)
+        if remaining > self.edge_span():
+            self.wall_attempt = 0
+        elif display := display_neighbor(self.display, direction):
+            self.cross_target = display
+            self.mode = "cross"
+        else:
+            if self.wall_attempt != direction:
+                self.wall_attempt = direction
+                self.wallHit.emit(direction)
+            if remaining <= 60:
+                if self.desktop and self.desktop.waiting_at_wall(self):
+                    x = edge-direction*60
+                else:
+                    self.facing = -direction
+                    self.wall_attempt = 0
         self.root.setX(x)
 
     def tick(self):
         now = time.monotonic()
         dt = clamp(now - self.last_time, .001, .04)
         self.last_time = now
+        if self.mode in ("cross", "enter", "exit"):
+            self.advance_crossing(dt)
+            return
         if self.mode == "rest" and self.rest_until is not None and now >= self.rest_until:
             self.start_rise()
         if self.mode in ("rest", "rise"):

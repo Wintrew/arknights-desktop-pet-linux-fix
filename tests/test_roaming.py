@@ -58,6 +58,8 @@ class RoamingTest(unittest.TestCase):
             time.sleep(.002)
 
     def walk_to_wall(self, pet):
+        if pet.mode == "enter":
+            self.finish_walk(pet)
         while neighbor := display_neighbor(pet.display, 1):
             pet.display = neighbor
         screen = pet.display.availableGeometry()
@@ -65,6 +67,13 @@ class RoamingTest(unittest.TestCase):
         pet.facing = 1
         with patch.object(pet, "update_hover"):
             pet.tick()
+
+    def finish_walk(self, pet):
+        for _ in range(600):
+            if pet.mode == "walk" or pet.isHidden():
+                return
+            pet.advance_crossing(.04)
+        self.fail("Edge animation did not finish")
 
     def choose(self, desk):
         return patch("lan.random.choice", return_value=desk.net.identity)
@@ -84,6 +93,9 @@ class RoamingTest(unittest.TestCase):
         self.owner.home.set_character_size(80)
         self.owner.net.rename("博士")
         visitor = self.visit()
+        self.assertEqual(self.owner.home.mode, "exit")
+        self.assertEqual(visitor.mode, "enter")
+        self.finish_walk(self.owner.home)
         self.assertTrue(self.owner.home.isHidden())
         self.assertTrue(self.host.home.isVisible() and visitor.isVisible())
         self.assertEqual((visitor.rig.name, visitor.size_percent, visitor.owner), ("缪尔赛思", 80, "博士"))
@@ -100,6 +112,30 @@ class RoamingTest(unittest.TestCase):
         recall.trigger()
         self.until(lambda: self.owner.home.isVisible() and not self.third.guests)
 
+    def test_walk_out_and_in_share_pose_and_edge_offset(self):
+        self.discover_mesh()
+        home = self.owner.home
+        self.owner.net.rename("来访者")
+        home.rig.set_walk_phase(.45)
+        visitor = self.visit()
+        home.timer.stop()
+        visitor.timer.stop()
+        self.assertEqual((home.mode, visitor.mode), ("exit", "enter"))
+        left = visitor.display.availableGeometry().left()
+        right = home.display.availableGeometry().right()+1
+        # The network and GUI may run one tick between the two events.
+        self.assertAlmostEqual(home.root.x()-right, visitor.root.x()-left, delta=8.)
+        self.assertAlmostEqual(home.rig.walk_phase(), visitor.rig.walk_phase(), delta=.08)
+        for _ in range(25):
+            home.advance_crossing(.02)
+            visitor.advance_crossing(.02)
+        self.assertAlmostEqual(home.root.x()-right, visitor.root.x()-left, delta=8.)
+        self.assertTrue(home.isVisible())
+        self.finish_walk(home)
+        self.finish_walk(visitor)
+        self.assertTrue(home.isHidden() and visitor.isVisible())
+        self.assertEqual(visitor.mode, "walk")
+
     def test_shared_bench_arrival_expiry_and_recall(self):
         self.discover_mesh()
         home = self.host.home
@@ -109,6 +145,7 @@ class RoamingTest(unittest.TestCase):
         self.assertEqual(home.mode, "rest")
         self.assertIsNotNone(home.rest_until)
         guest = self.visit()
+        self.finish_walk(guest)
         guest.timer.stop()
         bench = home.bench
         seat = bench.seat_x(-home.facing)
@@ -178,6 +215,8 @@ class RoamingTest(unittest.TestCase):
             with self.choose(mac):
                 self.walk_to_wall(windows.home)
                 self.until(lambda: len(mac.guests) == 1)
+        self.finish_walk(mac.home)
+        self.finish_walk(windows.home)
         self.assertTrue(mac.home.isHidden() and windows.home.isHidden())
         self.assertEqual(windows.net.active.peer, mac.net.identity)
         self.assertTrue(windows.net.active.standby)
@@ -203,10 +242,10 @@ class RoamingTest(unittest.TestCase):
         link = next(iter(self.host.guests))
         link.deadline = 0.
         self.host.net.pulse()
-        self.until(lambda: self.owner.home.isVisible() and not self.host.guests)
+        self.until(lambda: self.owner.net.active is None and self.owner.home.mode == "walk" and not self.host.guests)
         self.visit()
         self.host.set_enabled(False)
-        self.until(lambda: self.owner.home.isVisible() and not self.host.guests)
+        self.until(lambda: self.owner.net.active is None and self.owner.home.mode == "walk" and not self.host.guests)
         with self.choose(self.third), patch("lan.random.random", return_value=0.):
             self.walk_to_wall(self.owner.home)
             self.assertIsNotNone(self.owner.net.pending)

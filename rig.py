@@ -49,6 +49,8 @@ def load_library():
         ("model_prepare_atlas", None, [ptr, i]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
+        ("model_walk_phase", f, [ptr]),
+        ("model_set_walk_phase", None, [ptr, f]),
         ("model_walk_speed", f, [ptr]),
         ("model_motion", None, [ptr, i]),
         ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f, i]),
@@ -120,6 +122,12 @@ class Rig:
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands, grip)
         self.draw()
+
+    def walk_phase(self):
+        return self.api.model_walk_phase(self.handle)
+
+    def set_walk_phase(self, phase):
+        self.api.model_set_walk_phase(self.handle, phase)
 
     def draw(self):
         pixels = self.frame.width()

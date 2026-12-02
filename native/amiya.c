@@ -214,6 +214,17 @@ void model_motion(Model *m, int motion) {
     spAnimationState_setAnimation(m->state, 0, next, 1);
 }
 
+float model_walk_phase(Model *m) {
+    spTrackEntry *entry = spAnimationState_getCurrent(m->state, 0);
+    if (!entry || entry->animation != m->walk || m->walk->duration <= 0) return 0;
+    return fmodf(entry->trackTime / m->walk->duration, 1.f);
+}
+
+void model_set_walk_phase(Model *m, float phase) {
+    spTrackEntry *entry = spAnimationState_getCurrent(m->state, 0);
+    if (entry && entry->animation == m->walk) entry->trackTime = phase * m->walk->duration;
+}
+
 static int geometry(spSlot *slot, float *v, const float **uv, const unsigned short **tri, int *count) {
     static const unsigned short quad[] = {0,1,2,2,3,0};
     spAttachment *a = slot->attachment;

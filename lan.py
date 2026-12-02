@@ -58,6 +58,8 @@ class Link(QObject):
         self.sock = sock
         sock.setParent(self)
         sock.setReadBufferSize(MAX_FRAME * 4)
+        self.smooth_guest = False
+        self.wait_for_handoff = False
         self.peer = ""
         self.offer = None
         self.standby = self.live = self.closed = False
@@ -105,6 +107,8 @@ class Roaming(QObject):
         self.invited = {}   # Peers offering their own screens over a connected socket.
         self.active = self.pending = None
         self.return_direction = 0
+        self.return_pose = {}
+        self.departing = set()
         self.networks = []
         self.udp = QUdpSocket(self)
         self.server = QTcpServer(self)
@@ -227,11 +231,11 @@ class Roaming(QObject):
         if self.active:
             self.active.send("name", name=name)
 
-    def wall(self, direction, role, size):
+    def wall(self, direction, role, size, **pose):
         if self.identity and self.active is None:
-            self.travel(direction, role, size)
+            self.travel(direction, role, size, **pose)
 
-    def travel(self, direction, role, size):
+    def travel(self, direction, role, size, **pose):
         if self.pending or random.random() >= .25:
             return
         choices = list(self.destinations() - ({self.active.peer} if self.active else set()))
@@ -241,9 +245,11 @@ class Roaming(QObject):
             return
         target = random.choice(choices)
         if target == self.identity:
+            self.return_pose = pose
             self.recall(direction)
+            self.return_pose = {}
             return
-        self.begin_visit(target, dict(role=role, size=size, direction=direction))
+        self.begin_visit(target, dict(role=role, size=size, direction=direction, **pose))
 
     def destinations(self):
         return self.peers.keys() | self.invited.keys()
@@ -268,9 +274,9 @@ class Roaming(QObject):
             link.sock.connected.connect(request)
             link.sock.connectToHost(peer.address, peer.port)
 
-    def guest_wall(self, link, direction):
+    def guest_wall(self, link, direction, **pose):
         if link in self.incoming and link.live:
-            link.send("wall", direction=direction)
+            link.send("wall", direction=direction, **pose)
 
     def receive(self, link, msg):
         kind = msg["type"]
@@ -319,9 +325,15 @@ class Roaming(QObject):
             if previous:
                 previous.close()
             self.awayChanged.emit(True)
-            link.send("show", name=self.name)
+            link.send("show", name=self.name, **self.pose(link.offer))
         elif link is self.active and kind == "wall" and self.direction(msg):
-            self.travel(msg["direction"], link.offer["role"], link.offer["size"])
+            pose = self.pose(msg)
+            link.smooth_guest = "phase" in pose
+            self.travel(msg["direction"], link.offer["role"], link.offer["size"], **pose)
+            if self.pending and link.smooth_guest:
+                link.send("transferring")
+        elif link in self.incoming and link.live and kind in ("transferring", "stay"):
+            link.wait_for_handoff = kind == "transferring"
         elif link in self.incoming and not link.offer and kind == "visit":
             name = clean_name(msg.get("name"))
             src = msg.get("src")
@@ -333,11 +345,12 @@ class Roaming(QObject):
                 return
             # Reserve the local pet's place so a recall can always complete.
             # Pending ready/show handshakes count as occupied visitor places.
-            if len({other.peer for other in self.incoming if other.offer} | {src}) > 4:
+            if len({other.peer for other in self.incoming if other.offer} | {src}) + len(self.departing) > 4:
                 link.close()
                 return
             link.peer = src
             link.offer = {k: msg[k] for k in ("role", "size", "direction")}
+            link.offer.update(self.pose(msg))
             link.send("ready", id=self.identity)
         elif link in self.incoming and link.offer and not link.live and kind == "show" and clean_name(msg.get("name")):
             link.live = True
@@ -345,11 +358,21 @@ class Roaming(QObject):
             for other in tuple(self.incoming):
                 if other is not link and other.peer == link.peer and other.live:
                     other.close()
+            link.offer.update(self.pose(msg))
             self.visitorArrived.emit(link, dict(link.offer, name=clean_name(msg["name"])))
         elif link in self.incoming and link.live and kind == "name" and clean_name(msg.get("name")):
             self.visitorRenamed.emit(link, clean_name(msg["name"]))
         else:
             link.close()
+
+    @staticmethod
+    def pose(msg):
+        result = {}
+        for key, maximum in (("phase", 1), ("distance", 240)):
+            value = msg.get(key)
+            if type(value) in (float, int) and 0 <= value <= maximum:
+                result[key] = value
+        return result
 
     @staticmethod
     def direction(msg):
@@ -369,6 +392,8 @@ class Roaming(QObject):
                 del routes[link.peer]
         if self.pending is link:
             self.pending = None
+            if self.active and self.active.smooth_guest:
+                self.active.send("stay")
         if self.active is link:
             self.active = None
             if self.pending:

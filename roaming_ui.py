@@ -1,4 +1,5 @@
 import getpass
+import time
 from pathlib import Path
 
 from PySide6.QtGui import QCursor, QIcon
@@ -22,7 +23,9 @@ class RoamingDesktop:
         self.net.visitorArrived.connect(self.arrive)
         self.net.visitorLeft.connect(self.depart)
         self.net.visitorRenamed.connect(self.rename_guest)
-        home.wallHit.connect(lambda direction: self.net.wall(direction, home.rig.name, home.size_percent))
+        home.wallHit.connect(lambda direction: self.net.wall(direction, home.rig.name, home.size_percent,
+                                                              **self.walk_pose(home, direction)))
+        self.leaving = set()
         home.interactionStarted.connect(self.cancel_departure)
         home.desktop = self
         icon = QIcon(str(Path(__file__).resolve().parent / "packaging" / "Amiya.ico"))
@@ -78,16 +81,26 @@ class RoamingDesktop:
         if self.net.pending and not self.net.active:
             self.net.pending.close()
 
+    @staticmethod
+    def walk_pose(pet, direction):
+        area = pet.display.availableGeometry()
+        edge = area.right()+1 if direction > 0 else area.left()
+        return dict(phase=pet.rig.walk_phase(), distance=min(240., max(0., direction*(edge-pet.root.x()))))
+
+    def waiting_at_wall(self, pet):
+        if pet is self.home:
+            return self.net.pending is not None
+        return pet.visit_link.wait_for_handoff or time.monotonic() < getattr(pet, "wall_deadline", 0.)
+
     def away_changed(self, away):
         if away:
-            self.home.leave_bench()
-            self.home.timer.stop()
-            if self.home.mode == "held":
-                self.home.releaseMouse()
-            self.home.hide()
+            if self.home.isVisible() and self.home.mode != "exit":
+                direction = self.net.active.offer["direction"]
+                self.net.active.offer.update(self.walk_pose(self.home, direction))
+                self.home.start_exit(direction)
             self.tray.setToolTip("明日方舟桌宠 · 正在串门，右键可召回")
         else:
-            self.home.enter_screen(self.net.return_direction)
+            self.home.enter_screen(self.net.return_direction, **self.net.return_pose)
             self.tray.setToolTip("明日方舟桌宠")
 
     def arrive(self, link, data):
@@ -96,11 +109,15 @@ class RoamingDesktop:
         except (RuntimeError, OSError):
             link.close()
             return
+        guest.visit_link = link
         guest.desktop = self
         self.guests[link] = guest
-        guest.wallHit.connect(lambda direction: self.net.guest_wall(link, direction))
+        def visit_wall(direction):
+            guest.wall_deadline = time.monotonic()+.35
+            self.net.guest_wall(link, direction, **self.walk_pose(guest, direction))
+        guest.wallHit.connect(visit_wall)
         guest.sendHome.connect(link.close)
-        guest.enter_screen(data["direction"])
+        guest.enter_screen(data["direction"], **self.net.pose(data))
 
     def nearest_seat(self, pet, area):
         best = None
@@ -125,18 +142,39 @@ class RoamingDesktop:
     def depart(self, link):
         guest = self.guests.pop(link, None)
         if guest:
-            guest.leave_bench()
-            guest.timer.stop()
-            if guest.mode == "held":
-                guest.releaseMouse()
-            for menu in guest.findChildren(QMenu):
-                menu.close()
-            guest.hide()
-            guest.rig.close()
-            guest.deleteLater()
+            if (guest.mode == "walk" and guest.wall_attempt and self.net.identity
+                    and guest.wall_attempt == guest.facing):
+                self.leaving.add(guest)
+                self.net.departing.add(link)
+                def finished():
+                    self.leaving.discard(guest)
+                    self.net.departing.discard(link)
+                    self.dispose_guest(guest)
+                guest.walkedOut.connect(finished)
+                guest.start_exit(guest.facing)
+            else:
+                self.dispose_guest(guest)
+
+    @staticmethod
+    def dispose_guest(guest):
+        guest.clear_crossing()
+        guest.leave_bench()
+        guest.timer.stop()
+        if guest.mode == "held":
+            guest.releaseMouse()
+        for menu in guest.findChildren(QMenu):
+            menu.close()
+        guest.hide()
+        guest.rig.close()
+        guest.deleteLater()
 
     def close(self):
         self.net.stop()
+        for guest in self.leaving:
+            self.dispose_guest(guest)
+        self.leaving.clear()
+        self.net.departing.clear()
+        self.home.clear_crossing()
         self.tray.hide()
         self.home.timer.stop()
         self.home.rig.close()
