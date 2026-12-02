@@ -52,6 +52,8 @@ class RoamingDesktop:
         icon = QIcon(str(Path(__file__).resolve().parent / "packaging" / "Amiya.ico"))
         self.tray = QSystemTrayIcon(icon, home)
         self.tray_menu = QMenu()
+        self.tray_settings = self.tray_menu.addMenu("设置")
+        self.tray_commands = self.tray_menu.addMenu("动作")
         self.tray_menu.aboutToShow.connect(self.tray_actions)
         self.tray_actions()
         self.tray.setContextMenu(self.tray_menu)
@@ -67,25 +69,29 @@ class RoamingDesktop:
         if self.settings.value("lan/enabled", False, type=bool):
             self.set_enabled(True)
 
-    def actions(self, menu):
+    def add_network_settings(self, menu):
         toggle = menu.addAction("开启局域网穿屏")
         toggle.setCheckable(True)
         toggle.setChecked(bool(self.net.identity))
         toggle.triggered.connect(self.set_enabled)
         rename = menu.addAction("修改我的名字…")
         rename.triggered.connect(self.edit_name)
-        recall = menu.addAction("召回我的桌宠")
-        recall.setEnabled(bool(self.net.active or self.net.pending))
-        recall.triggered.connect(lambda: self.net.recall())
         if self.net.identity:
             menu.addAction(f"已发现 {len(self.net.destinations())} 台电脑").setEnabled(False)
 
+    def add_recall_action(self, menu):
+        recall = menu.addAction("召回我的桌宠")
+        recall.setEnabled(bool(self.net.active or self.net.pending))
+        recall.triggered.connect(lambda: self.net.recall())
+
     def tray_actions(self):
-        self.tray_menu.clear()
-        self.actions(self.tray_menu)
-        self.tray_menu.addSeparator()
-        self.home.add_autostart_action(self.tray_menu)
-        self.tray_menu.addAction("退出桌宠", QApplication.quit)
+        self.tray_settings.clear()
+        self.tray_commands.clear()
+        self.add_network_settings(self.tray_settings)
+        self.home.add_window_seating_action(self.tray_settings)
+        self.home.add_autostart_action(self.tray_settings)
+        self.add_recall_action(self.tray_commands)
+        self.tray_commands.addAction("退出桌宠", QApplication.quit)
 
     def set_enabled(self, enabled):
         if enabled:

@@ -16,6 +16,7 @@ from music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENC
 from rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
 from roster import ROSTER
 from window_edges import visible_windows
+from window_highlight import WindowHighlight
 from window_descent import WindowDescent
 from window_seat import find_seat
 
@@ -185,6 +186,7 @@ class Amiya(QWidget):
     def __init__(self, role=None, size=None, owner=""):
         super().__init__(None, pet_window_flags())
         self.settings = QSettings("ArknightsDesktopPet", "ArknightsDesktopPet")
+        self._window_seating_enabled = self.settings.value("windowSeatingEnabled", True, type=bool)
         if role is None:
             saved_role = self.settings.value("role", "") if not owner else ""
             role = saved_role if isinstance(saved_role, str) and saved_role in ROSTER else "阿米娅"
@@ -206,6 +208,7 @@ class Amiya(QWidget):
         self.move_weights = [0.]*len(WEIGHTED_MOVES)
         self.bench = None
         self.window_seat = None
+        self.window_highlight = None
         self.descent = None
         self.join_after = 0.
         self.next_rest = time.monotonic()+random.uniform(120, 240)
@@ -261,6 +264,7 @@ class Amiya(QWidget):
         self.timer.start(16)
 
     def enter_screen(self, direction, phase=0., distance=None):
+        self.clear_window_highlight()
         self.clear_crossing()
         self.window_seat = None
         self.descent = None
@@ -408,7 +412,7 @@ class Amiya(QWidget):
             self.draw_crossing()
             return
         corner = self.root - self.window_anchor
-        if self.mode in ("held", "fall", "land"):
+        if self.mode in ("held", "fall", "land") or (self.mode == "perch" and self.perch_progress < 1.):
             center = self.rig.flip_center()
             corner += self.basis().map(center) - QPointF(self.facing*center.x(), center.y())
         if self.mode in ("rest", "rise"):
@@ -571,7 +575,8 @@ class Amiya(QWidget):
             return
         self.interactionStarted.emit()
         self.grip, self.side = target
-        visible_windows()  # Warm the window list while the user is dragging.
+        if self.window_seating_enabled:
+            visible_windows(screen=self.display)  # Start the native query before the first drag frame.
         if self.grip == LEG:
             lever = self.rig.flip_center() - self.rig.grip_point(LEG, self.side)
             self.turn_sign = 1 if self.facing*lever.x() >= 0 else -1
@@ -605,9 +610,13 @@ class Amiya(QWidget):
             self.releaseMouse()
             self.unsetCursor()
             cursor = event.globalPosition()
-            hip = self.root + self.basis().map(self.rig.hip())
-            seat = self.window_offer(x=hip.x(), near_y=(hip.y(), cursor.y()))
-            if seat:
+            if cursor != self.last_cursor:
+                self.display = QApplication.screenAt(cursor.toPoint()) or self.display
+                self.place_held(cursor + self.grip_offset, self.display.availableGeometry().bottom()-6)
+            offer = self.drag_window_offer(wait=True)
+            self.clear_window_highlight()
+            if offer:
+                seat, self.display, _ = offer
                 self.start_perch(seat)
                 return
             self.mode = "fall"
@@ -685,25 +694,33 @@ class Amiya(QWidget):
             self.dance_blend = 0.
         self.menu_open = True
         menu = QMenu(self)
-        rest = menu.addAction("坐下休息")
-        rest.setEnabled(self.mode in ("walk", "hover"))
-        window_rest = menu.addAction("坐到窗口上沿")
-        window_rest.setEnabled(self.mode in ("walk", "hover") and self.window_offer() is not None)
-        window_rest.triggered.connect(self.sit_at_window)
-        flip = menu.addAction("后空翻")
-        flip.setEnabled(self.mode in ("walk", "hover"))
+        if not self.owner:
+            self.add_pet_settings(menu.addMenu("设置"))
+        actions = menu.addMenu("动作")
+        rest = actions.addAction("坐下休息")
+        flip = actions.addAction("后空翻")
+        for action in (rest, flip):
+            action.setEnabled(self.mode in ("walk", "hover"))
+        send_home = None
         if self.owner:
-            send_home = menu.addAction("送回主人身边")
-            selected = menu.exec(event.globalPos())
-            self.menu_open = False
-            if selected == rest:
-                self.start_rest()
-            elif selected == flip:
-                self.start_flip()
-            elif selected == send_home:
-                self.sendHome.emit()
-            menu.deleteLater()
-            return
+            send_home = actions.addAction("送回主人身边")
+        else:
+            self.add_dance_actions(actions)
+            if self.desktop:
+                self.desktop.add_recall_action(actions)
+            actions.addSeparator()
+            actions.addAction("退出桌宠", QApplication.quit)
+        selected = menu.exec(event.globalPos())
+        self.menu_open = False
+        if selected == rest:
+            self.start_rest()
+        elif selected == flip:
+            self.start_flip()
+        elif send_home is not None and selected == send_home:
+            self.sendHome.emit()
+        menu.deleteLater()
+
+    def add_dance_actions(self, menu):
         if sys.platform in ("darwin", "win32") or sys.platform.startswith("linux"):
             dance = menu.addAction("随音乐起舞")
             dance.setCheckable(True)
@@ -724,8 +741,8 @@ class Amiya(QWidget):
                     action.setCheckable(True)
                     action.setChecked(self.dance_choice == name)
                     action.triggered.connect(lambda checked, move=name: setattr(self, "dance_choice", move))
-        if self.desktop:
-            self.desktop.actions(menu.addMenu("局域网穿屏"))
+
+    def add_pet_settings(self, menu):
         roles = menu.addMenu("切换角色")
         roles.setEnabled(self.descent is None and self.mode not in ("flip", "rise"))
         for name in ROSTER:
@@ -748,18 +765,31 @@ class Amiya(QWidget):
             action.setCheckable(True)
             action.setChecked(self.face_override == value)
             action.triggered.connect(lambda checked, face=value: setattr(self, "face_override", face))
-        menu.addSeparator()
+        self.add_window_seating_action(menu)
+        if self.desktop:
+            self.desktop.add_network_settings(menu.addMenu("局域网穿屏"))
         self.add_autostart_action(menu)
-        quit_action = menu.addAction("退出桌宠")
-        selected = menu.exec(event.globalPos())
-        self.menu_open = False
-        if selected == rest:
-            self.start_rest()
-        elif selected == flip:
-            self.start_flip()
-        elif selected == quit_action:
-            QApplication.quit()
-        menu.deleteLater()
+
+    @property
+    def window_seating_enabled(self):
+        home = self.desktop.home if self.desktop else self
+        return home._window_seating_enabled
+
+    def add_window_seating_action(self, menu):
+        action = menu.addAction("允许坐上窗沿")
+        action.setCheckable(True)
+        action.setChecked(self.window_seating_enabled)
+        action.triggered.connect(self.set_window_seating_enabled)
+
+    def set_window_seating_enabled(self, enabled):
+        self._window_seating_enabled = enabled
+        self.settings.setValue("windowSeatingEnabled", enabled)
+        if not enabled:
+            pets = (self, *self.desktop.guests.values()) if self.desktop else (self,)
+            for pet in pets:
+                pet.clear_window_highlight()
+                if pet.mode == "perch":
+                    pet.start_window_descent()
 
     def add_autostart_action(self, menu):
         action = menu.addAction("开机启动")
@@ -959,32 +989,56 @@ class Amiya(QWidget):
             above += 25
         return left+pad, right+pad, above+pelvis+pad, max(0., below-pelvis)+pad
 
-    def window_offer(self, x=None, near_y=()):
-        return find_seat(visible_windows(wait=True, screen=self.display), self.display.availableGeometry(),
-                         self.seat_margins(), self.root.x() if x is None else x,
-                         near_y=near_y, distance=24.*self.size_percent/100)
+    def drag_window_offer(self, wait=False):
+        if self.mode != "held" or not self.window_seating_enabled:
+            return None
+        hip = self.root + self.basis().map(self.rig.hip())
+        screen = QApplication.screenAt(hip.toPoint())
+        if screen is None:
+            return None
+        height_limit = screen.geometry().height() * .10
+        seat = find_seat(visible_windows(wait=wait, screen=screen), screen.availableGeometry(),
+                         self.seat_margins(), hip.x(), near_y=hip.y(), max_dy=height_limit,
+                         max_dx=24.*self.size_percent/100)
+        if seat:
+            proximity = 1. - abs(hip.y()-seat.point.y())/height_limit
+            return seat, screen, smooth(proximity)
+        return None
 
-    def sit_at_window(self):
-        if self.mode in ("walk", "hover"):
-            # The user can move or close the window while the menu is open.
-            seat = self.window_offer()
-            if seat is not None:
-                self.start_perch(seat)
+    def update_window_highlight(self):
+        offer = self.drag_window_offer()
+        if offer is None:
+            self.clear_window_highlight()
+            return
+        if self.window_highlight is None:
+            self.window_highlight = WindowHighlight(self, pet_window_flags())
+        self.window_highlight.set_target(*offer)
+
+    def clear_window_highlight(self):
+        if self.window_highlight is not None:
+            self.window_highlight.clear()
+
+    def hideEvent(self, event):
+        self.clear_window_highlight()
+        super().hideEvent(event)
 
     def start_perch(self, seat):
         self.interactionStarted.emit()
         self.window_seat = seat
         self.perch_fraction = (seat.point.x()-seat.rect.left())/seat.rect.width()
         self.perch_start = self.root + self.basis().map(self.rig.hip())
-        self.perch_angle = self.angle
-        self.perch_duration = .22 if self.mode == "held" else .52
+        self.perch_angle = math.remainder(self.angle, math.tau)
+        self.perch_hold = self.weight, self.air, self.leg_lag, self.hands
+        travel = seat.point-self.perch_start
+        distance = math.hypot(travel.x(), travel.y())/self.rig.standing_height
+        self.perch_duration = .34 + .14*min(1., distance) + .24*abs(self.perch_angle)/math.pi
         self.perch_progress = self.perch_beat = self.perch_amplitude = 0.
         self.perch_release_pending = False
         self.perch_poll = time.monotonic()+.10
         self.rest_press = None
         self.mode = "perch"
-        self.hands = self.hover_time = self.weight = self.air = self.spin = 0.
-        self.rig.sit()
+        self.hover_time = self.spin = self.leg_rate = 0.
+        self.rig.sit(self.perch_duration)
         self.setCursor(Qt.PointingHandCursor)
         self.redraw()
 
@@ -1007,15 +1061,22 @@ class Amiya(QWidget):
         self.leave_window()
 
     def place_on_window(self):
-        t = smooth(self.perch_progress)
-        self.angle = self.perch_angle*(1.-t)
+        p = self.perch_progress
+        t = smooth(p/.80)
         hip = self.window_seat.point - QPointF(0., 6.*self.size_percent/100)
         pos = self.perch_start*(1.-t) + hip*t
-        # Short drops settle directly; a longer climb follows a shallow arc.
-        clearance = self.window_seat.point.y()-self.display.availableGeometry().top()-self.seat_margins()[2]
-        arc = min(22., max(0., clearance), abs(self.perch_start.y()-hip.y())*.12)
-        pos.setY(pos.y()-arc*4.*t*(1.-t))
+        if p < 1.:
+            # Clear the lip, take the weight on the seat, then release the small compression.
+            factor = self.size_percent/100
+            clearance = self.window_seat.point.y()-self.display.availableGeometry().top()-self.seat_margins()[2]
+            lift = min(8.*factor, max(0., clearance))
+            pos.setY(pos.y() - lift*smooth(p/.56)*(1.-smooth((p-.56)/.23))
+                     + 2.8*factor*self.perch_contact())
         self.root = pos - self.basis().map(self.rig.hip())
+
+    def perch_contact(self):
+        p = self.perch_progress
+        return smooth((p-.65)/.16)*(1.-smooth((p-.81)/.19))
 
     def advance_perch(self, dt, now):
         if now >= self.perch_poll:
@@ -1033,9 +1094,16 @@ class Amiya(QWidget):
         if audible and state.locked:
             error = math.remainder(state.beats(now)-self.perch_beat, 1.)
             self.perch_beat += error*(1.-math.exp(-5.*dt))
-        swing = math.sin(math.pi*self.perch_beat)*self.perch_amplitude*smooth(self.perch_progress)
+        p = self.perch_progress
+        swing = math.sin(math.pi*self.perch_beat)*self.perch_amplitude*smooth((p-.68)/.32)
         face = self.face_override if self.face_override is not None else (4 if self.rig.name == "阿米娅" else 0)
-        self.rig.step(dt, self.side, 0., 0., face=face, seat_swing=swing)
+        release = 1.-smooth(p/.74)
+        weight, air, lag, hands = self.perch_hold
+        self.weight, self.air, self.leg_lag, self.hands = weight*release, air*release, lag*release, hands*release
+        self.angle = self.perch_angle*(1.-smooth(p/.80))
+        self.rig.step(dt, self.side, self.weight, self.angle*self.facing, self.air, self.leg_lag,
+                      face=face, hands=smooth(self.hands)*(1.-self.weight),
+                      grip=self.grip, seat_swing=swing)
         self.place_on_window()
         if self.perch_release_pending and self.perch_progress == 1.:
             self.start_window_descent()
@@ -1315,6 +1383,7 @@ class Amiya(QWidget):
         self.cross_target = None
 
     def start_exit(self, direction):
+        self.clear_window_highlight()
         self.clear_crossing()
         self.window_seat = None
         self.descent = None
@@ -1413,6 +1482,7 @@ class Amiya(QWidget):
         self.clear_crossing()
 
     def display_removed(self, removed):
+        self.clear_window_highlight()
         if self.cross_target == removed:
             self.clear_crossing()
             self.facing *= -1
@@ -1537,6 +1607,7 @@ class Amiya(QWidget):
         if held:
             self.grip_offset *= math.exp(-12 * dt)
             self.place_held(cursor + self.grip_offset, floor)
+            self.update_window_highlight()
         elif self.mode == "fall":
             self.velocity.setY(self.velocity.y()+1450*dt)
             self.root += self.velocity*dt
@@ -1631,5 +1702,4 @@ if __name__ == "__main__":
     desktop = RoamingDesktop(pet)
     app.aboutToQuit.connect(desktop.close)
     pet.show()
-    visible_windows()
     sys.exit(app.exec())

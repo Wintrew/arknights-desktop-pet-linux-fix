@@ -158,7 +158,7 @@ def _x11_windows():
 
 
 class _WindowCache:
-    """One shared background query for all pets; menus can wait briefly on a miss."""
+    """Share background queries while dragging; recheck the desktop on release."""
     def __init__(self):
         self.condition = Condition()
         self.busy = False
@@ -167,10 +167,10 @@ class _WindowCache:
 
     def get(self, reader, wait):
         with self.condition:
-            if not self.busy and time.monotonic() - self.at >= .075:
+            if not self.busy and (wait or time.monotonic() - self.at >= .075):
                 self.busy = True
                 Thread(target=self._refresh, args=(reader,), daemon=True).start()
-            if wait and self.busy:
+            if wait:
                 self.condition.wait_for(lambda: not self.busy, timeout=.075)
             return self.windows if time.monotonic() - self.at < .6 else []
 

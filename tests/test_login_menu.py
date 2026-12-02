@@ -2,7 +2,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, QSettings
@@ -36,19 +37,26 @@ class LoginMenuTest(unittest.TestCase):
         with patch("pet.QMenu", Menu):
             pet.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
 
+    @staticmethod
+    def items(action):
+        return {item.text(): item for item in action.menu().actions()}
+
     def test_wanqing_from_menu_is_restored_for_owner_only(self):
         self.settings.setValue("role", "已经移除的干员")
         home = self.pet()
         self.assertEqual(home.rig.name, "阿米娅")
         def choose(actions):
-            roles = actions["切换角色"].menu().actions()
+            roles = self.items(actions["设置"])["切换角色"].menu().actions()
             next(action for action in roles if action.text() == "万顷").trigger()
         self.with_menu(home, choose)
         self.assertEqual(home.windowTitle(), "万顷")
         self.assertEqual(self.pet().rig.name, "万顷")
         visitor = self.pet(role="塞雷娅", owner="访客")
         self.assertEqual(visitor.rig.name, "塞雷娅")
-        self.with_menu(visitor, lambda actions: self.assertNotIn("开机启动", actions))
+        def check_guest(actions):
+            self.assertEqual(set(actions), {"动作"})
+            self.assertEqual(set(self.items(actions["动作"])), {"坐下休息", "后空翻", "送回主人身边"})
+        self.with_menu(visitor, check_guest)
         self.assertEqual(self.settings.value("role"), "万顷")
 
     def test_each_menu_reads_registration_and_toggles_it(self):
@@ -58,8 +66,40 @@ class LoginMenuTest(unittest.TestCase):
                   patch("pet.autostart.is_enabled", return_value=enabled),
                   patch("pet.autostart.set_enabled") as update):
                 def toggle(actions):
-                    action = actions["开机启动"]
+                    action = self.items(actions["设置"])["开机启动"]
                     self.assertEqual(action.isChecked(), enabled)
                     action.trigger()
                 self.with_menu(home, toggle)
                 update.assert_called_once_with(not enabled)
+
+    def test_window_seating_switch_is_shared_and_survives_restart(self):
+        home = self.pet()
+        visitor = self.pet(owner="访客")
+        host = SimpleNamespace(home=home, guests={1: visitor})
+        visitor.desktop = host
+        self.assertTrue(home.window_seating_enabled)
+        def toggle(actions):
+            self.assertEqual(set(actions), {"设置", "动作"})
+            settings = self.items(actions["设置"])
+            commands = self.items(actions["动作"])
+            self.assertNotIn("允许坐上窗沿", commands)
+            self.assertTrue({"坐下休息", "后空翻", "随音乐起舞"} <= commands.keys())
+            action = settings["允许坐上窗沿"]
+            self.assertTrue(action.isChecked())
+            action.trigger()
+        home.desktop = host
+        host.add_recall_action = host.add_network_settings = Mock()
+        visitor.mode = "perch"
+        with (patch.object(home, "clear_window_highlight") as home_clear,
+              patch.object(visitor, "clear_window_highlight") as guest_clear,
+              patch.object(visitor, "start_window_descent") as descend):
+            self.with_menu(home, toggle)
+            home_clear.assert_called_once()
+            guest_clear.assert_called_once()
+            descend.assert_called_once()
+        self.assertFalse(home.window_seating_enabled)
+        self.assertFalse(visitor.window_seating_enabled)
+        restarted = self.pet()
+        self.assertFalse(restarted.window_seating_enabled)
+        self.with_menu(restarted, lambda actions: self.items(actions["设置"])["允许坐上窗沿"].trigger())
+        self.assertTrue(self.pet().window_seating_enabled)

@@ -34,10 +34,10 @@ class WindowSeatTest(unittest.TestCase):
         offer = find_seat([front, host], area, margins, -500)
         self.assertEqual(offer.window_id, 1)
         self.assertGreater(offer.point.x()-45, front.rect.right())
-        self.assertIsNone(find_seat([front, host], area, margins, -600, near_y=(250,), distance=20))
+        self.assertIsNone(find_seat([front, host], area, margins, -600, near_y=250, max_dy=20, max_dx=20))
         for rect in (QRect(-700, 50, 550, 330), QRect(-700, 560, 550, 40), QRect(-700, 250, 50, 330)):
             self.assertIsNone(find_seat([window(rect)], area, margins, -500))
-        self.assertIsNone(find_seat([host], area, margins, -400, near_y=(400,), distance=20))
+        self.assertIsNone(find_seat([host], area, margins, -400, near_y=400, max_dy=20, max_dx=20))
 
     def test_music_moves_both_boots_without_unseating_any_role(self):
         for name in ROSTER:
@@ -75,13 +75,14 @@ class WindowSeatTest(unittest.TestCase):
     def menu(self, pet, choose):
         class Menu(QMenu):
             def exec(self, pos):
-                return choose({a.text(): a for a in self.actions()})
+                commands = next(a.menu() for a in self.actions() if a.text() == "动作")
+                return choose({a.text(): a for a in commands.actions()})
         with patch("pet.QMenu", Menu):
             pet.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
 
     def test_menu_follow_music_click_and_chest_landing(self):
         pet = self.open_pet()
-        self.menu(pet, lambda items: items["坐到窗口上沿"].trigger())
+        pet.start_perch(find_seat([self.host], pet.display.availableGeometry(), pet.seat_margins(), pet.root.x()))
         self.assertEqual(pet.mode, "perch")
         pet.start_flip()
         self.menu(pet, lambda items: self.assertFalse(items["后空翻"].isEnabled()))
@@ -131,6 +132,7 @@ class WindowSeatTest(unittest.TestCase):
         at = self.host.rect.topLeft() + QPoint(self.host.rect.width()//2, 0)
         pet.root = QPointF(at)-hip
         pet.mode = "held"
+        pet.last_cursor = QPointF(at)
         self.app.sendEvent(pet, QMouseEvent(QMouseEvent.MouseButtonRelease, QPointF(), QPointF(at),
                                            Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
         self.assertEqual(pet.mode, "perch")

@@ -95,6 +95,23 @@ class RoamingTest(unittest.TestCase):
         self.assertFalse(self.host.guests)
         self.assertTrue(self.owner.home.isVisible())
 
+    def test_tray_window_seating_switch_applies_to_arriving_guests(self):
+        self.host.tray_actions()
+        groups = {a.text(): a.menu() for a in self.host.tray_menu.actions()}
+        self.assertEqual(set(groups), {"设置", "动作"})
+        toggle = next(a for a in groups["设置"].actions() if a.text() == "允许坐上窗沿")
+        self.assertTrue(toggle.isChecked())
+        toggle.trigger()
+        self.discover_mesh()
+        visitor = self.visit()
+        self.assertFalse(visitor.window_seating_enabled)
+        self.assertTrue(self.owner.home.window_seating_enabled)
+        self.host.tray_actions()
+        toggle = next(a for a in groups["设置"].actions() if a.text() == "允许坐上窗沿")
+        self.assertFalse(toggle.isChecked())
+        toggle.trigger()
+        self.assertTrue(visitor.window_seating_enabled)
+
     def test_recall_a_dancing_visitor_over_the_visit_connection(self):
         self.discover_mesh()
         guest = self.visit()
@@ -163,7 +180,8 @@ class RoamingTest(unittest.TestCase):
             self.walk_to_wall(visitor)
             self.until(lambda: self.third.guests and not self.host.guests)
         self.owner.tray_actions()
-        recall = next(a for a in self.owner.tray_menu.actions() if a.text() == "召回我的桌宠")
+        commands = next(a.menu() for a in self.owner.tray_menu.actions() if a.text() == "动作")
+        recall = next(a for a in commands.actions() if a.text() == "召回我的桌宠")
         self.assertTrue(recall.isEnabled())
         recall.trigger()
         self.until(lambda: self.owner.home.isVisible() and not self.third.guests)

@@ -34,7 +34,8 @@ class RestTest(unittest.TestCase):
     def select_rest(self):
         class RestMenu(QMenu):
             def exec(self, pos):
-                return next(action for action in self.actions() if action.text() == "坐下休息" and action.isEnabled())
+                commands = next(a.menu() for a in self.actions() if a.text() == "动作")
+                return next(a for a in commands.actions() if a.text() == "坐下休息" and a.isEnabled())
 
         with patch("pet.QMenu", RestMenu):
             self.pet.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(10, 10), QPoint(10, 10)))

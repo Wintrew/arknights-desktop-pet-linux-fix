@@ -42,11 +42,13 @@ typedef struct {
     float armBlendTurn[2][2];
     float softArmTurn[2][2][2];
     float stageArmTurn[2][2];
+    float perchArmTurn[2][2];
     int blendingFootworkArms;
     spSlot **danceProps;
     int weaponCount, propCount;
     int danceRightFoot, autoDanceFace, clipboardBehindHead;
     float seatBlend;
+    float perchStartLegs[2][3], seatedLegs[2][3], perchTime, perchDuration;
     spBone *thigh[2], *shin[2], *ankle[2], *tread[2];
     int variant, face, keepAuthoredPose;
     float cycles, leftPhase, stride, floor;
@@ -269,7 +271,9 @@ failed:
 }
 
 void model_motion(Model *m, int motion) {
+    m->perchDuration = 0.f;
     m->blendingFootworkArms = 0;
+    for (int arm=0; arm<2; ++arm) m->perchArmTurn[arm][0] = m->perchArmTurn[arm][1] = NAN;
     for (int arm=0; arm<2; ++arm) m->stageArmTurn[arm][0] = m->stageArmTurn[arm][1] = NAN;
     for (int arm=0; arm<2; ++arm)
         for (int move=0; move<2; ++move)
@@ -475,6 +479,20 @@ static void rotate_leg(Model *m, int i, float hipTurn, float shinTurn, float sho
         CONST_CAST(float, b->worldY) = t.toY+t.sine*bx+t.cosine*by;
         spBone_rotateWorld(b, t.degrees);
     }
+}
+
+static void leg_headings(Model *m, int i, float bearings[3]) {
+    spBone *hip = m->thigh[i], *knee = m->shin[i], *ankle = m->ankle[i];
+    bearings[0] = atan2f(knee->worldY-hip->worldY, knee->worldX-hip->worldX)*57.29578f;
+    bearings[1] = atan2f(ankle->worldY-knee->worldY, ankle->worldX-knee->worldX)*57.29578f;
+    bearings[2] = spBone_getWorldRotationX(m->tread[i]);
+}
+
+void model_perch(Model *m, float duration) {
+    for (int i=0; i<2; ++i) leg_headings(m, i, m->perchStartLegs[i]);
+    model_motion(m, 2);
+    m->perchTime = 0.f;
+    m->perchDuration = duration;
 }
 
 // Solve the two-link leg in world space after the authored Spine constraints.
@@ -685,7 +703,7 @@ typedef struct {
     float fold, thigh, shin, arm, forearm, reach;
 } FlipPose;
 
-static void pose_trunk(Model *m, const FlipPose *p) {
+static void pose_trunk(Model *m, const FlipPose *p, float turns[2][2]) {
     bend_joint(m->lowerBack, -.49f*p->fold);
     bend_joint(m->chest, -.37f*p->fold);
     bend_joint(m->head, -.14f*p->fold);
@@ -697,9 +715,10 @@ static void pose_trunk(Model *m, const FlipPose *p) {
     for (int i = 0; i < m->armCount; i++) {
         float arm = (p->arm + (i ? 3.f : -3.f)) * .017453293f;
         float elbow = p->forearm * .017453293f;
-        aim_segment(m, m->arm[i], m->forearm[i], sinf(arm), -cosf(arm), p->reach);
-        aim_segment(m, m->forearm[i], use_cuff(m, i) ? NULL : m->hand[i],
-                    sinf(elbow), -cosf(elbow), p->reach);
+        aim_segment_continuous(m, m->arm[i], m->forearm[i], sinf(arm), -cosf(arm), p->reach,
+                               turns ? &turns[i][0] : NULL);
+        aim_segment_continuous(m, m->forearm[i], use_cuff(m, i) ? NULL : m->hand[i],
+                               sinf(elbow), -cosf(elbow), p->reach, turns ? &turns[i][1] : NULL);
     }
 }
 
@@ -775,6 +794,7 @@ float model_seated_height(Model *m) {
     spSkeleton_updateWorldTransform(m->s);
     if (!m->sit) seat_legs(m, 1.f);
     float hip[2], feet[4];
+    for (int i=0; i<2; ++i) leg_headings(m, i, m->seatedLegs[i]);
     model_hip(m, hip);
     model_support(m, 0.f, feet);
     spSkeleton_setToSetupPose(m->s);
@@ -797,6 +817,34 @@ void model_dance_style(Model *m, const DanceStyle *style, float unit) {
     m->danceRightFoot = m->idleSoleX[1] > m->idleSoleX[0];
     spSkeleton_setToSetupPose(m->s);
     spSkeleton_updateWorldTransform(m->s);
+}
+
+static float ramp(float x);
+
+// Foot IK targets move into a different coordinate frame in the Sit clip.
+// Interpolating their constraints can turn a shoe through half a circle.
+// Keep each segment attached and turn it towards its seated heading instead.
+static void blend_perch_legs(Model *m, float dt) {
+    m->perchTime += dt;
+    if (m->perchTime >= m->perchDuration) {
+        m->perchDuration = 0.f;
+        return;
+    }
+    float progress = m->perchTime/m->perchDuration;
+    float seated = ramp(progress/.80f);
+    // Before returning full control to the running seated clip, ease into
+    // its current phase after the Spine mix and the held IK have finished.
+    float live = ramp((progress-.80f)/.20f);
+    for (int i=0; i<2; ++i) {
+        float current[3], turn[3];
+        leg_headings(m, i, current);
+        for (int j=0; j<3; ++j) {
+            float start = m->perchStartLegs[i][j];
+            float heading = start + seated*remainderf(m->seatedLegs[i][j]-start, 360.f);
+            turn[j] = (1.f-live)*remainderf(heading-current[j], 360.f);
+        }
+        rotate_leg(m, i, turn[0], turn[1], turn[2]);
+    }
 }
 
 void model_step(Model *m, float dt, int side, float weight, float lean,
@@ -849,24 +897,29 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
         spBone *arm = m->arm[side], *elbow = m->forearm[side];
         float outward = arm->worldX > m->arm[1-side]->worldX ? 1 : -1;
         float dx = outward * .56f + lean * .22f;
-        aim_segment(m, arm, elbow, dx, 1.f, weight);
-        aim_segment(m, elbow, use_cuff(m, side) ? NULL : m->hand[side], dx, 1.f, weight);
+        // Unwrap the IK angles as the authored sitting clip moves the shoulder
+        // through the suspension line. A change from +180 to -180 during a
+        // weighted release would swing the hand across the body in one frame.
+        float *turn = m->resting ? m->perchArmTurn[side] : NULL;
+        aim_segment_continuous(m, arm, elbow, dx, 1.f, weight, turn);
+        aim_segment_continuous(m, elbow, use_cuff(m, side) ? NULL : m->hand[side], dx, 1.f,
+                               weight, turn ? turn+1 : NULL);
     }
     if (grip != HAND && weight > .001f) {
         // In model space gravity turns with the window as the body tips over.
         float arm = grip == CHEST ? 10.f + lag*12.f : lean*57.29578f;
         FlipPose hang = {(grip == CHEST ? 25.f : 10.f)*weight, 0, 0,
                          arm, arm + (grip == CHEST ? 34.f : 14.f), weight*.90f};
-        pose_trunk(m, &hang);
+        pose_trunk(m, &hang, m->resting ? m->perchArmTurn : NULL);
     }
     if (!m->sit) {
         m->seatBlend = fmaxf(0.f, fminf(1.f, m->seatBlend + (m->resting ? dt : -dt)/.26f));
         if (m->seatBlend > 0.f) {
             FlipPose rest = {8.f*m->seatBlend, 0, 0, 10.f, 58.f, .65f*m->seatBlend};
-            pose_trunk(m, &rest);
+            pose_trunk(m, &rest, NULL);
         }
     }
-    if (flip) pose_trunk(m, flip);
+    if (flip) pose_trunk(m, flip, NULL);
     settle_walk_feet(m);
     if (m->seatBlend > 0.f) seat_legs(m, m->seatBlend);
     if (grip != HAND && weight > .001f) {
@@ -885,6 +938,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
         for (int i = 0; i < 2; i++)
             rotate_leg(m, i, flip->thigh, flip->shin, .22f*flip->shin);
     }
+    if (m->perchDuration > 0.f) blend_perch_legs(m, dt);
 }
 
 static float ramp(float x) {

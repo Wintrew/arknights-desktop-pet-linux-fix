@@ -53,7 +53,7 @@ class WindowEdgesTest(unittest.TestCase):
         self.assertEqual(_on_screen(windows, displays, upper), windows[:1])
         self.assertEqual(_on_screen(windows, displays, None)[0], windows[0])
 
-    def test_pending_request_is_shared_and_a_slow_query_does_not_hold_the_menu(self):
+    def test_pending_request_is_shared_and_a_slow_query_does_not_hold_release(self):
         cache = _WindowCache()
         started, ready = threading.Event(), threading.Event()
         expected = [WindowEdge(73, QRect(10, 45, 200, 100))]
@@ -71,3 +71,5 @@ class WindowEdgesTest(unittest.TestCase):
             ready.set()
         self.assertEqual(cache.get(reader, True), expected)
         self.assertEqual(cache.get(None, False), expected)
+        # A window can close between the last drag frame and mouse-up.
+        self.assertEqual(cache.get(lambda: [], True), [])

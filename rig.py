@@ -68,6 +68,7 @@ def load_library():
         ("model_set_walk_phase", None, [ptr, f]),
         ("model_walk_speed", f, [ptr]),
         ("model_motion", None, [ptr, i]),
+        ("model_perch", None, [ptr, f]),
         ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f, i]),
         ("model_seated_height", f, [ptr]),
         ("model_seat_bounds", None, [ptr, ct.POINTER(f)]),
@@ -215,8 +216,11 @@ class Rig:
         self.api.model_hip(self.handle, xy)
         return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
 
-    def sit(self):
-        self.api.model_motion(self.handle, 2)
+    def sit(self, arrival_duration=0.):
+        if arrival_duration:
+            self.api.model_perch(self.handle, arrival_duration)
+        else:
+            self.api.model_motion(self.handle, 2)
 
     def walk(self, enabled):
         self.api.model_motion(self.handle, enabled)
