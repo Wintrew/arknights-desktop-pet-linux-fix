@@ -11,7 +11,7 @@ from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
-from pet import Amiya, configure_linux_display, visible_region
+from pet import Amiya, configure_linux_display, pet_window_flags, visible_region
 from roaming_ui import RoamingDesktop
 
 
@@ -46,6 +46,17 @@ class LinuxDesktopTest(unittest.TestCase):
             image.setPixel(x, 0, alpha << 24)
         mask = visible_region(image)
         self.assertEqual([mask.contains(QPoint(x, 0)) for x in range(5)], [False, True, True, True, True])
+
+    def test_xwayland_uses_a_positionable_unmanaged_window(self):
+        with (patch("pet.sys", SimpleNamespace(platform="linux")),
+              patch("pet.QApplication.platformName", return_value="xcb"),
+              patch.dict(os.environ, {"DISPLAY": ":1"}, clear=True)):
+            self.assertEqual(pet_window_flags() & Qt.WindowType_Mask, Qt.Tool)
+            os.environ["WAYLAND_DISPLAY"] = "wayland-0"
+            flags = pet_window_flags()
+            self.assertEqual(flags & Qt.WindowType_Mask, Qt.Window)
+            self.assertTrue(flags & Qt.X11BypassWindowManagerHint)
+            self.assertTrue(flags & Qt.WindowStaysOnTopHint)
 
     def test_crossing_mask_moves_with_the_pet_at_the_edge(self):
         pet = Amiya()

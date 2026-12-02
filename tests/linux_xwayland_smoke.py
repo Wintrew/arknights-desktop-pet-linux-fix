@@ -46,6 +46,7 @@ def check(archive):
                 raise RuntimeError("Weston did not open its Wayland and X11 sockets")
 
             env.update(DISPLAY=":" + displays.pop().name[1:], WAYLAND_DISPLAY=socket)
+            subprocess.run(["xdotool", "mousemove", "0", "0"], env=env, check=True, timeout=10)
             app = subprocess.Popen([program], env=env, cwd=root)
             try:
                 # Finding the mapped window on Weston's own X server verifies
@@ -53,11 +54,20 @@ def check(archive):
                 result = subprocess.check_output(["xdotool", "search", "--onlyvisible", "--sync",
                                                   "--name", "^阿米娅$"], env=env, timeout=35, text=True)
                 window = result.splitlines()[0]
-                geometry = subprocess.check_output(["xdotool", "getwindowgeometry", window],
-                                                   env=env, timeout=5, text=True)
-                if app.poll() is not None:
-                    raise RuntimeError("The application exited before its window could be inspected")
-                print("Weston/XWayland desktop pet window:", geometry.strip(), flush=True)
+                # A managed X window can be mapped while the Wayland compositor
+                # ignores all subsequent moves. Check the desktop-space position.
+                positions = []
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline and app.poll() is None:
+                    geometry = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", window],
+                                                       env=env, timeout=5, text=True)
+                    positions.append(int(dict(line.split("=", 1) for line in geometry.splitlines())["X"]))
+                    if max(positions) - min(positions) >= 4:
+                        break
+                    time.sleep(.12)
+                else:
+                    raise RuntimeError(f"The pet did not walk on the XWayland desktop: {positions}")
+                print(f"Weston/XWayland pet walked from x={positions[0]} to x={positions[-1]}", flush=True)
             finally:
                 stop(app)
         except Exception:

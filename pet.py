@@ -50,6 +50,17 @@ def visible_region(image):
     return QRegion(QBitmap.fromImage(mask))
 
 
+def pet_window_flags():
+    kind = Qt.Tool
+    if (sys.platform.startswith("linux") and QApplication.platformName() == "xcb"
+            and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET")
+                 or os.environ.get("XDG_SESSION_TYPE") == "wayland")):
+        # On XWayland, a managed tool window can be repositioned by the
+        # compositor even after move(). The pet needs its own desktop coordinates.
+        kind = Qt.Window | Qt.X11BypassWindowManagerHint
+    return kind | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+
+
 # Each key sets the time, relative angular speed and joint pose. The pose
 # contains trunk flexion, thigh/shin turns, upper/lower arm directions and
 # the arm blend. Angles are measured in degrees.
@@ -147,8 +158,7 @@ class Bench:
 class EdgeView(QWidget):
     """Second viewport onto the same animated rig during a local crossing."""
     def __init__(self, pet):
-        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
-                         Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
+        super().__init__(None, pet_window_flags() | Qt.WindowTransparentForInput)
         self.pet = pet
         self.setAttribute(Qt.WA_TranslucentBackground)
         if sys.platform == "darwin":
@@ -169,8 +179,7 @@ class Amiya(QWidget):
     interactionStarted = Signal()
 
     def __init__(self, role="阿米娅", size=None, owner=""):
-        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
-                         Qt.WindowDoesNotAcceptFocus)
+        super().__init__(None, pet_window_flags())
         self.setWindowTitle(role)
         self.owner = owner
         self.desktop = None
