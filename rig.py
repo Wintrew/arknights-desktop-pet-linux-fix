@@ -26,17 +26,19 @@ def library_path():
     source = ROOT / "vendor/spine-c"
     inputs = [ROOT / "native/amiya.c", *sorted((source / "src/spine").glob("*.c"))]
     if sys.platform == "darwin":
-        inputs.append(ROOT / "native/media.m")
+        inputs.extend([ROOT / "native/media.m", ROOT / "native/audio_mac.m"])
+    elif windows:
+        inputs.append(ROOT / "native/audio_windows.c")
     lib = ROOT / "build" / name
     lib.parent.mkdir(exist_ok=True)
-    headers = list((source / "include/spine").glob("*.h"))
+    headers = [ROOT / "native/audio_levels.h", *list((source / "include/spine").glob("*.h"))]
     if not lib.exists() or lib.stat().st_mtime < max(p.stat().st_mtime for p in inputs + headers):
         temporary = lib.with_name(f"{lib.name}.{os.getpid()}")
         flags = ["-static-libgcc", "-Wl,--export-all-symbols"] if windows else ["-fPIC"]
         if sys.platform == "darwin":
-            flags += ["-framework", "AppKit", "-framework", "ApplicationServices"]
+            flags += ["-framework", "AppKit", "-framework", "ApplicationServices", "-framework", "CoreAudio", "-mmacosx-version-min=14.4"]
         subprocess.run([os.getenv("CC", "gcc" if windows else "cc"), "-O2", "-std=c99", "-shared", *flags,
-                        "-I" + str(source / "include"), *inputs, "-lm", "-o", temporary], check=True)
+                        "-I" + str(source / "include"), *inputs, "-lm", *(["-lole32", "-luuid"] if windows else []), "-o", temporary], check=True)
         temporary.replace(lib)
     return lib
 
@@ -49,6 +51,7 @@ def load_library():
         ("model_prepare_atlas", None, [ptr, i]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
+        ("model_dance", None, [ptr, f, f, f, f]),
         ("model_walk_phase", f, [ptr]),
         ("model_set_walk_phase", None, [ptr, f]),
         ("model_walk_speed", f, [ptr]),
@@ -118,9 +121,11 @@ class Rig:
         self.seated_height = self.seated_reach * self.scale / DENSITY
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND):
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands, grip)
+        if dance is not None:
+            self.api.model_dance(self.handle, *dance)
         self.draw()
 
     def walk_phase(self):

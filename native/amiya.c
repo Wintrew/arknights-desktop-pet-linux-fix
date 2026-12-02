@@ -398,8 +398,26 @@ static void rotate_leg(Model *m, int i, float hipTurn, float shinTurn, float sho
 
 // Solve the two-link leg in world space after the authored Spine constraints.
 // Rigidly carry every bone of each segment, including separately rigged soles.
-static void plant_shoe(Model *m, int i, float relativePhase, float contact) {
+static void solve_ankle(Model *m, int i, float ankleX, float ankleY, float shoeTurn, float mix) {
     spBone *hip = m->thigh[i], *knee = m->shin[i], *shoe = m->ankle[i];
+    float dx = ankleX - hip->worldX, dy = ankleY - hip->worldY;
+    float distance = hypotf(dx, dy);
+    float upper = hypotf(knee->worldX - hip->worldX, knee->worldY - hip->worldY);
+    float lower = hypotf(shoe->worldX - knee->worldX, shoe->worldY - knee->worldY);
+    if (distance < .001f || upper < .001f || lower < .001f) return;
+    float ux = dx / distance, uy = dy / distance;
+    float reach = fminf(upper + lower, fmaxf(fabsf(upper - lower) + .001f, distance));
+    float along = (upper * upper - lower * lower + reach * reach) / (2.f * reach);
+    float bend = sqrtf(fmaxf(0.f, upper * upper - along * along));
+    float thighX = ux * along - uy * bend, thighY = uy * along + ux * bend;
+    float hipTurn = turn_toward(knee->worldX-hip->worldX, knee->worldY-hip->worldY, thighX, thighY);
+    float shinTurn = turn_toward(shoe->worldX-knee->worldX, shoe->worldY-knee->worldY,
+                                 ux*reach-thighX, uy*reach-thighY);
+    rotate_leg(m, i, hipTurn*mix, shinTurn*mix, shoeTurn*mix);
+}
+
+static void plant_shoe(Model *m, int i, float relativePhase, float contact) {
+    spBone *shoe = m->ankle[i];
     spBone *tread = m->shoe[i]->bone;
     Sole sole = m->sole[i];
     float x, y;
@@ -414,20 +432,7 @@ static void plant_shoe(Model *m, int i, float relativePhase, float contact) {
     float ankleX = x + (plantedX-x)*contact - (cosf(angle)*ox - sinf(angle)*oy);
     float ankleY = m->floor + clearance - (sinf(angle)*ox + cosf(angle)*oy);
 
-    float dx = ankleX - hip->worldX, dy = ankleY - hip->worldY;
-    float distance = hypotf(dx, dy);
-    float upper = hypotf(knee->worldX - hip->worldX, knee->worldY - hip->worldY);
-    float lower = hypotf(shoe->worldX - knee->worldX, shoe->worldY - knee->worldY);
-    if (distance < .001f || upper < .001f || lower < .001f) return;
-    float ux = dx / distance, uy = dy / distance;
-    float reach = fminf(upper + lower, fmaxf(fabsf(upper - lower) + .001f, distance));
-    float along = (upper * upper - lower * lower + reach * reach) / (2.f * reach);
-    float bend = sqrtf(fmaxf(0.f, upper * upper - along * along));
-    float thighX = ux * along - uy * bend, thighY = uy * along + ux * bend;
-    float hipTurn = turn_toward(knee->worldX-hip->worldX, knee->worldY-hip->worldY, thighX, thighY);
-    float shinTurn = turn_toward(shoe->worldX-knee->worldX, shoe->worldY-knee->worldY,
-                                 ux*reach-thighX, uy*reach-thighY);
-    rotate_leg(m, i, hipTurn*m->walkMix, shinTurn*m->walkMix, shoeTurn*m->walkMix);
+    solve_ankle(m, i, ankleX, ankleY, shoeTurn, m->walkMix);
 }
 
 static void settle_walk_feet(Model *m) {
@@ -722,6 +727,44 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     if (flip) {
         for (int i = 0; i < 2; i++)
             rotate_leg(m, i, flip->thigh, flip->shin, .22f*flip->shin);
+    }
+}
+
+// Original two-beat phrases for Amiya. The support sole has a fixed target;
+// the free foot traces a small arc and reaches the floor on the next beat.
+void model_dance(Model *m, float beats, float blend, float steps, float accent) {
+    if (m->variant || blend <= 0.f) return;
+    float swing = sinf(beats * 3.14159265f);
+    float pulse = .5f + .5f*cosf(beats * 6.2831853f);
+    offset_world(m->waist, (5.f+8.f*steps)*swing*blend, -(3.f+4.f*steps)*pulse*blend);
+    bend_joint(m->chest, (3.f+5.f*accent)*swing*blend);
+    bend_joint(m->head, (-2.f*swing + 3.f*pulse)*blend);
+    spSkeleton_updateWorldTransform(m->s);
+    for (int j=0; j<m->s->ikConstraintsCount; ++j) {
+        spIkConstraint *ik=m->s->ikConstraints[j];
+        for (int k=0; k<ik->bonesCount; ++k)
+            if (ik->bones[k]==m->arm[0] || ik->bones[k]==m->arm[1] ||
+                ik->bones[k]==m->forearm[0] || ik->bones[k]==m->forearm[1]) {
+                ik->mix *= 1.f-blend;
+                break;
+            }
+    }
+    spSkeleton_updateWorldTransform(m->s);
+    for (int i=0; i<2; ++i) {
+        float side = m->arm[i]->worldX < m->arm[1-i]->worldX ? -1.f : 1.f;
+        float wave = (i ? -swing : swing);
+        aim_segment(m,m->arm[i],m->forearm[i],side*(.42f+.48f*accent),-.9f+accent*(.85f+.65f*wave),blend);
+        aim_segment(m,m->forearm[i],m->hand[i],side*(.22f+.6f*wave),-.45f+.65f*steps+.85f*accent,blend);
+    }
+    for (int i=0; i<2; ++i) {
+        spBone *ankle=m->ankle[i];
+        float soleX,soleY;
+        spBone_localToWorld(m->shoe[i]->bone,m->sole[i].x,m->sole[i].y,&soleX,&soleY);
+        float lift=fmaxf(0.f,i ? swing : -swing);
+        float outward=i ? -1.f : 1.f;
+        float dx=m->sole[i].anchor + outward*(12.f+lift*(11.f+15.f*accent)*steps) - soleX;
+        float dy=m->floor + lift*lift*(13.f+12.f*accent)*steps - soleY;
+        solve_ankle(m,i,ankle->worldX+dx,ankle->worldY+dy,0.f,blend);
     }
 }
 

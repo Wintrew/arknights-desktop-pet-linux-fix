@@ -94,6 +94,7 @@ class RoamingDesktop:
 
     def away_changed(self, away):
         if away:
+            self.home.stop_music()
             if self.home.isVisible() and self.home.mode != "exit":
                 direction = self.net.active.offer["direction"]
                 self.net.active.offer.update(self.walk_pose(self.home, direction))
@@ -169,6 +170,7 @@ class RoamingDesktop:
         guest.deleteLater()
 
     def close(self):
+        self.home.stop_music()
         self.net.stop()
         for guest in self.leaving:
             self.dispose_guest(guest)

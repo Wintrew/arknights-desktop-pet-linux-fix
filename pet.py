@@ -9,6 +9,7 @@ from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPaint
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
 from media_controls import MEDIA_LABELS, MediaButton, send_media
+from music import MusicInput, Rhythm
 from rig import CHEST, DENSITY, HAND, LEG, ROOT, Rig
 from roster import ROSTER
 
@@ -169,6 +170,11 @@ class Amiya(QWidget):
         self.setWindowTitle(role)
         self.owner = owner
         self.desktop = None
+        self.music = None
+        self.dance_blend = self.dance_steps = self.dance_accent = 0.
+        self.dance_phrase = None
+        self.dance_target = 0.
+        self.dance_beats = 0.
         self.bench = None
         self.join_after = 0.
         self.next_rest = time.monotonic()+random.uniform(120, 240)
@@ -546,6 +552,10 @@ class Amiya(QWidget):
                 replacement.walk(False)
             replacement.step(.30 if self.mode == "rest" else 0., self.side, self.weight, self.angle*self.facing,
                              self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip)
+            self.stop_music()
+            if self.mode == "dance":
+                self.mode = "walk"
+                replacement.walk(True)
             previous, self.rig = self.rig, replacement
             previous.close()
             if self.mode == "held":
@@ -589,6 +599,9 @@ class Amiya(QWidget):
         if self.mode in ("cross", "exit", "enter"):
             return
         self.interactionStarted.emit()
+        if self.mode == "dance":
+            self.mode = "hover"
+            self.dance_blend = 0.
         self.menu_open = True
         menu = QMenu(self)
         rest = menu.addAction("坐下休息")
@@ -607,6 +620,16 @@ class Amiya(QWidget):
                 self.sendHome.emit()
             menu.deleteLater()
             return
+        if self.rig.name == "阿米娅" and sys.platform in ("darwin", "win32"):
+            dance = menu.addAction("随音乐起舞")
+            dance.setCheckable(True)
+            dance.setChecked(self.music is not None and not self.music.stop_event.is_set())
+            dance.triggered.connect(self.toggle_music)
+            if dance.isChecked():
+                state = self.music.state
+                recent = time.monotonic()-state.audible < 1.
+                label = f"约 {60/state.period:.0f} BPM" if recent and state.locked else ("正在听节拍" if recent else "等待系统播放音乐")
+                menu.addAction(label).setEnabled(False)
         if self.desktop:
             self.desktop.actions(menu.addMenu("局域网穿屏"))
         roles = menu.addMenu("切换角色")
@@ -640,6 +663,55 @@ class Amiya(QWidget):
         elif selected == quit_action:
             QApplication.quit()
         menu.deleteLater()
+
+    def stop_music(self):
+        if self.music:
+            self.music.stop_event.set()
+
+    def toggle_music(self, enabled):
+        if not enabled:
+            self.stop_music()
+            return
+        if self.music and self.music.thread.is_alive():
+            return
+        self.music = MusicInput(self.rig.api)
+        self.music.thread.start()
+
+    def dance_tick(self, dt, now, floor):
+        if self.music is None and self.mode != "dance":
+            return False
+        state = self.music.state if self.music and not self.music.stop_event.is_set() else Rhythm()
+        playing = now-state.audible < .85
+        if self.mode != "dance":
+            if self.mode != "walk" or not playing or self.menu_open:
+                return False
+            self.interactionStarted.emit()
+            self.rig.walk(False)
+            self.mode = "dance"
+            self.dance_beats = state.beats(now) % 4
+            self.dance_blend = self.dance_steps = self.dance_accent = 0.
+            self.dance_phrase = None
+        self.dance_blend = clamp(self.dance_blend + (dt/.36 if playing else -dt/.40), 0., 1.)
+        if not self.dance_blend:
+            self.mode = "walk"
+            self.rig.walk(True)
+            return False
+        # Ease into the predicted phase instead of snapping the limbs when tempo locks.
+        self.dance_beats += dt/state.period
+        if playing and state.locked:
+            error = math.remainder(state.beats(now)-self.dance_beats, 1.)
+            self.dance_beats += error*(1.-math.exp(-5.*dt))
+        phrase = math.floor(self.dance_beats/4.)
+        if phrase != self.dance_phrase:
+            self.dance_phrase = phrase
+            self.dance_target = 1. if state.locked and state.energy > .48 else 0.
+        self.dance_steps += (float(state.locked and playing)-self.dance_steps)*(1.-math.exp(-4.*dt))
+        self.dance_accent += (self.dance_target-self.dance_accent)*(1.-math.exp(-4.*dt))
+        pose = (self.dance_beats % 4, smooth(self.dance_blend), self.dance_steps, self.dance_accent)
+        self.rig.step(dt, self.side, 0., 0., face=self.face_override or 0, dance=pose)
+        self.root.setY(floor+self.ground_offset())
+        self.redraw()
+        return True
 
     def leave_bench(self):
         if self.bench:
@@ -1014,6 +1086,12 @@ class Amiya(QWidget):
         now = time.monotonic()
         dt = clamp(now - self.last_time, .001, .04)
         self.last_time = now
+        if self.music and self.music.stop_event.is_set() and not self.music.thread.is_alive():
+            self.music = None
+        if self.music and self.music.error:
+            error = self.music.error
+            self.music = None
+            QMessageBox.warning(self, "随音乐起舞", error)
         if self.mode in ("cross", "enter", "exit"):
             self.advance_crossing(dt)
             return
@@ -1031,7 +1109,11 @@ class Amiya(QWidget):
             self.advance_flip(dt, area)
             self.redraw()
             return
+        if self.mode == "dance" and self.input_region.contains(self.mapFromGlobal(cursor.toPoint())):
+            self.mode = "walk"
         self.update_hover(cursor, dt)
+        if self.dance_tick(dt, now, area.bottom()-6):
+            return
         floor = area.bottom() - 6
         held = self.mode == "held"
         self.weight += ((1. if held else 0.) - self.weight) * (1 - math.exp(-10 * dt))
