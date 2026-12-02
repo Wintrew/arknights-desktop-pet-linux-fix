@@ -13,7 +13,7 @@ from PySide6.QtNetwork import QHostAddress
 from PySide6.QtWidgets import QApplication
 
 from lan import Roaming
-from pet import Amiya
+from pet import Amiya, display_neighbor
 from roaming_ui import RoamingDesktop
 
 
@@ -58,7 +58,9 @@ class RoamingTest(unittest.TestCase):
             time.sleep(.002)
 
     def walk_to_wall(self, pet):
-        screen = pet.screen().availableGeometry()
+        while neighbor := display_neighbor(pet.display, 1):
+            pet.display = neighbor
+        screen = pet.display.availableGeometry()
         pet.root.setX(screen.right()-60)
         pet.facing = 1
         with patch.object(pet, "update_hover"):

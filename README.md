@@ -10,6 +10,10 @@
 
 从 [GitHub Releases](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。应用自带七套模型、Python、Qt 和 Spine 运行时，安装后可离线使用。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
 
+## 同一台电脑的多显示器
+
+桌宠和访客都会自动沿扩展桌面来回走。并排的屏幕从左到右相连，同一列的屏幕按从上到下排列。经过屏幕交界时，她会从下一块屏幕的对应边缘继续走，按该屏幕的可用高度落脚。也可以直接把她拎到另一块屏幕松手。只有走到整条路线的两端才会触发局域网串门。
+
 ## 局域网穿屏
 
 两台电脑连到同一个可互访的局域网，在各自的桌宠上右键打开「局域网穿屏」，勾选「开启局域网穿屏」。菜单会显示已发现的电脑数。名字默认取自电脑账号，可在「修改我的名字」中更改，重启后会记住名字和开关。

@@ -97,6 +97,26 @@ def recovery_pose(keys, elapsed, contact):
 SIZE_OPTIONS = {"大": 100, "中": 80, "小": 60}
 
 
+def display_neighbor(current, direction):
+    # Qt positions and work areas are already in logical desktop coordinates.
+    # Screens in the same column share an x interval (also for centred stacks).
+    columns = []
+    # Mirrored outputs share a single logical desktop.
+    unique = {s.geometry().getRect(): s for s in current.virtualSiblings()}
+    for screen in sorted(unique.values(), key=lambda s: s.geometry().left()):
+        rect = screen.geometry()
+        if not columns or rect.left() > column_right:
+            columns.append([])
+            column_right = rect.right()
+        column_right = min(column_right, rect.right())
+        columns[-1].append(screen)
+    route = [s for col in columns for s in sorted(col, key=lambda s: s.geometry().top())]
+    index = route.index(unique[current.geometry().getRect()]) + direction
+    if 0 <= index < len(route):
+        return route[index]
+    return None
+
+
 class Bench:
     def __init__(self, pet, area):
         factor = pet.size_percent/100
@@ -157,7 +177,9 @@ class Amiya(QWidget):
         for i, button in enumerate(self.buttons):
             button.clicked.connect(lambda checked=False, index=i: self.activate_media(index))
         self.rig.step(0, 0, 0, 0)
-        area = QApplication.primaryScreen().availableGeometry()
+        self.display = QApplication.primaryScreen()
+        QApplication.instance().screenRemoved.connect(self.display_removed)
+        area = self.display.availableGeometry()
         self.root = QPointF(area.center().x(), area.bottom() - 6)
         self.mode = "walk"
         self.rest_progress = 0.
@@ -186,6 +208,7 @@ class Amiya(QWidget):
         self.join_after = 0.
         self.next_rest = time.monotonic()+random.uniform(120, 240)
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        self.display = screen
         area = screen.availableGeometry()
         x = area.center().x()
         if direction:
@@ -213,8 +236,7 @@ class Amiya(QWidget):
         self.size_percent = percent
         self.rig.set_scale(percent/100)
         self.rig.draw()
-        screen = QApplication.screenAt(self.root.toPoint()) or self.screen()
-        floor = screen.availableGeometry().bottom() - 6
+        floor = self.display.availableGeometry().bottom() - 6
         if self.mode == "held":
             self.place_held(QPointF(QCursor.pos()) + self.grip_offset, floor)
         elif self.mode in ("rest", "rise"):
@@ -358,7 +380,7 @@ class Amiya(QWidget):
         if refresh_hover_area and self.mode == "hover":
             self.hover_area = self.body_region
         if self.owner:
-            area = self.screen().availableGeometry().translated(-self.pos())
+            area = self.display.availableGeometry().translated(-self.pos())
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
             cx = clamp(self.origin.x(), area.left()+width/2, area.right()-width/2)
             top = max(1, area.top()+1, self.body_region.boundingRect().top()-25)
@@ -378,8 +400,7 @@ class Amiya(QWidget):
     def layout_media(self):
         region = QRegion()
         # All three controls stay within the available screen, even near a corner.
-        screen = QApplication.screenAt(self.root.toPoint()) or self.screen()
-        area = screen.availableGeometry().translated(-self.pos())
+        area = self.display.availableGeometry().translated(-self.pos())
         cx = clamp(self.origin.x(), area.left()+65, area.right()-65)
         for i, button in enumerate(self.buttons):
             t = clamp((self.hover_time - .28 - .075*i)/.19, 0., 1.)
@@ -611,7 +632,7 @@ class Amiya(QWidget):
     def start_rest(self, bench=None, automatic=False):
         if self.mode not in ("walk", "hover"):
             return
-        area = (QApplication.screenAt(self.root.toPoint()) or self.screen()).availableGeometry()
+        area = self.display.availableGeometry()
         if bench is None:
             bench = Bench(self, area)
         else:
@@ -637,8 +658,7 @@ class Amiya(QWidget):
 
     def rest_area(self):
         # A seated rig origin may sit below the display; the bench stays on its floor.
-        contact = QPointF(self.rest_x, self.rest_floor).toPoint()
-        return (QApplication.screenAt(contact) or self.screen()).availableGeometry()
+        return self.display.availableGeometry()
 
     def refit_solo_bench(self):
         if len(self.bench.occupants) == 1:
@@ -652,6 +672,8 @@ class Amiya(QWidget):
         # The seat contacts the underside of the pelvis; its centre is about
         # a tenth of the way down the transparent sprite.
         self.bench_rect = self.bench.rect
+        self.bench_rect.moveLeft(clamp(self.bench_rect.left(), area.left(), area.right()+1-self.bench_rect.width()))
+        self.rest_x = self.bench.seat_x(self.facing)
         self.bench_rect.moveBottom(floor)
         seat_height = .90*self.bench_rect.height()
         blend = smooth(self.rest_progress)
@@ -813,6 +835,37 @@ class Amiya(QWidget):
             return fold, hip, knee, arm+tilt, elbow+tilt, mix
         return pose
 
+    def display_removed(self, removed):
+        if self.display == removed:
+            replacement = next((s for s in QApplication.screens() if s != removed), None)
+            if replacement:
+                self.display = replacement
+                area = replacement.availableGeometry()
+                self.root.setX(area.center().x())
+                self.root.setY(area.bottom()-6)
+
+    def walk_across_displays(self, area, stride):
+        direction = self.facing
+        x = self.root.x() + direction*stride
+        wall = area.right()-60 if direction > 0 else area.left()+60
+        if direction*(x-wall) < 0:
+            self.root.setX(x)
+            return
+        neighbor = display_neighbor(self.display, direction)
+        if neighbor is None:
+            self.root.setX(wall)
+            self.wallHit.emit(direction)
+            self.facing = -direction
+            return
+        edge = area.right()+1 if direction > 0 else area.left()
+        if direction*(x-edge) >= 0:
+            target = neighbor.availableGeometry()
+            entry = target.left() if direction > 0 else target.right()+1
+            x = entry + (x-edge)
+            self.root.setY(self.root.y()+target.bottom()-area.bottom())
+            self.display = neighbor
+        self.root.setX(x)
+
     def tick(self):
         now = time.monotonic()
         dt = clamp(now - self.last_time, .001, .04)
@@ -824,8 +877,9 @@ class Amiya(QWidget):
             self.redraw()
             return
         cursor = QPointF(QCursor.pos())
-        screen = QApplication.screenAt((cursor if self.mode == "held" else self.root).toPoint()) or self.screen()
-        area = screen.availableGeometry()
+        if self.mode == "held":
+            self.display = QApplication.screenAt(cursor.toPoint()) or self.display
+        area = self.display.availableGeometry()
         if self.mode == "flip":
             self.advance_flip(dt, area)
             self.redraw()
@@ -885,11 +939,7 @@ class Amiya(QWidget):
             stride = self.rig.walk_speed * dt
             if not self.menu_open and self.walk_to_rest(now, area, stride):
                 return
-            x = self.root.x() + self.facing * stride
-            if (x >= right and self.facing == 1) or (x <= left and self.facing == -1):
-                self.wallHit.emit(self.facing)
-                self.facing = -self.facing
-            self.root.setX(clamp(x, left, right))
+            self.walk_across_displays(area, stride)
         self.redraw()
 
 

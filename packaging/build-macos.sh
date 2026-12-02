@@ -35,4 +35,4 @@ trap 'rm -rf "$image"' EXIT
 ditto "$bundle" "$image/Arknights Desktop Pet.app"
 ln -sfn /Applications "$image/Applications"
 hdiutil create -ov -format UDZO -fs HFS+ -volname "Arknights Desktop Pet" \
-    -srcfolder "$image" dist/Arknights-Desktop-Pet-1.8.0-macOS-universal.dmg
+    -srcfolder "$image" dist/Arknights-Desktop-Pet-1.9.0-macOS-universal.dmg
