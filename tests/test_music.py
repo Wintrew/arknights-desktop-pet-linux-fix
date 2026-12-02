@@ -29,6 +29,18 @@ class MusicTest(unittest.TestCase):
                 tracker.feed(12+(i+1)*.01, 0., 0.)
             self.assertFalse(tracker.snapshot(13.4).locked)
 
+    def test_quiet_eighths_do_not_double_kick_tempo(self):
+        tracker = BeatTracker()
+        for i in range(1201):
+            t = i/100
+            beat = (t+.001)*1.5
+            kick = .12*math.exp(-(beat % 1)*18)
+            hat = .009*math.exp(-(2*beat % 1)*22)
+            tracker.feed(t, .025+kick+hat, .016+kick*.85)
+        result = tracker.snapshot(t)
+        self.assertTrue(result.locked)
+        self.assertAlmostEqual(60/result.period, 90, delta=2)
+
     def test_quiet_and_sustained_sound(self):
         tracker = BeatTracker()
         for i in range(300):

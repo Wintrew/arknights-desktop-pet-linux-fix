@@ -26,7 +26,7 @@ class BeatTracker:
         self.origin = None
         self.period = .55
         self.locked = False
-        self.previous = self.noise = self.energy = 0.
+        self.previous = self.noise = self.energy = self.peak_rise = 0.
         self.audible = self.last_hit = -math.inf
         self.sound_since = None
 
@@ -75,7 +75,10 @@ class BeatTracker:
         level = math.log1p(65*rms) + math.log1p(90*bass)
         rise = max(0., level-self.previous)
         self.previous = level
-        if rms > .004 and rise > max(.075, 2.8*self.noise) and now-self.last_hit > .16:
+        # Quiet subdivisions (e.g. hi-hat eighths over kick quarters)
+        # should not double the perceived tempo. Follow recent accent strength.
+        self.peak_rise = max(rise, .995*self.peak_rise)
+        if rms > .004 and rise > max(.075, 2.8*self.noise, .20*self.peak_rise) and now-self.last_hit > .16:
             self.onset(now)
         self.noise += .035*(rise-self.noise)
         self.energy += .023*(min(1., math.log1p(22*rms)/1.55)-self.energy)
