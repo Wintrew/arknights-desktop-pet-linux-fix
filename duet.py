@@ -1,5 +1,6 @@
 """A pair's positions, beat clock and choreography on the receiving desktop."""
 import math
+import random
 
 from music import schedule_move
 
@@ -28,6 +29,7 @@ class Duet:
         self.move = None
         self.move_start = 0
         self.last_turn = -math.inf
+        self.seed = random.getrandbits(32)
 
     def advance(self, pet, dt, now, floor, state):
         if self.start_time is None or now < self.start_time:
@@ -64,7 +66,7 @@ class Duet:
     def select_move(self, state, phrase):
         beat = 4*phrase
         move, self.last_turn = schedule_move(state, phrase, self.home.dance_choice, self.move,
-                                             self.move_start, self.last_turn)
+                                             self.move_start, self.last_turn, seed=self.seed)
         if move != self.move:
             self.move = move
             self.move_start = beat

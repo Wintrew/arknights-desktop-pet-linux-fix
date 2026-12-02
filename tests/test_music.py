@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
-from music import BeatTracker, MusicPhrases, Rhythm, SOFT_MOVES, choose_move, schedule_move
+from music import BeatTracker, MusicPhrases, Rhythm, SOFT_MOVES, STAGE_MOVES, choose_move, schedule_move
 from pet import Amiya
 
 
@@ -30,7 +30,7 @@ class MusicTest(unittest.TestCase):
     def test_automatic_footwork_follows_the_section_and_leaves_quiet_passages_still(self):
         def moves(**section):
             state = Rhythm(locked=True, energy=.8, **section)
-            return {choose_move(state, phrase) for phrase in range(12)}
+            return {choose_move(state, phrase) for phrase in range(84)}
 
         for section in ("展开", "渐强", "高潮"):
             self.assertTrue({"并步横移", "交替提膝"} <= moves(mood="轻快", section=section))
@@ -38,6 +38,34 @@ class MusicTest(unittest.TestCase):
         for section in ("引入", "回落"):
             self.assertEqual(moves(mood="轻快", section=section), {"轻轻摇头"})
         self.assertEqual(moves(mood="舒缓", section="展开", calm=True), {"轻轻摇头"})
+
+    def test_each_performance_reorders_figures_and_duets_can_share_the_score(self):
+        bright = Rhythm(locked=True, mood="轻快", section="展开", energy=.75)
+
+        def score(seed):
+            move = None
+            start, last_turn = 0, -math.inf
+            result = []
+            for phrase in range(60):
+                next_move, last_turn = schedule_move(bright, phrase, "自动编舞", move, start,
+                                                     last_turn, seed=seed)
+                if next_move != move:
+                    start = 4*phrase
+                move = next_move
+                result.append(move)
+            return result
+
+        a, b = score(19), score(47)
+        self.assertEqual(a, score(19))
+        self.assertNotEqual(a, b)
+        self.assertTrue(set(STAGE_MOVES) <= set(a))
+        self.assertTrue(set(STAGE_MOVES) <= set(b))
+        for moves in (a, b):
+            figures = moves[::2]
+            self.assertEqual(moves[1::2], figures)
+            self.assertTrue(all(x != y for x, y in zip(figures, figures[1:])))
+            knee_indices = [i for i, move in enumerate(figures) if move == "交替提膝"]
+            self.assertEqual(knee_indices, list(range(2, len(figures), 7)))
 
     def test_slow_dance_beat_subdivides_at_eighty_bpm(self):
         for raw, expected in ((60, 120), (70, 140), (79.99, 159.98), (80, 80), (81, 81)):
@@ -107,7 +135,8 @@ class MusicTest(unittest.TestCase):
         phrase(.26, .45, .11, 3)
         self.assertEqual(phrase(.74, .20, .55, 2), "变奏候选")
         self.assertEqual(analysis.mood, "轻快")
-        self.assertEqual(choose_move(Rhythm(locked=True, mood="激昂", section="副歌候选"), 2), "应援跳")
+        chorus = Rhythm(locked=True, mood="激昂", section="副歌候选")
+        self.assertIn("应援跳", {choose_move(chorus, i) for i in range(36)})
 
     def test_same_volume_can_be_subdued_or_bright(self):
         moods = []
@@ -221,7 +250,12 @@ class MusicTest(unittest.TestCase):
         start = pet.last_time
         floor = pet.display.availableGeometry().bottom()-6
         pet.music = SimpleNamespace(stop_event=Event(), error="")
-        for i in range(275):
+        peak = Rhythm(start, start, .5, True, .77, "激昂", "高潮")
+        seed = next(i for i in range(150) if choose_move(peak, 0, i) == "斜指侧点")
+        with patch("pet.random.getrandbits", return_value=seed):
+            pet.music.state = peak
+            self.assertTrue(pet.dance_tick(.02, start, floor))
+        for i in range(1, 275):
             now = start+i*.02
             # Section changes inside the eight-beat point-and-tap figure.
             section = "高潮" if i<50 else "回落"

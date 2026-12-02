@@ -3,6 +3,7 @@ from collections import deque
 import ctypes as ct
 from dataclasses import dataclass
 import math
+import random
 import sys
 import threading
 import time
@@ -216,35 +217,61 @@ class MusicPhrases:
 REFERENCE_MOVES = ("点额抱心", "斜指侧点", "开掌敬礼")
 FOOTWORK_MOVES = ("并步横移", "交替提膝")
 SOFT_MOVES = ("侧点轻礼", "花瓣托颊")
-EIGHT_BEAT_MOVES = (*REFERENCE_MOVES, *FOOTWORK_MOVES, *SOFT_MOVES)
-WEIGHTED_MOVES = ("应援跳", "交替挥手", *REFERENCE_MOVES, "轻轻摇头", *FOOTWORK_MOVES, *SOFT_MOVES)
+STAGE_MOVES = ("切分肩律", "月牙侧弧", "爵士方步", "恰恰点换", "回眸定格")
+EIGHT_BEAT_MOVES = (*REFERENCE_MOVES, *FOOTWORK_MOVES, *SOFT_MOVES, *STAGE_MOVES)
+WEIGHTED_MOVES = ("应援跳", "交替挥手", *REFERENCE_MOVES, "轻轻摇头", *FOOTWORK_MOVES, *SOFT_MOVES, *STAGE_MOVES)
+
+# Each repertoire is shuffled anew over a performance. Reserve the knee lift
+# separately so a larger repertoire can add variety without clustering lifts.
+GENTLE = ("轻轻摇头", "点额抱心", "花瓣托颊", "侧点轻礼", "月牙侧弧", "回眸定格")
+MELODIC = (*GENTLE, "并步横移", "恰恰点换")
+BRIGHT = ("并步横移", "花瓣托颊", "点额抱心", "侧点轻礼", "点步摆臂", "开掌敬礼", *STAGE_MOVES)
+RISING = ("并步横移", "交替挥手", "侧点轻礼", "斜指侧点", "切分肩律", "爵士方步", "恰恰点换", "月牙侧弧")
+DRIVING = ("应援跳", "并步横移", "开掌敬礼", "花瓣托颊", "斜指侧点", "切分肩律", "恰恰点换", "爵士方步")
+PEAK = ("斜指侧点", "应援跳", "并步横移", "开掌敬礼", "花瓣托颊", "交替挥手", "切分肩律", "爵士方步", "回眸定格")
+GROOVE = ("点步摆臂", "交替挥手", "切分肩律", "月牙侧弧", "爵士方步", "回眸定格")
 
 
-def choose_move(state, phrase):
+def choose_move(state, phrase, seed=0, previous=None):
     if state.calm or state.section in ("引入", "回落") or not state.locked:
         return "轻轻摇头"
-    pair = phrase//2
+    knee_interval = 0
+    knee_slot = 2
     if state.lyrical:
-        if state.mood in ("轻快", "明朗", "激昂") and state.energy > .48:
-            sequence = ("点额抱心", "并步横移", "花瓣托颊", "侧点轻礼", "轻轻摇头")
-        else:
-            sequence = ("轻轻摇头", "点额抱心", "花瓣托颊", "侧点轻礼")
+        bright = state.mood in ("轻快", "明朗", "激昂") and state.energy > .48
+        pool = MELODIC if bright else GENTLE
     elif state.section in ("副歌候选", "高潮"):
-        sequence = ("斜指侧点", "应援跳", "交替提膝", "并步横移", "开掌敬礼", "花瓣托颊", "交替挥手")
+        pool, knee_interval = PEAK, 7
     elif state.section in ("渐强", "变奏候选"):
-        sequence = ("并步横移", "交替挥手", "交替提膝", "侧点轻礼", "斜指侧点")
+        pool, knee_interval = RISING, 5
     elif state.mood == "激昂":
-        sequence = ("交替提膝", "应援跳", "并步横移", "开掌敬礼", "花瓣托颊", "斜指侧点")
+        pool, knee_interval = DRIVING, 6
+        knee_slot = 0
     elif state.mood in ("轻快", "明朗"):
-        sequence = ("并步横移", "花瓣托颊", "交替提膝", "点额抱心", "侧点轻礼", "点步摆臂", "开掌敬礼")
+        pool, knee_interval = BRIGHT, 7
     elif state.mood in ("舒缓", "低回"):
-        sequence = ("轻轻摇头", "点额抱心", "花瓣托颊", "侧点轻礼")
+        pool = GENTLE
     else:
-        sequence = ("点步摆臂", "交替挥手")
-    return sequence[pair % len(sequence)]
+        pool = GROOVE
+
+    figure = phrase // 2
+    if knee_interval:
+        # Keep the accents of the previous choreography, including the strong
+        # opening on driving passages. Shuffle the material between them.
+        cycle, slot = divmod(figure, knee_interval)
+        if slot == knee_slot and previous != "交替提膝":
+            return "交替提膝"
+        figure -= cycle + (slot > knee_slot)
+
+    cycle, slot = divmod(figure, len(pool))
+    rng = random.Random(f"{seed}/{pool[0]}/{len(pool)}/{cycle}")
+    order = rng.sample(pool, len(pool))
+    if previous == order[slot]:
+        slot = (slot + 1) % len(order)
+    return order[slot]
 
 
-def schedule_move(state, phrase, requested, current, move_start, turn_start, playing=True):
+def schedule_move(state, phrase, requested, current, move_start, turn_start, playing=True, *, seed=0):
     """Choose the next phrase and its turn downbeat for one dancer or a pair."""
     downbeat = 4*phrase
     if requested != "自动编舞":
@@ -257,7 +284,8 @@ def schedule_move(state, phrase, requested, current, move_start, turn_start, pla
             and state.mood in ("激昂", "轻快", "明朗") and state.energy >= .58)
     if playing and peak and downbeat >= 8 and downbeat-turn_start >= 24:
         return "乐句转身", downbeat
-    return choose_move(state, phrase), turn_start
+    previous = current if downbeat-move_start >= 8 else None
+    return choose_move(state, phrase, seed, previous), turn_start
 
 
 class BeatEnvelope:

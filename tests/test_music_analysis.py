@@ -70,9 +70,9 @@ class AnalysisTest(unittest.TestCase):
                         self.assertEqual(phrases.lyrical, melodic)
                         self.assertFalse(phrases.calm)
                         state = Rhythm(period=period, locked=True, section="高潮", lyrical=phrases.lyrical)
-                        moves = {choose_move(state, phrase) for phrase in range(8)}
+                        moves = {choose_move(state, phrase) for phrase in range(32)}
                         if melodic:
-                            self.assertEqual(moves, {"点额抱心", "轻轻摇头", "花瓣托颊", "侧点轻礼"})
+                            self.assertEqual(moves, {"点额抱心", "轻轻摇头", "花瓣托颊", "侧点轻礼", "月牙侧弧", "回眸定格"})
                         else:
                             self.assertIn("应援跳", moves)
 

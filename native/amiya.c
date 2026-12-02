@@ -41,6 +41,7 @@ typedef struct {
     float danceUnit, danceCenter, danceFloor[2], idleSoleX[2], danceSmile;
     float armBlendTurn[2][2];
     float softArmTurn[2][2][2];
+    float stageArmTurn[2][2];
     int blendingFootworkArms;
     spSlot **danceProps;
     int weaponCount, propCount;
@@ -249,6 +250,7 @@ failed:
 
 void model_motion(Model *m, int motion) {
     m->blendingFootworkArms = 0;
+    for (int arm=0; arm<2; ++arm) m->stageArmTurn[arm][0] = m->stageArmTurn[arm][1] = NAN;
     for (int arm=0; arm<2; ++arm)
         for (int move=0; move<2; ++move)
             m->softArmTurn[arm][move][0] = m->softArmTurn[arm][move][1] = NAN;
@@ -901,22 +903,40 @@ float model_dance_travel(Model *m, float beats) {
     return travel_offset(beats)*m->danceUnit;
 }
 
-float model_dance_soft(Model *m, float beats, float blend, float steps, float accent,
-                       float cheer, float waveArms, const float *tracks, float turn, float quiet,
-                       float travel, float knees, float courtesy, float flower) {
+static void hold_idle_body(Model *m, float weight) {
+    // Settle the underlying idle sway while keeping all facial, hair, slot
+    // and blink timelines on their normal clock.
+    for (int j=0; j<m->idle->timelinesCount; ++j) {
+        spTimeline *timeline=m->idle->timelines[j];
+        if (timeline->type > SP_TIMELINE_SHEAR) continue;
+        spBone *bone=m->s->bones[((spBaseTimeline*)timeline)->boneIndex];
+        spBone *parent=bone->parent;
+        while (parent && parent!=m->head) parent=parent->parent;
+        if (!parent)
+            spTimeline_apply(timeline,m->s,-1.f,0.f,NULL,NULL,weight,SP_MIX_BLEND_REPLACE,SP_MIX_DIRECTION_IN);
+    }
+    spSkeleton_updateWorldTransform(m->s);
+}
+
+float model_dance_stage(Model *m, float beats, float blend, float steps, float accent,
+                        float cheer, float waveArms, const float *tracks, float turn, float quiet,
+                        float travel, float knees, float courtesy, float flower, const float *stage) {
     if (blend <= 0.f) return 0.f;
     float soft = courtesy+flower;
-    if (cheer > .12f || turn > .01f || travel+knees+soft > .01f)
+    float stageWeight = 0.f;
+    for (int j=0; stage && j<STAGE_DANCES; ++j) stageWeight += stage[j];
+    if (cheer > .12f || turn > .01f || travel+knees+soft+stageWeight > .01f)
         for (int j=m->weaponCount; j<m->propCount; ++j) spSlot_setAttachment(m->danceProps[j], NULL);
     float groundBlend = blend;
     blend *= 1.f-quiet;
-    float activeFlower = fminf(1.f,flower/fmaxf(.00001f,1.f-quiet));
-    float activeCourtesy = fminf(1.f,courtesy/fmaxf(.00001f,1.f-quiet-flower));
+    float activeStage = ramp(stageWeight/fmaxf(.00001f,1.f-quiet));
+    float activeFlower = fminf(1.f,flower/fmaxf(.00001f,1.f-quiet-stageWeight));
+    float activeCourtesy = fminf(1.f,courtesy/fmaxf(.00001f,1.f-quiet-flower-stageWeight));
     float armBlend = blend;
-    if (quiet > 0.f && soft > 0.f) {
+    if (quiet > 0.f && soft+stageWeight > 0.f) {
         // A head nod uses the authored resting arms. Fade to those arms once,
         // rather than travelling via a generic dance pose on the way down.
-        float softShare = fminf(1.f,soft/fmaxf(.00001f,1.f-quiet));
+        float softShare = fminf(1.f,(soft+stageWeight)/fmaxf(.00001f,1.f-quiet));
         armBlend += groundBlend*softShare*(ramp(1.f-quiet)-(1.f-quiet));
     }
     DanceStyle style = m->dance;
@@ -963,8 +983,42 @@ float model_dance_soft(Model *m, float beats, float blend, float steps, float ac
     }
     DanceFeet feet = sample_feet(beats);
     float footwork = travel+knees;
-    trackWeight += footwork+flower;
+    trackWeight += footwork+flower+stageWeight;
     float phrase = fmodf(beats,8.f);
+    if (phrase < 0.f) phrase += 8.f;
+    if (stage && stage[LOOK_BACK]>.0001f) {
+        float hold = ramp((phrase-1.5f)/1.5f)*(1.f-ramp((phrase-4.6f)/.8f)) +
+                     ramp((phrase-5.4f)/.6f)*(1.f-ramp((phrase-6.9f)/.85f));
+        if (hold>.001f) hold_idle_body(m,hold*stage[LOOK_BACK]*blend);
+    }
+    float stageUpper[2]={0}, stageFore[2]={0};
+    float shoulderBeat=0.f, look=0.f, counterTilt=0.f;
+    StageFeet stageFeet={0};
+    for (int j=0; stage && j<STAGE_DANCES; ++j) {
+        float w=stage[j];
+        if (w < .0001f) continue;
+        DanceTrackPose pose=sample_dance_track(4+j,phrase);
+        StageFeet contact=stage_feet(j,phrase,pose.lean);
+        shift += w*pose.sway;
+        dip += w*pose.dip;
+        lean += (j == LOOK_BACK ? -.5f : 1.f)*w*pose.lean;
+        if (j == SHOULDER_GROOVE) {
+            shoulderBeat += w*pose.lean;
+            counterTilt -= .88f*w*pose.lean;
+        } else if (j == LOOK_BACK) {
+            look += w*pose.lean;
+            counterTilt += 1.35f*w*pose.lean;
+        } else if (j == CRESCENT) {
+            counterTilt += .32f*w*pose.lean;
+        }
+        for (int i=0; i<2; ++i) {
+            stageUpper[i] += w*pose.upper[i];
+            stageFore[i] += w*pose.fore[i];
+            stageFeet.x[i] += w*contact.x[i];
+            stageFeet.lift[i] += w*contact.lift[i];
+            stageFeet.toe[i] += w*contact.toe[i];
+        }
+    }
     float bloom = ramp((phrase-.65f)/1.6f)*(1.f-ramp((phrase-6.3f)/1.4f));
     // Hold the petal shape for several beats; shift its weight underneath.
     float rock = sinf(phrase*.78539816f);
@@ -988,7 +1042,8 @@ float model_dance_soft(Model *m, float beats, float blend, float steps, float ac
     }
     // On rigs whose hair or headgear covers both raised gloves, move the
     // near sleeve and glove together while retaining the far arm behind the head.
-    m->danceArmInFront = m->raiseDanceArm && (trackWeight+waveArms)*blend > .15f;
+    m->danceArmInFront = (m->raiseDanceArm && (trackWeight+waveArms)*blend > .15f) ||
+                         (stage && stage[CRESCENT]*blend > .15f);
     m->clipboardBehindHead = m->clipboard && blend > .15f;
     if (m->autoDanceFace) {
         float heart = tracks ? tracks[0]*.65f*ramp((phrase-6.30f)/.65f)*(1.f-ramp((phrase-7.45f)/.55f)) : 0.f;
@@ -1012,9 +1067,20 @@ float model_dance_soft(Model *m, float beats, float blend, float steps, float ac
     float nod = 5.f*sinf(beats*1.57079633f) + .85f*sinf(beats*3.14159265f-.25f);
     float half = fmodf(beats,4.f);
     float bow = ramp((half-1.55f)/.85f)*(1.f-ramp((half-2.45f)/.8f));
-    bend_joint(m->head, ((-2.f*swing+3.f*pulse)*rhythmic+.36f*lean -
+    bend_joint(m->head, ((-2.f*swing+3.f*pulse)*rhythmic+.36f*lean + counterTilt -
                         6.f*bow*courtesy + 7.f*bloom*flower)*blend + nod*quiet*groundBlend);
     spSkeleton_updateWorldTransform(m->s);
+    if (stageWeight > .0001f) {
+        // Shoulder isolation is independent of the hip line. For the glance,
+        // draw the near shoulder back and turn the head over that shoulder.
+        int near = m->arm[1]->worldX < m->arm[0]->worldX;
+        for (int i=0; i<2; ++i) {
+            float sign = i == near ? 1.f : -1.f;
+            offset_world(m->arm[i], sign*(.27f*shoulderBeat+.26f*look)*unit*blend,
+                         sign*(1.04f*shoulderBeat+.31f*look)*unit*blend);
+        }
+        if (look > .0001f) offset_world(m->head,-.57f*look*unit*blend,.09f*look*unit*blend);
+    }
     for (int j=0; j<m->s->ikConstraintsCount; ++j) {
         spIkConstraint *ik=m->s->ikConstraints[j];
         for (int k=0; k<ik->bonesCount; ++k)
@@ -1028,7 +1094,8 @@ float model_dance_soft(Model *m, float beats, float blend, float steps, float ac
     // At an almost antipodal target the shortest turn changes sign. During a
     // partial blend the two solutions put the hand on opposite sides of the
     // elbow. Keep the same rotation branch until the transition finishes.
-    int blendArms = (footwork+soft) > .001f && quiet > .001f;
+    int blendArms = ((footwork+soft+stageWeight) > .001f && quiet > .001f) ||
+                    (stageWeight > .001f && groundBlend < .999f);
     if (blendArms && !m->blendingFootworkArms)
         for (int i=0; i<2; ++i) m->armBlendTurn[i][0] = m->armBlendTurn[i][1] = NAN;
     m->blendingFootworkArms = blendArms;
@@ -1061,6 +1128,15 @@ float model_dance_soft(Model *m, float beats, float blend, float steps, float ac
             fore = blend_heading(fore,cheekFore,activeFlower,&m->softArmTurn[i][1][1]);
             angle=0.f; dx=cosf(upper); dy=sinf(upper); fx=cosf(fore); fy=sinf(fore);
         }
+        if (stageWeight > .0001f) {
+            float su = stageUpper[heading]*.017453293f/stageWeight;
+            float sf = stageFore[heading]*.017453293f/stageWeight;
+            float upper = blend_heading(atan2f(dy,dx)+angle, heading ? 3.14159265f-su : su,
+                                        activeStage,&m->stageArmTurn[i][0]);
+            float fore = blend_heading(atan2f(fy,fx), heading ? 3.14159265f-sf : sf,
+                                       activeStage,&m->stageArmTurn[i][1]);
+            angle=0.f; dx=cosf(upper); dy=sinf(upper); fx=cosf(fore); fy=sinf(fore);
+        }
         // Draw the elbows toward the ribs before pivoting on the support toe.
         dx += (side*.30f-dx)*turn;
         dy += ((heading ? -.65f : -.35f)-dy)*turn;
@@ -1082,14 +1158,14 @@ float model_dance_soft(Model *m, float beats, float blend, float steps, float ac
         float dx=stance + outward*unit*(lift*(11.f+15.f*accent)*steps+32.f*freeFoot[heading]) - soleX;
         float dy=floor + unit*(lift*lift*(13.f+12.f*accent)*steps + 24.f*freeFoot[heading]) - soleY;
         float closeStance = m->danceCenter + outward*unit*fminf(13.f,style.stance);
-        dx += (closeStance-stance)*(footwork+soft) + unit*(knees*(4.f+23.f*outward)*feet.kneeLift[heading] +
-              34.f*outward*toePoint[heading]);
-        dy += (m->danceFloor[i]-floor)*(footwork+soft) +
-              unit*(20.f*travel*feet.travelLift[heading] + 43.f*knees*feet.kneeLift[heading]);
+        dx += (closeStance-stance)*(footwork+soft+stageWeight) + unit*(knees*(4.f+23.f*outward)*feet.kneeLift[heading] +
+              34.f*outward*toePoint[heading] + stageFeet.x[heading]);
+        dy += (m->danceFloor[i]-floor)*(footwork+soft+stageWeight) +
+              unit*(20.f*travel*feet.travelLift[heading] + 43.f*knees*feet.kneeLift[heading] + stageFeet.lift[heading]);
         dx += (stance-outward*(heading ? .68f : 0.f)*style.stance*unit-soleX-dx)*turn;
         dy += (floor+(heading ? 14.f : 0.f)*unit-soleY-dy)*turn;
         // Rotate the boot about its forward toe, carrying the ankle with it.
-        float toeAngle = -26.f*push*cheer - (heading ? 13.f : 6.f)*turn;
+        float toeAngle = -26.f*push*cheer - (heading ? 13.f : 6.f)*turn + stageFeet.toe[heading];
         float roll = sinf(6.2831853f*beats);
         toeAngle -= 13.f*toePoint[heading] + travel*feet.travelLift[heading]*(3.f+11.f*roll) +
                     knees*feet.kneeLift[heading]*(8.f+6.f*roll);
@@ -1106,6 +1182,13 @@ float model_dance_soft(Model *m, float beats, float blend, float steps, float ac
     }
     float skip = style.bounce*(1.f-pulse)*steps*fmaxf(0.f,1.f-cheer-trackWeight);
     return ((40.f*arc*cheer+hop)*style.jump+skip)*unit*blend;
+}
+
+float model_dance_soft(Model *m, float beats, float blend, float steps, float accent,
+                       float cheer, float waveArms, const float *tracks, float turn, float quiet,
+                       float travel, float knees, float courtesy, float flower) {
+    return model_dance_stage(m,beats,blend,steps,accent,cheer,waveArms,tracks,turn,quiet,
+                             travel,knees,courtesy,flower,NULL);
 }
 
 float model_dance_footwork(Model *m, float beats, float blend, float steps, float accent,

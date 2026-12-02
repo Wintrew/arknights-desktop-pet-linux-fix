@@ -125,6 +125,129 @@ static const DanceTrackKey side_courtesy[] = {
     {8,   {{-74,-74}, {-28,-28},  0, 4, 0, 0, 0}}
 };
 
+enum StageDance { SHOULDER_GROOVE, CRESCENT, JAZZ_BOX, CHA_CHA, LOOK_BACK, STAGE_DANCES };
+
+typedef struct { float x[2], lift[2], toe[2]; } StageFeet;
+
+static float step_progress(float t) {
+    float u = fminf(1.f,fmaxf(0.f,(t-.06f)/.86f));
+    return u*u*(3.f-2.f*u);
+}
+
+static StageFeet stage_feet(int dance, float phase, float lean) {
+    StageFeet feet = {0};
+    if (dance == JAZZ_BOX) {
+        // Cross the leading shoe over the support shoe, retreat, open, close.
+        // Change the leading foot for the second box.
+        float local = fmodf(phase,4.f);
+        int lead = phase >= 4.f, back = 1-lead;
+        float sign = lead ? -1.f : 1.f;
+        feet.x[lead] = -38.f*sign*(step_progress(local)-step_progress(local-2.f));
+        feet.x[back] = -17.f*sign*(step_progress(local-1.f)-step_progress(local-3.f));
+        int count = (int)local, swinging = count%2 ? back : lead;
+        float u = step_progress(local-count), arc = 4.f*u*(1.f-u);
+        feet.lift[swinging] = (count == 0 ? 18.f : count == 1 ? 14.f : 11.f)*arc;
+        feet.toe[swinging] = (5.f-15.f*u)*arc;
+    } else if (dance == CHA_CHA) {
+        // Each row names the arriving shoe. The other sole stays planted.
+        // Counts four-and-one land on phases 3, 3.5, 4 and 7, 7.5, 8.
+        static const struct { float beat, x[2]; int foot; } land[] = {
+            {0,{0,0},0}, {1,{0,14},1}, {2,{4,14},0}, {3,{4,-16},1},
+            {3.5f,{-27,-16},0}, {4,{-27,-27},1}, {5,{-32,-27},0},
+            {6,{-32,-23},1}, {7,{-12,-23},0}, {7.5f,{-12,0},1}, {8,{0,0},0}
+        };
+        int i=0;
+        while (i+2 < (int)(sizeof(land)/sizeof(*land)) && land[i+1].beat <= phase) ++i;
+        float length=land[i+1].beat-land[i].beat;
+        float u=step_progress((phase-land[i].beat)/length);
+        int arriving=land[i+1].foot;
+        feet.x[0]=land[i].x[0]; feet.x[1]=land[i].x[1];
+        feet.x[arriving] += u*(land[i+1].x[arriving]-land[i].x[arriving]);
+        float arc=4.f*u*(1.f-u);
+        feet.lift[arriving] = (length < 1.f ? 9.f : 13.f)*arc;
+        feet.toe[arriving] = (16.f-22.f*u)*arc;
+    } else if (dance == CRESCENT) {
+        feet.x[1] = 1.15f*lean;
+        feet.toe[1] = .55f*lean;
+    } else if (dance == LOOK_BACK) {
+        feet.x[0] = 1.1f*lean;
+        feet.toe[0] = -.55f*lean;
+    }
+    return feet;
+}
+
+// Beat, outward upper-arm and forearm headings (R/L), lateral hip shift,
+// knee compression and chest inclination. Feet have separate contact tracks.
+#define STAGE_KEY(t,ur,ul,fr,fl,x,y,r) {t, {{ur,ul},{fr,fl},x,y,r,0,0}}
+static const DanceTrackKey shoulder_groove[] = {
+    STAGE_KEY(0,    -57,-63, 25, 50,  0,4, 0),
+    STAGE_KEY(.65f, -58,-65, 26, 48,  1,6, 1),
+    STAGE_KEY(.98f, -41,-74, 43, 29, -2,4, 8),
+    STAGE_KEY(1.42f,-55,-64, 34, 41,  0,6, 1),
+    STAGE_KEY(1.76f,-73,-39, 16, 73,  3,5,-8),
+    STAGE_KEY(2.50f,-60,-55, 27, 62,  0,6,-2),
+    STAGE_KEY(2.85f,-44,-72, 57, 33, -3,4, 8),
+    STAGE_KEY(3.34f,-69,-44, 28, 71,  2,5,-6),
+    STAGE_KEY(4,    -60,-56, 48, 27,  0,4, 0),
+    STAGE_KEY(4.65f,-65,-58, 48, 26, -1,6,-1),
+    STAGE_KEY(4.98f,-74,-41, 29, 43,  2,4,-8),
+    STAGE_KEY(5.42f,-64,-55, 41, 34,  0,6,-1),
+    STAGE_KEY(5.76f,-39,-73, 73, 16, -3,5, 8),
+    STAGE_KEY(6.50f,-55,-60, 62, 27,  0,6, 2),
+    STAGE_KEY(6.85f,-72,-44, 33, 57,  3,4,-8),
+    STAGE_KEY(7.34f,-44,-69, 71, 28, -2,5, 6),
+    STAGE_KEY(8,    -57,-63, 25, 50,  0,4, 0)
+};
+static const DanceTrackKey crescent[] = {
+    STAGE_KEY(0,   -66,-76, 139, -5, 0, 7,  0),
+    STAGE_KEY(.8f, -65,-48, 139,-16, 1,10, -2),
+    STAGE_KEY(1.7f,-61, -7, 134,  7, 4, 7, -5),
+    STAGE_KEY(2.6f,-57, 40, 127, 58, 7, 5,-10),
+    STAGE_KEY(3.5f,-56, 57, 122, 91,10, 3,-15),
+    STAGE_KEY(4.6f,-58, 64, 127, 98,11, 4,-15),
+    STAGE_KEY(5.6f,-62, 51, 134,101, 8, 7,-10),
+    STAGE_KEY(6.6f,-66,  4, 140, 46, 4, 8, -4),
+    STAGE_KEY(7.4f,-68,-48, 141, 21, 1, 7, -1),
+    STAGE_KEY(8,   -66,-76, 139, -5, 0, 7,  0)
+};
+static const DanceTrackKey jazz_box[] = {
+    STAGE_KEY(0,-73,-52, 36,  4,  0,10, 0),
+    STAGE_KEY(1,-78,-45, 52, -8, -6,13,-5),
+    STAGE_KEY(2,-58,-72, 17, 42,-10,15, 5),
+    STAGE_KEY(3,-46,-78, -9, 52,  3, 9, 6),
+    STAGE_KEY(4,-52,-73,  4, 36,  0,10, 0),
+    STAGE_KEY(5,-45,-78, -8, 52,  6,13, 5),
+    STAGE_KEY(6,-72,-58, 42, 17, 10,15,-5),
+    STAGE_KEY(7,-78,-46, 52, -9, -3, 9,-6),
+    STAGE_KEY(8,-73,-52, 36,  4,  0,10, 0)
+};
+static const DanceTrackKey cha_cha[] = {
+    STAGE_KEY(0,   -30,-71,  -9,130,  4, 9, 4),
+    STAGE_KEY(1,   -62,-35, 109, 11, -5,12,-4),
+    STAGE_KEY(2,   -37,-63,  -4,124,  2, 8, 4),
+    STAGE_KEY(3,   -55,-39,  96,  5, -8,10,-4),
+    STAGE_KEY(3.5f,-46,-50,  57, 34,-11, 7, 2),
+    STAGE_KEY(4,   -69,-27, 131, -8,-19,10,-5),
+    STAGE_KEY(5,   -33,-64,   9,110,-12,13, 5),
+    STAGE_KEY(6,   -64,-36, 121, -3,-18, 9,-3),
+    STAGE_KEY(7,   -38,-55,   8, 94, -8,10, 4),
+    STAGE_KEY(7.5f,-47,-49,  32, 62, -5, 7,-2),
+    STAGE_KEY(8,   -30,-71,  -9,130,  4, 9, 4)
+};
+static const DanceTrackKey look_back[] = {
+    STAGE_KEY(0,    -64,-61, 26,107,  0, 6,  0),
+    STAGE_KEY(.85f, -67,-51, 52,117, -3,10,  5),
+    STAGE_KEY(1.6f, -54,-55, 76, 96, -8,12, 11),
+    STAGE_KEY(2.2f, -22,-69, 31, 59, -9, 8, 13),
+    STAGE_KEY(3,     29,-77, 29, 31,-10, 7, 14),
+    STAGE_KEY(4.6f,  29,-77, 29, 31,-10, 7, 14),
+    STAGE_KEY(5.3f,  14,-71, 15, 47, -6, 9,  7),
+    STAGE_KEY(6,    -14,-65, -6, 70, -3, 6,  4),
+    STAGE_KEY(6.9f, -14,-65, -6, 70, -3, 6,  4),
+    STAGE_KEY(8,    -64,-61, 26,107,  0, 6,  0)
+};
+#undef STAGE_KEY
+
 static DanceTrackPose sample_dance_track(int track, float beats) {
     const DanceTrackKey *keys = temple_and_heart;
     int count = sizeof(temple_and_heart) / sizeof(temple_and_heart[0]);
@@ -137,6 +260,16 @@ static DanceTrackPose sample_dance_track(int track, float beats) {
     } else if (track == 3) {
         keys = side_courtesy;
         count = sizeof(side_courtesy) / sizeof(side_courtesy[0]);
+    } else if (track >= 4) {
+        static const struct { const DanceTrackKey *keys; int count; } stage[] = {
+            {shoulder_groove, sizeof(shoulder_groove)/sizeof(*shoulder_groove)},
+            {crescent, sizeof(crescent)/sizeof(*crescent)},
+            {jazz_box, sizeof(jazz_box)/sizeof(*jazz_box)},
+            {cha_cha, sizeof(cha_cha)/sizeof(*cha_cha)},
+            {look_back, sizeof(look_back)/sizeof(*look_back)}
+        };
+        keys = stage[track-4].keys;
+        count = stage[track-4].count;
     }
     float t = fmodf(beats, 8.f);
     if (t < 0.f) t += 8.f;

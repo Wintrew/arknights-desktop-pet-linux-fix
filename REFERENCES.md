@@ -19,3 +19,13 @@ DEAM 汇集 1,802 首歌曲或片段，保留整体评分，也提供随时间�
 **侧点轻礼**　美国芭蕾舞剧院的 *battement tendu* 词条描述了活动脚沿地面伸出、脚尖保持触地再收回的过程。澳大利亚芭蕾舞团的 *port de bras* 和 *demi-plié* 词条分别示范手臂换位与浅屈膝。桌宠取其中的侧点、弧形展臂和轻屈膝，按角色的腿长和手臂活动范围编排成一次小礼。[美国芭蕾舞剧院术语词典](https://www.abt.org/explore/learn/ballet-dictionary/) · [澳大利亚芭蕾舞团动作词汇](https://australianballet.com.au/ballet-101/ballet-vocabulary)
 
 **花瓣托颊**　日系手势参考 FRUITS ZIPPER《わたしの一番かわいいところ》的官方排练。编舞者槙田紗子在采访中谈到脸颊旁比心，也讲了如何让一侧肩膀随节拍轻动，对应一句副歌。桌宠用八拍完成这组手势。一只手托在下颊旁，另一只手留在胸前，头向托颊的手微倾，重心随拍轻移，乐句末把手放下。[FRUITS ZIPPER 官方排练视频](https://www.youtube.com/watch?v=jVtD6Hg844w) · [编舞者访谈](https://popnroll.tv/articles/32265)
+
+**切分肩律**　RSL 爵士舞考纲第 34 页的分离练习让舞者单独提起一侧肩膀、落回，再换边。桌宠把左右肩的重音错开，缩小上身晃动的范围，让拍子落在肩上。[RSL 爵士舞考纲，第 34 页](https://cloud.rslawards.com/file/download/paa-jazz-syllabus-debut-premiere.pdf#page=34)
+
+**月牙侧弧**　加拿大 Ballet Jörgen 第 132 课讲解手臂换位（port de bras）如何与躯干侧屈、头部朝向协调。桌宠让手臂画出一道侧弧，躯干跟着轻轻侧弯，再一起回正。[Ballet Jörgen 侧屈与手臂换位课](https://www.jorgendance.ca/vds-collection/132-port-de-bras-with-a-bend-in-the-body-front-and-side/)
+
+**爵士方步**　编舞者 EunSil Kang 在《Jazz It Up》B 段第四组使用了一种并脚收尾的爵士方步。桌宠沿用前交叉、后撤、侧踏、并脚的落脚顺序，缩短步幅，以四拍走完一组。[EunSil Kang 的舞步表，Part B · S4](https://www.copperknob.co.uk/stepsheets/QPT56GJ/jazz-it-up)
+
+**恰恰点换**　恰恰的侧并步（chassé）在「4、&、1」上侧踏、并脚、再侧踏，三步各占半拍、半拍、一拍。桌宠把换重心的动作收在两脚之间，保留前两步紧、最后一步舒展的节奏。[BallroomDancers 侧并步课](https://www.ballroomdancers.com/Dances/info.asp?sid=18) · [International Dance Association 节奏与重心讲解](https://idance.org.au/dance-fundamentals)
+
+**回眸定格**　RSL 爵士舞考纲用头部单独侧移、回中来练习身体分离。Lower Manhattan Cultural Council 的创意动作课让舞者在鼓声停下时保持造型。桌宠把两种练习组合成回望、短暂停住、再回正的乐句。[RSL 头部分离练习，第 34 页](https://cloud.rslawards.com/file/download/paa-jazz-syllabus-debut-premiere.pdf#page=34) · [Annie Montgomery 与 Michael Wiggins 的定格练习，第 2 页](https://lmcc.net/wp-content/uploads/2014/05/Arts_Education-Sample_Lesson_Plan_3-Pre_K_2012.pdf#page=2)
