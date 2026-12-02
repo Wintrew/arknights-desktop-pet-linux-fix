@@ -1,21 +1,34 @@
-MIT License
+明日方舟桌宠项目非商业软件许可证 1.0
+Arknights Desktop Pet Noncommercial Software License 1.0
 
 Copyright (c) 2026 Arknights Desktop Pet contributors
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+一、授权范围
+本许可适用于本项目贡献者有权授权的原创程序（源代码及其编译形式）、构建脚本、
+测试、原创文档文字以及明确标注适用本许可的其他内容，以下统称“本软件”。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+二、允许的使用
+在遵守本许可各项条件的前提下，权利人免费授予任何个人或组织非独占的许可，
+仅为非商业目的使用、运行、复制和修改本软件，并免费分发原版或修改版。
+个人自用、学习、研究和免费分享均可在这些条件下进行。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+三、禁止商业使用
+任何个人或组织均不得直接或间接将本软件的全部或部分、修改版或衍生作品用于
+商业目的。商业用途包括销售或出租软件、收费代装、付费下载、以广告或订阅
+变现、商业推广、在经营活动中用作业务工具，以及将其集成或捆绑在商业产品
+或服务中。向最终用户免费提供、修改软件或更换角色素材均不会解除这一限制。
+
+四、分发条件
+分发源代码、可执行程序或修改版时，须一并提供本许可全文和原版权声明；
+分发修改版还须标明已作修改。接收者在本许可下取得相同的非商业使用权。
+分发者无权就本软件授予商业使用权。
+
+五、第三方内容
+游戏角色、模型、纹理、预制动作、含角色的图像，以及 Spine、Qt 等第三方组件，
+分别受相关权利和各自许可约束。本许可仅授予项目贡献者有权授予的权利。
+详见随附的 THIRD_PARTY.md。本许可不限制适用法律赋予使用者的法定权利。
+
+六、免责与终止
+在法律允许的范围内，本软件按现状提供，权利人不作任何明示或默示保证，
+对因使用或无法使用本软件所致的损失不承担责任。违反上述条件时，违反者
+依据本许可获得的授权自动终止。
