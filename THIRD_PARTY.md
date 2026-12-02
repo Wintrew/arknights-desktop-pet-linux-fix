@@ -10,6 +10,8 @@ macOS、Windows 和 Linux 包动态加载 Qt、PySide6 和 Shiboken6（6.8.3）�
 
 Linux 的声音采集使用桌面系统提供的 `libpulse.so.0`。随 Linux 包分发的 Ubuntu 共享库版权声明位于 `_internal/Licenses/Ubuntu`。
 
+Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库和依赖 six 的许可随 Linux 包分发。[python-xlib 源码](https://github.com/python-xlib/python-xlib) · [six 源码](https://github.com/benjaminp/six)
+
 ## 板凳素材
 
 休息用的 [板凳精灵](assets/rest_bench.png) 由本项目使用内置 ImageGen 单独生成。导出时裁去了透明边距，并保留了透明通道。
@@ -18,4 +20,6 @@ Linux 的声音采集使用桌面系统提供的 `libpulse.so.0`。随 Linux 包
 
 ## 转身的背面帧
 
-`assets/back` 中的透明帧图使用阿米娅、淬羽赫默、新约能天使、塞雷娅、缪尔赛思和霍尔海雅默认服装的战斗背面骨骼与原版 Idle 动作渲染。渲染时隐藏了战斗武器及其特效。新约能天使使用随基建模型提供的同名高分辨率背面纹理。角色美术、纹理和动作的权利归原权利人所有。[战斗背面素材来源](https://github.com/fexli/ArknightsResource/tree/53d2ac251329a54d714dec3b0b6fbdbedef1df17/spine) · [基建素材来源](https://github.com/isHarryh/Ark-Models)
+背身舞步和扒窗下落使用同一批默认服装的背面骨骼制作。`assets/back-dance` 收录「背身踏拍」和「背身回望」，`assets/hang` 收录每位干员抓住窗沿、屈膝以及放直身体的连续姿态和抓点。
+
+`assets/back` 中的透明帧图使用阿米娅、淬羽赫默、新约能天使、塞雷娅、缪尔赛思、霍尔海雅、万顷、塔露拉（友方）和复奏默认服装的战斗背面骨骼与原版 Idle 动作渲染。渲染时隐藏了战斗武器及其特效。新约能天使使用随基建模型提供的同名高分辨率背面纹理。角色美术、纹理和动作的权利归原权利人所有。[战斗背面素材来源](https://github.com/fexli/ArknightsResource/tree/53d2ac251329a54d714dec3b0b6fbdbedef1df17/spine) · [基建素材来源](https://github.com/isHarryh/Ark-Models)

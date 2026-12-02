@@ -18,6 +18,20 @@ class DanceTurnTest(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_rear_idle_frames_are_animated_and_keep_the_soles_on_the_floor(self):
+        for name in ROSTER:
+            with self.subTest(name=name):
+                rear = BackView(name)
+                poses = set()
+                for index in range(8):
+                    frame = rear.frame(index / 8, 220)
+                    self.assertFalse(frame.isNull())
+                    pixels = bytes(frame.constBits())
+                    bottom = pixels[-2 * frame.bytesPerLine():]
+                    self.assertGreater(max(bottom[3::4]), 32)
+                    poses.add(pixels)
+                self.assertGreater(len(poses), 1)
+
     def test_whole_roster_pivots_and_finishes_on_the_original_pose(self):
         for name in ROSTER:
             with self.subTest(name=name):

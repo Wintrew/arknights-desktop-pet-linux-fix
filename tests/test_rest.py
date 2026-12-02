@@ -97,3 +97,14 @@ class RestTest(unittest.TestCase):
         p.enter_screen(1)
         self.assertEqual(p.mode, "enter")
         self.assertEqual(p.rest_progress, 0.)
+
+    def test_single_armed_talulah_has_one_hand_and_two_independent_boots_to_grab(self):
+        p = self.pet
+        p.switch_role("塔露拉（友方）")
+        for facing in (-1, 1):
+            p.facing = facing
+            targets = list(p.grip_targets())
+            self.assertCountEqual([(kind, side) for kind, side, _, _ in targets],
+                                  [(HAND, 0), (LEG, 0), (LEG, 1), (CHEST, 0)])
+            for kind, side, center, _ in targets:
+                self.assertEqual(p.pick_grip(center), (kind, side))

@@ -54,8 +54,12 @@ class SoftDanceTest(unittest.TestCase):
                     if 2.5 <= beat <= 6.:
                         near, far = sorted((rig.palm(0),rig.palm(1)), key=lambda p:p.x())
                         chest = rig.grip_point(CHEST, 0)
-                        self.assertGreater(far.x()-near.x(), 15.)
-                        self.assertGreater(far.y()-near.y(), 9.)
+                        if len(ROSTER[role].hand_sides) == 2:
+                            self.assertGreater(far.x()-near.x(), 15.)
+                            self.assertGreater(far.y()-near.y(), 9.)
+                        else:
+                            self.assertLess(near.x(), chest.x()-8.)
+                            self.assertLess(near.y(), chest.y())
                         self.assertLess(chest.y()-near.y(), 15.)  # below the eye line
                 self.assertLess(max(max(col)-min(col) for col in zip(*xs)), .65)
                 self.assertLess(max(max(col)-min(col) for col in zip(*ys)), 1.2)

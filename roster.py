@@ -30,6 +30,7 @@ class DanceStyle(NamedTuple):
     arm_open: float = 0.
     smile: float = 1.
     bounce: float = 0.
+    ready_dip: float = 0.  # Extra knee flexion for planted-foot phrases.
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,10 @@ class Character:
     idle: str = "Relax"
     dance: DanceStyle = DanceStyle()
     foreground_dance_arm: bool = False
+
+    @property
+    def hand_sides(self):
+        return (0,) if self.left and self.left[0] == self.right[0] else (0, 1)
 
 
 def limb(side, wrist="Hand", palm="Hand", shoe="Foot", thigh="Leg", shin="Calf"):
@@ -102,5 +107,34 @@ ROSTER = {
         limb("R", thigh="Thigh", shin="Leg"),
         foreground_dance_arm=True,
         dance=DanceStyle(stance=24., sway=.92, dip=.86, jump=.90, arm_open=-9., smile=.74),
+    ),
+    "塔露拉（友方）": Character(
+        "build_char_4247_oxi",
+        Gait(1, .75, 225.153, 1.,
+             Sole(4.697, 23.538, -9.682, -45.), Sole(10.933, 20.236, -12.275, -32.2)),
+        # The recruitable guard has a single hand. Both leg bindings reference
+        # that wrist so the shared pose code can resolve either side safely.
+        ("F_Hand_R_Close", "F_Hand_R_Open_6", "F_Shoes_L_2", "F_Leg_L", "F_Calf_L"),
+        ("F_Hand_R_Close", "F_Hand_R_Open_6", "F_Shoes_R_2", "F_Leg_R", "F_Calf_R"),
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=32., sway=.84, dip=.90, jump=.90, arm_open=2., smile=.74, ready_dip=9.),
+    ),
+    "万顷": Character(
+        "build_char_4119_wanqin",
+        Gait(1, .25, 106.124, .977,
+             Sole(30.090, 29.664, -.800, -89.980), Sole(3.233, 27.803, 3.765, -90.550)),
+        limb("L", palm="Palm_1"),
+        limb("R", palm="Palm_1"),
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=24., sway=.87, dip=.90, jump=.92, arm_open=-4., smile=.80),
+    ),
+    "复奏": Character(
+        "build_char_4031_liesel",
+        Gait(1, .8125, 142.865, .272,
+             Sole(-12.253, 22.589, -5.903, -39.351), Sole(10.441, 21.929, -6.493, -41.328)),
+        ("F_L_C_Hand", "F_L_C_Hand", "F_L_Foot", "F_L_Leg_A", "F_L_Leg_B"),
+        ("F_R_C_Hand_B", "F_R_C_Hand_B", "F_R_Foot", "F_R_Leg_C", "F_R_Leg_D"),
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=28., sway=.88, dip=1., jump=.94, arm_open=-4., smile=.80),
     ),
 }

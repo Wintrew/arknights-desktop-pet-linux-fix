@@ -70,6 +70,8 @@ def load_library():
         ("model_motion", None, [ptr, i]),
         ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f, i]),
         ("model_seated_height", f, [ptr]),
+        ("model_seat_bounds", None, [ptr, ct.POINTER(f)]),
+        ("model_seat_swing", None, [ptr, f]),
         ("model_hip", None, [ptr, ct.POINTER(f)]),
         ("model_flip_center", None, [ptr, ct.POINTER(f)]),
         ("model_support", None, [ptr, f, ct.POINTER(f)]),
@@ -109,15 +111,20 @@ class Rig:
         if not self.handle:
             raise RuntimeError(f"无法加载{name}的模型或骨骼绑定")
         self.size, self.base, self.full_scale = SIZE, BASE, SCALE
+        layout = (ct.c_float * 2)()
+        self.api.model_layout(self.handle, layout)
+        self.standing_reach = layout[1]-g.floor
         if bindings:
-            layout = (ct.c_float * 2)()
-            self.api.model_layout(self.handle, layout)
             self.size, self.base = 1024, QPointF(512, 800)
             self.full_scale = min(1.15, 425 / layout[1], 450 / layout[0])
         style = (ct.c_float * len(profile.dance))(*profile.dance)
         self.api.model_dance_style(self.handle, style, SCALE/self.full_scale)
         self.seated_reach = self.api.model_seated_height(self.handle)
+        bounds = (ct.c_float * 4)()
+        self.api.model_seat_bounds(self.handle, bounds)
+        self.seat_extents = tuple(bounds)
         self.turn_view = self.turn_phase = self.turn_projection = None
+        self.rear_pose = None
         self.set_scale(factor)
         self.frame = QImage()
         self.set_render_density(DENSITY)
@@ -135,14 +142,19 @@ class Rig:
 
     def set_scale(self, factor):
         self.scale = self.full_scale * factor
+        self.standing_height = self.standing_reach * self.scale / DENSITY
         if self.turn_view:
             self.turn_view.height = None
         self.seated_height = self.seated_reach * self.scale / DENSITY
+        self.seat_bounds = tuple(v * self.scale / DENSITY for v in self.seat_extents)
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.)):
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands, grip)
+        if seat_swing:
+            self.api.model_seat_swing(self.handle, seat_swing)
+        self.rear_pose = rear_pose if dance is not None else None
         self.turn_phase = turn if dance is not None and turn is not None and 0. < turn < 1. else None
         lift = 0.
         if dance is not None:
@@ -170,12 +182,13 @@ class Rig:
         self.api.model_draw(self.handle, self.pixels, pixels, self.texture, self.width, self.height,
                             self.scale*multiplier, self.base.x()*multiplier, self.base.y()*multiplier)
         self.turn_projection = None
-        if self.turn_phase is not None:
+        if self.turn_phase is not None or self.rear_pose is not None:
             if self.turn_view is None:
                 from dance_turn import DanceTurn
                 self.turn_view = DanceTurn(self.name)
-            self.turn_projection = self.turn_view.composite(self.frame, self.turn_phase, self.base*multiplier,
-                                                           self.support(), DENSITY*multiplier)
+            self.turn_projection = self.turn_view.composite(
+                self.frame, self.rear_pose[2] if self.rear_pose else self.turn_phase, self.base*multiplier,
+                self.support(), DENSITY*multiplier, self.rear_pose[:2] if self.rear_pose else None)
 
     def flip_center(self):
         xy = (ct.c_float * 2)()

@@ -84,6 +84,7 @@ class RoamingDesktop:
         self.tray_menu.clear()
         self.actions(self.tray_menu)
         self.tray_menu.addSeparator()
+        self.home.add_autostart_action(self.tray_menu)
         self.tray_menu.addAction("退出桌宠", QApplication.quit)
 
     def set_enabled(self, enabled):

@@ -26,8 +26,18 @@ for pkg in ("pyinstaller", "PySide6-Essentials", "shiboken6"):
         if rel.name == "COPYING.txt" or rel.name.endswith(".spdx.json"):
             notices.append((str(dist.locate_file(rel)), f"Licenses/{pkg}"))
 
+if sys.platform.startswith("linux"):
+    from PyInstaller.utils.hooks import collect_submodules
+    # python-xlib loads protocol extensions and platform transports by name.
+    xlib_imports = collect_submodules("Xlib")
+    for pkg in ("python-xlib", "six"):
+        for rel in distribution(pkg).files or ():
+            if rel.name.startswith(("LICENSE", "COPYING")):
+                notices.append((str(distribution(pkg).locate_file(rel)), f"Licenses/{pkg}"))
+else:
+    xlib_imports = []
 analysis = Analysis(
-    [str(root / "pet.py")], pathex=[str(root)],
+    [str(root / "pet.py")], pathex=[str(root)], hiddenimports=xlib_imports,
     binaries=[(str(native_library), ".")],
     datas=[(str(root / "assets"), "assets"), (str(root / "packaging/Amiya.ico"), "packaging"), *notices],
 )
@@ -64,7 +74,7 @@ files = COLLECT(exe, analysis.binaries, analysis.datas, name="ArknightsDesktopPe
 if macos:
     app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
                  bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
-                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.16.1",
-                             "CFBundleVersion": "27", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
+                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.18.0",
+                             "CFBundleVersion": "29", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
                              "NSAudioCaptureUsageDescription": "开启随音乐起舞时，在本机分析系统音频的节拍和强弱，驱动桌宠跳舞。",
                              "NSLocalNetworkUsageDescription": "发现开启穿屏的桌宠，让角色在局域网电脑之间串门。"})

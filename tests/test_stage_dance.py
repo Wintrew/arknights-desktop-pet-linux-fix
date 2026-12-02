@@ -69,7 +69,10 @@ class StageDanceTest(unittest.TestCase):
                     return (sorted((rig.palm(0),rig.palm(1)), key=lambda p:p.x()), rig.hip())
                 a,hip = hands_and_hip(0,.98)
                 b,other_hip = hands_and_hip(0,1.76)
-                self.assertGreater(abs((a[0].y()-a[1].y())-(b[0].y()-b[1].y())), 12.)
+                if len(ROSTER[role].hand_sides) == 2:
+                    self.assertGreater(abs((a[0].y()-a[1].y())-(b[0].y()-b[1].y())), 12.)
+                else:
+                    self.assertGreater(abs((a[0].y()-hip.y())-(b[0].y()-other_hip.y())), 6.)
                 self.assertLess(abs(hip.x()-other_hip.x()), 4.)
                 low,_ = hands_and_hip(1,0.)
                 high,_ = hands_and_hip(1,4.6)
@@ -82,7 +85,9 @@ class StageDanceTest(unittest.TestCase):
                     self.assertLess(max(p.x() for p in points)-min(p.x() for p in points), .35)
                     self.assertLess(max(p.y() for p in points)-min(p.y() for p in points), .35)
                 near = min(rows[-1][:2],key=lambda p:p.x())
-                self.assertLess(near.x(),rows[-1][2].x()-24.)
+                # A lone arm reaches across the torso from the opposite shoulder.
+                reach = 24. if len(ROSTER[role].hand_sides) == 2 else 16.
+                self.assertLess(near.x(), rows[-1][2].x()-reach)
 
     def test_stage_transitions_and_return_to_older_salute(self):
         # Include a raised wrist switching to a low crossed-arm pose in both

@@ -9,10 +9,12 @@ from backview import BackView
 
 class DanceTurn:
     def __init__(self, name):
+        self.name = name
         self.back = BackView(name)
+        self.rear_move = self.rear_view = None
         self.height = None
 
-    def composite(self, frame, phase, origin, feet, pixel_scale):
+    def composite(self, frame, phase, origin, feet, pixel_scale, rear_motion=None):
         front = frame.copy()
         sole_y = origin.y() - feet[2]*pixel_scale
         if self.height is None:
@@ -20,7 +22,14 @@ class DanceTurn:
             bits = bytes(mask.constBits())
             top = (len(bits)-len(bits.lstrip(b'\0'))) // mask.bytesPerLine()
             self.height = max(1, round(sole_y-top))
-        back = self.back.frame(phase, self.height)
+        if rear_motion:
+            move, loop_phase = rear_motion
+            if self.rear_move != move:
+                self.rear_move = move
+                self.rear_view = BackView(self.name, move)
+            back = self.rear_view.frame(loop_phase, self.height)
+        else:
+            back = self.back.frame(phase, self.height)
         rear = back is not None and not back.isNull()
         # Accelerate out of the wind-up and slow through the finish. Rigs
         # without a reverse view pivot to three-quarter profile and return.

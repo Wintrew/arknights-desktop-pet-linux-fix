@@ -25,7 +25,7 @@ jobs:
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-xinerama0 \
             libxcb-image0 libxcb-render-util0 libxcb-shape0 dbus-daemon python3-dbus python3-gi
           python --version
-          python -m pip install PySide6-Essentials==6.8.3 pyinstaller==6.22.3
+          python -m pip install PySide6-Essentials==6.8.3 python-xlib==0.33 pyinstaller==6.22.3
       - name: Exercise media controls on an isolated session bus
         run: python tests/linux_mpris_smoke.py
       - name: Run tests and package resources

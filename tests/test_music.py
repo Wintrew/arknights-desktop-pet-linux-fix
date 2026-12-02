@@ -169,9 +169,10 @@ class MusicTest(unittest.TestCase):
                         back, front = sorted((rig.palm(0)-collar, rig.palm(1)-collar), key=lambda p: p.x())
                         self.assertGreater(front.x(), 32.)
                         self.assertLess(front.y(), -10.)
-                        self.assertLess(back.x(), 1.)
-                        self.assertLess(back.y(), 1.)
-                        self.assertLess(back.manhattanLength(), 30.)
+                        if len(ROSTER[name].hand_sides) == 2:
+                            self.assertLess(back.x(), 1.)
+                            self.assertLess(back.y(), 1.)
+                            self.assertLess(back.manhattanLength(), 30.)
                     self.assertEqual(heights[0::16], [0., 0., 0.])
                     self.assertGreater(min(heights[8::16]), 10.)
                 finally:

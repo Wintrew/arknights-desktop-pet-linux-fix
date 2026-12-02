@@ -1,6 +1,8 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <IOKit/hidsystem/ev_keymap.h>
+#include <libproc.h>
+#include <string.h>
 
 // Send the same pair of auxiliary events as the keyboard's media keys.
 int send_media_key(int index) {
@@ -33,4 +35,42 @@ int send_media_key(int index) {
         }
     }
     return 1;
+}
+
+// CGWindowListCopyWindowInfo exposes window frames without capturing pixels.
+typedef struct { uint32_t id; int x, y, w, h, seatable; } PetWindow;
+int pet_visible_windows(PetWindow *out, int capacity) {
+    @autoreleasepool {
+        CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
+                                                       kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+        if (!list) return 0;
+        int count = 0;
+        for (NSDictionary *info in (__bridge NSArray *)list) {
+            NSInteger layer = [info[(id)kCGWindowLayer] integerValue];
+            pid_t pid = [info[(id)kCGWindowOwnerPID] intValue];
+            if (layer < 0 || layer > CGWindowLevelForKey(kCGPopUpMenuWindowLevelKey) ||
+                pid == NSProcessInfo.processInfo.processIdentifier ||
+                [info[(id)kCGWindowAlpha] doubleValue] <= .01)
+                continue;
+            // The Dock owns a transparent display-sized input surface. Look
+            // up the executable rather than the localized owner name (程序坞).
+            // proc_name is safe on the worker without a Launch Services call.
+            char executable[PROC_PIDPATHINFO_MAXSIZE];
+            if (proc_name(pid, executable, sizeof(executable)) > 0 &&
+                (!strcmp(executable, "Dock") || !strcmp(executable, "WindowManager") ||
+                 !strcmp(executable, "WindowServer")))
+                continue;
+            CGRect bounds;
+            if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &bounds)
+                || CGRectIsEmpty(bounds)) continue;
+            CGRect r = CGRectIntegral(bounds);
+            if (count < capacity)
+                out[count] = (PetWindow){[info[(id)kCGWindowNumber] unsignedIntValue],
+                                        (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height,
+                                        layer == CGWindowLevelForKey(kCGNormalWindowLevelKey)};
+            ++count;
+        }
+        CFRelease(list);
+        return count;
+    }
 }

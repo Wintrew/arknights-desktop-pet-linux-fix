@@ -218,18 +218,19 @@ REFERENCE_MOVES = ("点额抱心", "斜指侧点", "开掌敬礼")
 FOOTWORK_MOVES = ("并步横移", "交替提膝")
 SOFT_MOVES = ("侧点轻礼", "花瓣托颊")
 STAGE_MOVES = ("切分肩律", "月牙侧弧", "爵士方步", "恰恰点换", "回眸定格")
-EIGHT_BEAT_MOVES = (*REFERENCE_MOVES, *FOOTWORK_MOVES, *SOFT_MOVES, *STAGE_MOVES)
+REAR_MOVES = ("背身踏拍", "背身回望")
+EIGHT_BEAT_MOVES = (*REAR_MOVES, *REFERENCE_MOVES, *FOOTWORK_MOVES, *SOFT_MOVES, *STAGE_MOVES)
 WEIGHTED_MOVES = ("应援跳", "交替挥手", *REFERENCE_MOVES, "轻轻摇头", *FOOTWORK_MOVES, *SOFT_MOVES, *STAGE_MOVES)
 
 # Each repertoire is shuffled anew over a performance. Reserve the knee lift
 # separately so a larger repertoire can add variety without clustering lifts.
 GENTLE = ("轻轻摇头", "点额抱心", "花瓣托颊", "侧点轻礼", "月牙侧弧", "回眸定格")
-MELODIC = (*GENTLE, "并步横移", "恰恰点换")
+MELODIC = (*GENTLE, "并步横移", "恰恰点换", "背身回望")
 BRIGHT = ("并步横移", "花瓣托颊", "点额抱心", "侧点轻礼", "点步摆臂", "开掌敬礼", *STAGE_MOVES)
-RISING = ("并步横移", "交替挥手", "侧点轻礼", "斜指侧点", "切分肩律", "爵士方步", "恰恰点换", "月牙侧弧")
-DRIVING = ("应援跳", "并步横移", "开掌敬礼", "花瓣托颊", "斜指侧点", "切分肩律", "恰恰点换", "爵士方步")
-PEAK = ("斜指侧点", "应援跳", "并步横移", "开掌敬礼", "花瓣托颊", "交替挥手", "切分肩律", "爵士方步", "回眸定格")
-GROOVE = ("点步摆臂", "交替挥手", "切分肩律", "月牙侧弧", "爵士方步", "回眸定格")
+RISING = ("并步横移", "背身踏拍", "交替挥手", "侧点轻礼", "斜指侧点", "切分肩律", "爵士方步", "恰恰点换", "月牙侧弧")
+DRIVING = ("应援跳", "背身踏拍", "并步横移", "开掌敬礼", "花瓣托颊", "斜指侧点", "切分肩律", "恰恰点换", "爵士方步")
+PEAK = ("斜指侧点", "背身踏拍", "应援跳", "并步横移", "开掌敬礼", "花瓣托颊", "交替挥手", "切分肩律", "爵士方步", "回眸定格")
+GROOVE = ("点步摆臂", "背身回望", "交替挥手", "切分肩律", "月牙侧弧", "爵士方步", "回眸定格")
 
 
 def choose_move(state, phrase, seed=0, previous=None):
