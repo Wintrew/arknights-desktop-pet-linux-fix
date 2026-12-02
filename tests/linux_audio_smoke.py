@@ -2,6 +2,8 @@
 
 Run as the desktop user: python tests/linux_audio_smoke.py /path/to/libamiya.so
 Requires pulseaudio, pactl and paplay. No physical sound device is used.
+For PipeWire use dbus-run-session -- python tests/linux_audio_smoke.py LIB --pipewire
+with pipewire-pulse and wireplumber installed.
 """
 import argparse
 from array import array
@@ -61,6 +63,49 @@ def capture(api):
     return music
 
 
+def check_clicks(music, sink, directory):
+    clicks = directory / "120-bpm.wav"
+    make_clicks(clicks)
+    player = subprocess.Popen(["paplay", f"--device={sink}", str(clicks)])
+    try:
+        wait_for(lambda: music.state.locked and abs(60/music.state.period - 120) < 3,
+                 "120 BPM from real playback", 10)
+        print(f"Default output monitor captured {60/music.state.period:.1f} BPM", flush=True)
+    finally:
+        player.terminate()
+        player.wait(timeout=3)
+
+
+def verify_pipewire(path, directory):
+    os.environ.update(XDG_RUNTIME_DIR=str(directory), PIPEWIRE_RUNTIME_DIR=str(directory),
+                      XDG_CONFIG_HOME=str(directory), XDG_STATE_HOME=str(directory),
+                      XDG_CACHE_HOME=str(directory), PULSE_SERVER=f"unix:{directory}/pulse/native")
+    services = []
+    try:
+        services.append(subprocess.Popen(["pipewire"]))
+        wait_for(lambda: (directory / "pipewire-0").exists(), "PipeWire core")
+        services.append(subprocess.Popen(["wireplumber"]))
+        services.append(subprocess.Popen(["pipewire-pulse"]))
+        wait_for(lambda: (directory / "pulse/native").exists(), "PipeWire Pulse socket")
+        server = pactl("info")
+        assert "PipeWire" in server, server
+        name = "arkpet_pipewire"
+        pactl("load-module", "module-null-sink", f"sink_name={name}")
+        pactl("set-default-sink", name)
+        music = capture(ctypes.CDLL(str(path)))
+        try:
+            wait_for(lambda: listening_to(name), "PipeWire output monitor")
+            check_clicks(music, name, directory)
+        finally:
+            music.stop_event.set()
+            music.thread.join(1)
+        assert not music.thread.is_alive() and not music.error, music.error
+    finally:
+        for service in reversed(services):
+            service.terminate()
+            service.wait(timeout=3)
+
+
 def verify(path, directory):
     endpoint = directory / "pulse.sock"
     # Use a private socket and state directory even on a real desktop.
@@ -106,27 +151,19 @@ def verify(path, directory):
         pactl("set-default-source", other + ".monitor")
         music = capture(api)
         wait_for(lambda: listening_to(main), "only the default output monitor")
-        clicks = directory / "120-bpm.wav"
-        make_clicks(clicks)
-        player = subprocess.Popen(["paplay", f"--device={main}", str(clicks)])
-        try:
-            wait_for(lambda: music.state.locked and abs(60/music.state.period - 120) < 3,
-                     "120 BPM from real playback", 10)
-            print(f"Default output monitor captured {60/music.state.period:.1f} BPM", flush=True)
-        finally:
-            player.terminate()
-            player.wait(timeout=3)
+        check_clicks(music, main, directory)
         pactl("set-default-sink", other)
         wait_for(lambda: listening_to(other), "new default output monitor")
         modules = pactl("list", "short", "modules").splitlines()
         unplug = next(row.split()[0] for row in modules if f"sink_name={other}" in row)
         pactl("unload-module", unplug)
         wait_for(lambda: listening_to(main), "remaining output after unplugging the current one")
-        pactl("suspend-source", main + ".monitor", "1")
+        # The output controls its monitor's suspend state.
+        pactl("suspend-sink", main, "1")
         music.stop_event.set()
         music.thread.join(1)
         assert not music.thread.is_alive() and not music.error, music.error
-        pactl("suspend-source", main + ".monitor", "0")
+        pactl("suspend-sink", main, "0")
         music = capture(api)
         wait_for(lambda: listening_to(main), "capture restart")
         server.terminate()
@@ -146,6 +183,8 @@ def verify(path, directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
+    parser.add_argument("--pipewire", action="store_true", help="start a private PipeWire session instead")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="arkpet-audio-") as folder:
-        verify(args.library.resolve(), Path(folder))
+        check = verify_pipewire if args.pipewire else verify
+        check(args.library.resolve(), Path(folder))

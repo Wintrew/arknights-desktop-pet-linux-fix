@@ -8,6 +8,8 @@ macOS、Windows 和 Linux 包动态加载 Qt、PySide6 和 Shiboken6（6.8.3）�
 
 发行包随附 CPython 3.12.10 和 PyInstaller 6.22.3 引导程序。Python 许可和 PyInstaller 引导程序例外条款位于 macOS 应用的 `Contents/Resources/Licenses` 或 Windows、Linux 文件夹的 `_internal/Licenses`。[CPython 源码](https://github.com/python/cpython/tree/v3.12.10) · [PyInstaller 源码](https://github.com/pyinstaller/pyinstaller)
 
+Linux 的声音采集使用桌面系统提供的 `libpulse.so.0`。随 Linux 包分发的 Ubuntu 共享库版权声明位于 `_internal/Licenses/Ubuntu`。
+
 ## 板凳素材
 
 休息用的 [板凳精灵](assets/rest_bench.png) 由本项目使用内置 ImageGen 单独生成。导出时裁去了透明边距，并保留了透明通道。

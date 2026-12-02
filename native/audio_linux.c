@@ -108,8 +108,14 @@ int music_start(void) {
 }
 
 int music_read(float *levels, int capacity) {
-    if (!loop || pa_mainloop_iterate(loop, 0, NULL) < 0 ||
-            !PA_CONTEXT_IS_GOOD(pa_context_get_state(context))) return -SERVER_UNAVAILABLE;
+    if (!loop) return -SERVER_UNAVAILABLE;
+    // PipeWire can deliver several small packets per Python poll. Dispatch all
+    // currently ready events, bounding the work so stop remains responsive.
+    for (int i = 0; i < 64; ++i) {
+        int events = pa_mainloop_iterate(loop, 0, NULL);
+        if (events < 0 || !PA_CONTEXT_IS_GOOD(pa_context_get_state(context))) return -SERVER_UNAVAILABLE;
+        if (!events) break;
+    }
     if (error) return -error;
     if (stream && !PA_STREAM_IS_GOOD(pa_stream_get_state(stream))) {
         if (retrying) return -STREAM_LOST;

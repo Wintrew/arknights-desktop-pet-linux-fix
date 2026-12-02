@@ -20,7 +20,7 @@ tar -xzf "Arknights-Desktop-Pet-1.16.1-Linux-$(uname -m).tar.gz"
 
 桌宠通过 X11 定位在桌面下沿。在 Wayland 会话中，只要桌面提供 XWayland，程序就会自动使用它。纯 Wayland 会话需要启用 XWayland，或在登录界面选择 X11 会话。[Qt 的窗口定位说明](https://doc.qt.io/qt-6/application-windows.html)
 
-悬停时的「上一首」「播放 / 暂停」「下一首」通过桌面会话的 MPRIS 控制播放器。右键打开「随音乐起舞」后，桌宠通过 PulseAudio 或 `pipewire-pulse` 跟随系统播放的声音。精简安装的 Ubuntu 如提示缺少 `libpulse.so.0` 或 `libxcb-cursor.so.0`，可执行 `sudo apt install libpulse0 libxcb-cursor0`。[MPRIS 播放器接口](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html)
+悬停时的「上一首」「播放 / 暂停」「下一首」通过桌面会话的 MPRIS 控制播放器。右键打开「随音乐起舞」后，桌宠通过 PulseAudio 或 `pipewire-pulse` 跟随系统播放的声音。精简安装的 Ubuntu 如提示缺少 `libpulse.so.0`，可执行 `sudo apt install libpulse0`。[MPRIS 播放器接口](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html)
 
 ## 安装 Windows 版
 
@@ -122,7 +122,8 @@ py -3.12 -m venv .venv
 在目标架构的 Ubuntu 上安装 C 编译器和 PulseAudio 开发包。以下命令从仓库根目录构建便携包。只需从源码运行时，可以用最后一行的 Python 解释器运行 `pet.py`。
 
 ```sh
-sudo apt install build-essential libpulse-dev python3-venv libgl1 libegl1 libxcb-cursor0 libxkbcommon-x11-0
+sudo apt install build-essential libpulse-dev python3-venv libgl1 libegl1 libxkbcommon-x11-0 \
+  libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-xinerama0 libxcb-image0 libxcb-render-util0 libxcb-shape0
 python3 -m venv .venv
 .venv/bin/python -m pip install PySide6-Essentials==6.8.3 pyinstaller==6.22.3
 .venv/bin/python packaging/build-linux.py

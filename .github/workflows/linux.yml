@@ -23,7 +23,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential libpulse-dev libgl1 libegl1 fonts-noto-cjk \
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-xinerama0 \
-            libxcb-image0 libxcb-render-util0 dbus-daemon python3-dbus python3-gi
+            libxcb-image0 libxcb-render-util0 libxcb-shape0 dbus-daemon python3-dbus python3-gi
           python --version
           python -m pip install PySide6-Essentials==6.8.3 pyinstaller==6.22.3
       - name: Exercise media controls on an isolated session bus
@@ -56,6 +56,7 @@ jobs:
           name: desktop-pet-linux-${{ matrix.machine }}
           path: dist
       - name: Install X11 desktop and audio server for verification
+        id: desktop-deps
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth xdotool trayer dbus-daemon fonts-noto-cjk libgl1 libegl1 \
@@ -65,8 +66,15 @@ jobs:
         run: |
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' \
             python3 packaging/build-linux.py --verify dist/*-Linux-${{ matrix.machine }}.tar.gz
-      - name: Exercise the package under a Wayland compositor via XWayland
+      - name: Verify audio through PipeWire's PulseAudio service
         if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          sudo apt-get install -y pipewire pipewire-pulse wireplumber
+          tar -xzf dist/*-Linux-x86_64.tar.gz -C "$RUNNER_TEMP" ArknightsDesktopPet/_internal/libamiya.so
+          dbus-run-session -- python3 tests/linux_audio_smoke.py \
+            "$RUNNER_TEMP/ArknightsDesktopPet/_internal/libamiya.so" --pipewire
+      - name: Exercise the package under a Wayland compositor via XWayland
+        if: "!cancelled() && matrix.runner == 'ubuntu-24.04' && steps.desktop-deps.outcome == 'success'"
         run: |
           sudo apt-get install -y weston xwayland
           dbus-run-session -- python3 tests/linux_xwayland_smoke.py dist/*-Linux-x86_64.tar.gz
