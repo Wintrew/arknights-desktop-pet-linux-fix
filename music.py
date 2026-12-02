@@ -215,8 +215,9 @@ class MusicPhrases:
 
 REFERENCE_MOVES = ("点额抱心", "斜指侧点", "开掌敬礼")
 FOOTWORK_MOVES = ("并步横移", "交替提膝")
-EIGHT_BEAT_MOVES = (*REFERENCE_MOVES, *FOOTWORK_MOVES)
-WEIGHTED_MOVES = ("应援跳", "交替挥手", *REFERENCE_MOVES, "轻轻摇头", *FOOTWORK_MOVES)
+SOFT_MOVES = ("侧点轻礼", "花瓣托颊")
+EIGHT_BEAT_MOVES = (*REFERENCE_MOVES, *FOOTWORK_MOVES, *SOFT_MOVES)
+WEIGHTED_MOVES = ("应援跳", "交替挥手", *REFERENCE_MOVES, "轻轻摇头", *FOOTWORK_MOVES, *SOFT_MOVES)
 
 
 def choose_move(state, phrase):
@@ -225,19 +226,19 @@ def choose_move(state, phrase):
     pair = phrase//2
     if state.lyrical:
         if state.mood in ("轻快", "明朗", "激昂") and state.energy > .48:
-            sequence = ("点额抱心", "并步横移", "轻轻摇头", "点额抱心")
+            sequence = ("点额抱心", "并步横移", "花瓣托颊", "侧点轻礼", "轻轻摇头")
         else:
-            sequence = ("轻轻摇头", "点额抱心")
+            sequence = ("轻轻摇头", "点额抱心", "花瓣托颊", "侧点轻礼")
     elif state.section in ("副歌候选", "高潮"):
-        sequence = ("斜指侧点", "应援跳", "交替提膝", "并步横移", "开掌敬礼", "交替挥手")
+        sequence = ("斜指侧点", "应援跳", "交替提膝", "并步横移", "开掌敬礼", "花瓣托颊", "交替挥手")
     elif state.section in ("渐强", "变奏候选"):
-        sequence = ("并步横移", "交替挥手", "交替提膝", "斜指侧点")
+        sequence = ("并步横移", "交替挥手", "交替提膝", "侧点轻礼", "斜指侧点")
     elif state.mood == "激昂":
-        sequence = ("交替提膝", "应援跳", "并步横移", "开掌敬礼", "斜指侧点")
+        sequence = ("交替提膝", "应援跳", "并步横移", "开掌敬礼", "花瓣托颊", "斜指侧点")
     elif state.mood in ("轻快", "明朗"):
-        sequence = ("并步横移", "点步摆臂", "交替提膝", "点额抱心", "开掌敬礼")
+        sequence = ("并步横移", "花瓣托颊", "交替提膝", "点额抱心", "侧点轻礼", "点步摆臂", "开掌敬礼")
     elif state.mood in ("舒缓", "低回"):
-        sequence = ("轻轻摇头", "点额抱心")
+        sequence = ("轻轻摇头", "点额抱心", "花瓣托颊", "侧点轻礼")
     else:
         sequence = ("点步摆臂", "交替挥手")
     return sequence[pair % len(sequence)]

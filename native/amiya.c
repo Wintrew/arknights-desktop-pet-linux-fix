@@ -40,6 +40,7 @@ typedef struct {
     DanceStyle dance;
     float danceUnit, danceCenter, danceFloor[2], idleSoleX[2], danceSmile;
     float armBlendTurn[2][2];
+    float softArmTurn[2][2][2];
     int blendingFootworkArms;
     spSlot **danceProps;
     int weaponCount, propCount;
@@ -248,6 +249,9 @@ failed:
 
 void model_motion(Model *m, int motion) {
     m->blendingFootworkArms = 0;
+    for (int arm=0; arm<2; ++arm)
+        for (int move=0; move<2; ++move)
+            m->softArmTurn[arm][move][0] = m->softArmTurn[arm][move][1] = NAN;
     m->resting = motion == 2;
     spTrackEntry *current = spAnimationState_getCurrent(m->state, 0);
     spAnimation *next = motion == 1 ? m->walk : m->resting && m->sit ? m->sit : m->idle;
@@ -825,9 +829,26 @@ static float ramp(float x) {
 
 // Aim the visible palm, which can sit off the wrist bone or on a sleeve cuff.
 // Hold the forward arm toward the stage; fold the other elbow around the nape.
+static void reach_palm(float dx, float dy, float upperLength, float foreLength,
+                       float *upperAngle, float *foreAngle) {
+    float reach = fminf(upperLength+foreLength, fmaxf(fabsf(upperLength-foreLength)+.001f,hypotf(dx,dy)));
+    float target = atan2f(dy,dx);
+    float cosine = (upperLength*upperLength+reach*reach-foreLength*foreLength)/fmaxf(.001f,2.f*upperLength*reach);
+    *upperAngle = target+acosf(fmaxf(-1.f,fminf(1.f,cosine)));
+    *foreAngle = atan2f(reach*sinf(target)-upperLength*sinf(*upperAngle),
+                        reach*cosf(target)-upperLength*cosf(*upperAngle));
+}
+
+static float wrist_offset(Model *m, int i, float palmX, float palmY) {
+    spBone *elbow=m->forearm[i], *wrist=m->hand[i];
+    float wx=wrist->worldX, wy=wrist->worldY;
+    if (use_cuff(m,i)) spBone_localToWorld(elbow,elbow->data->length,0,&wx,&wy);
+    return atan2f(wy-elbow->worldY,wx-elbow->worldX)-atan2f(palmY,palmX);
+}
+
 static void cheer_arm(Model *m, int i, int rear, float extend,
                       float *upperX, float *upperY, float *foreX, float *foreY) {
-    spBone *shoulder=m->arm[i], *elbow=m->forearm[i], *wrist=m->hand[i];
+    spBone *shoulder=m->arm[i], *elbow=m->forearm[i];
     float palm[2];
     model_palm(m,i,palm);
     float px=palm[0]-elbow->worldX, py=palm[1]-elbow->worldY;
@@ -837,32 +858,67 @@ static void cheer_arm(Model *m, int i, int rear, float extend,
         float dx=.50f*(m->head->worldX-shoulder->worldX);
         float dy=.92f*(m->head->worldY-shoulder->worldY);
         float upperLength=hypotf(elbow->worldX-shoulder->worldX,elbow->worldY-shoulder->worldY);
-        float reach=fminf(upperLength+foreLength, fmaxf(fabsf(upperLength-foreLength)+.001f,hypotf(dx,dy)));
-        float targetAngle=atan2f(dy,dx);
-        float cosine=(upperLength*upperLength+reach*reach-foreLength*foreLength)/fmaxf(.001f,2.f*upperLength*reach);
-        upperAngle=targetAngle+acosf(fmaxf(-1.f,fminf(1.f,cosine)));
-        foreAngle=atan2f(reach*sinf(targetAngle)-upperLength*sinf(upperAngle),
-                         reach*cosf(targetAngle)-upperLength*cosf(upperAngle));
+        reach_palm(dx,dy,upperLength,foreLength,&upperAngle,&foreAngle);
     }
-    float wx=wrist->worldX, wy=wrist->worldY;
-    if (use_cuff(m,i)) spBone_localToWorld(elbow,elbow->data->length,0,&wx,&wy);
-    foreAngle += atan2f(wy-elbow->worldY,wx-elbow->worldX)-atan2f(py,px);
+    foreAngle += wrist_offset(m,i,px,py);
     *upperX=cosf(upperAngle); *upperY=sinf(upperAngle);
     *foreX=cosf(foreAngle); *foreY=sinf(foreAngle);
+}
+
+static void cheek_arm(Model *m, int i, int near, float bloom, float *upper, float *fore) {
+    spBone *shoulder=m->arm[i], *elbow=m->forearm[i];
+    float unit=m->danceUnit, palm[2];
+    model_palm(m,i,palm);
+    float px=palm[0]-elbow->worldX, py=palm[1]-elbow->worldY;
+    float dx,dy;
+    if (near) {
+        float cheekX=fminf(-10.f*unit, m->head->worldX-shoulder->worldX-50.f*unit);
+        dx = (1.f-bloom)*(-14.f*unit) + bloom*cheekX;
+        dy = (1.f-bloom)*(-10.f*unit) + bloom*(m->head->worldY-shoulder->worldY-7.f*unit);
+    } else {
+        dx = m->head->worldX - shoulder->worldX + (17.f-7.f*bloom)*unit;
+        dy = -.40f*(shoulder->worldY-m->waist->worldY);
+    }
+    reach_palm(dx,dy,hypotf(elbow->worldX-shoulder->worldX,elbow->worldY-shoulder->worldY),
+               hypotf(px,py),upper,fore);
+    *fore += wrist_offset(m,i,px,py);
+}
+
+// Opposing wrist directions must follow an arc. Their vector average is
+// nearly zero halfway through a fade and can flip by 180 degrees in a frame.
+static float blend_heading(float start, float target, float mix, float *lastArc) {
+    if (mix <= .001f || mix >= .999f) {
+        *lastArc = NAN;
+        return mix < .5f ? start : target;
+    }
+    float arc = remainderf(target-start, 6.2831853f);
+    if (isfinite(*lastArc)) arc = *lastArc + remainderf(arc-*lastArc,6.2831853f);
+    *lastArc = arc;
+    return start+mix*arc;
 }
 
 float model_dance_travel(Model *m, float beats) {
     return travel_offset(beats)*m->danceUnit;
 }
 
-float model_dance_footwork(Model *m, float beats, float blend, float steps, float accent,
-                  float cheer, float waveArms, const float *tracks, float turn, float quiet,
-                  float travel, float knees) {
+float model_dance_soft(Model *m, float beats, float blend, float steps, float accent,
+                       float cheer, float waveArms, const float *tracks, float turn, float quiet,
+                       float travel, float knees, float courtesy, float flower) {
     if (blend <= 0.f) return 0.f;
-    if (cheer > .12f || turn > .01f || travel+knees > .01f)
+    float soft = courtesy+flower;
+    if (cheer > .12f || turn > .01f || travel+knees+soft > .01f)
         for (int j=m->weaponCount; j<m->propCount; ++j) spSlot_setAttachment(m->danceProps[j], NULL);
     float groundBlend = blend;
     blend *= 1.f-quiet;
+    float activeFlower = fminf(1.f,flower/fmaxf(.00001f,1.f-quiet));
+    float activeCourtesy = fminf(1.f,courtesy/fmaxf(.00001f,1.f-quiet-flower));
+    float armBlend = blend;
+    if (quiet > 0.f && soft > 0.f) {
+        // A head nod uses the authored resting arms. Fade to those arms once,
+        // rather than travelling via a generic dance pose on the way down.
+        float softShare = fminf(1.f,soft/fmaxf(.00001f,1.f-quiet));
+        armBlend += groundBlend*softShare*(ramp(1.f-quiet)-(1.f-quiet));
+    }
     DanceStyle style = m->dance;
     float unit = m->danceUnit;
     // Two beats: compress, roll onto the toes, reach through the apex on
@@ -878,8 +934,10 @@ float model_dance_footwork(Model *m, float beats, float blend, float steps, floa
     // blending to avoid a long rotation when a wrist passes through 180°.
     float trackWeight = 0.f, shift = 0.f, dip = 0.f, lean = 0.f, hop = 0.f;
     float freeFoot[2] = {0}, upperX[2] = {0}, upperY[2] = {0}, foreX[2] = {0}, foreY[2] = {0};
-    for (int track = 0; tracks && track < 3; ++track) {
-        float w = tracks[track];
+    float toePoint[2] = {0};
+    float courtesyUpper[2] = {0}, courtesyFore[2] = {0};
+    for (int track = 0; track < 4; ++track) {
+        float w = track == 3 ? courtesy : (tracks ? tracks[track] : 0.f);
         if (w < .0001f) continue;
         DanceTrackPose p = sample_dance_track(track, beats);
         trackWeight += w;
@@ -889,16 +947,30 @@ float model_dance_footwork(Model *m, float beats, float blend, float steps, floa
         hop += w*p.hop;
         for (int i=0; i<2; ++i) {
             float upper=p.upper[i]*.017453293f, fore=p.fore[i]*.017453293f;
+            float extension = w*fmaxf(0.f, i ? -p.foot : p.foot);
+            if (track == 3) {
+                toePoint[i] = extension;
+                courtesyUpper[i] = upper;
+                courtesyFore[i] = fore;
+                continue;
+            }
             upperX[i] += w*cosf(upper);
             upperY[i] += w*sinf(upper);
             foreX[i] += w*cosf(fore);
             foreY[i] += w*sinf(fore);
-            freeFoot[i] += w*fmaxf(0.f, i ? -p.foot : p.foot);
+            freeFoot[i] += extension;
         }
     }
     DanceFeet feet = sample_feet(beats);
     float footwork = travel+knees;
-    trackWeight += footwork;
+    trackWeight += footwork+flower;
+    float phrase = fmodf(beats,8.f);
+    float bloom = ramp((phrase-.65f)/1.6f)*(1.f-ramp((phrase-6.3f)/1.4f));
+    // Hold the petal shape for several beats; shift its weight underneath.
+    float rock = sinf(phrase*.78539816f);
+    shift -= 4.5f*rock*flower;
+    dip += (4.f+2.f*rock*rock)*flower;
+    lean += 2.5f*rock*flower;
     float stepSide = feet.travelLift[1] - feet.travelLift[0];
     float kneeSide = feet.kneeLift[1] - feet.kneeLift[0];
     shift += 4.f*travel*stepSide + 9.f*knees*kneeSide;
@@ -919,9 +991,9 @@ float model_dance_footwork(Model *m, float beats, float blend, float steps, floa
     m->danceArmInFront = m->raiseDanceArm && (trackWeight+waveArms)*blend > .15f;
     m->clipboardBehindHead = m->clipboard && blend > .15f;
     if (m->autoDanceFace) {
-        float phrase = fmodf(beats, 8.f);
         float heart = tracks ? tracks[0]*.65f*ramp((phrase-6.30f)/.65f)*(1.f-ramp((phrase-7.45f)/.55f)) : 0.f;
-        m->danceSmile = fminf(1.f, (arc*cheer + hop/29.f + heart)*blend*style.smile);
+        m->danceSmile = fminf(1.f, (arc*cheer + hop/29.f + heart + .28f*courtesy +
+                                   .45f*flower)*blend*style.smile);
         if (m->variant && m->danceSmile > .001f) m->face = DANCE_AUTO_FACE;
         if (m->smileMouth && m->danceSmile > .3f) spSlot_setAttachment(m->smileSlot, m->smileMouth);
         if (!m->variant && m->danceSmile > .18f) {
@@ -937,17 +1009,18 @@ float model_dance_footwork(Model *m, float beats, float blend, float steps, floa
     float sink = (3.f+4.f*steps)*pulse*rhythmic+20.f*crouch-8.f*push*cheer+dip;
     offset_world(m->waist, sway*blend*unit*style.sway, -sink*blend*unit*style.dip);
     bend_joint(m->chest, ((3.f+5.f*accent)*swing*rhythmic-9.f*extend*cheer+lean)*blend);
-    float phrase = beats*.78539816f;
-    float nod = 5.f*sinf(2.f*phrase) + .85f*sinf(4.f*phrase-.25f);
-    bend_joint(m->head, ((-2.f*swing+3.f*pulse)*rhythmic+.36f*lean)*blend +
-                        nod*quiet*groundBlend);
+    float nod = 5.f*sinf(beats*1.57079633f) + .85f*sinf(beats*3.14159265f-.25f);
+    float half = fmodf(beats,4.f);
+    float bow = ramp((half-1.55f)/.85f)*(1.f-ramp((half-2.45f)/.8f));
+    bend_joint(m->head, ((-2.f*swing+3.f*pulse)*rhythmic+.36f*lean -
+                        6.f*bow*courtesy + 7.f*bloom*flower)*blend + nod*quiet*groundBlend);
     spSkeleton_updateWorldTransform(m->s);
     for (int j=0; j<m->s->ikConstraintsCount; ++j) {
         spIkConstraint *ik=m->s->ikConstraints[j];
         for (int k=0; k<ik->bonesCount; ++k)
             if (ik->bones[k]==m->arm[0] || ik->bones[k]==m->arm[1] ||
                 ik->bones[k]==m->forearm[0] || ik->bones[k]==m->forearm[1]) {
-                ik->mix *= 1.f-blend;
+                ik->mix *= 1.f-armBlend;
                 break;
             }
     }
@@ -955,11 +1028,11 @@ float model_dance_footwork(Model *m, float beats, float blend, float steps, floa
     // At an almost antipodal target the shortest turn changes sign. During a
     // partial blend the two solutions put the hand on opposite sides of the
     // elbow. Keep the same rotation branch until the transition finishes.
-    int blendArms = footwork > .001f && quiet > .001f;
+    int blendArms = (footwork+soft) > .001f && quiet > .001f;
     if (blendArms && !m->blendingFootworkArms)
         for (int i=0; i<2; ++i) m->armBlendTurn[i][0] = m->armBlendTurn[i][1] = NAN;
     m->blendingFootworkArms = blendArms;
-    for (int i=0; blend > .0001f && i<2; ++i) {
+    for (int i=0; armBlend > .0001f && i<2; ++i) {
         float side = m->arm[i]->worldX < m->arm[1-i]->worldX ? -1.f : 1.f;
         int heading = side < 0.f;
         float wave = heading ? -swing : swing;
@@ -974,14 +1047,28 @@ float model_dance_footwork(Model *m, float beats, float blend, float steps, floa
         handY=base*handY + cheer*cheerForeY + waveArms*1.2f;
         float angle=side*style.armOpen*(1.f-cheer)*.017453293f;
         float dx=armX+side*upperX[heading], dy=armY+upperY[heading];
+        float fx=handX+side*foreX[heading], fy=handY+foreY[heading];
+        if (soft > .0001f) {
+            float upper=atan2f(dy,dx), fore=atan2f(fy,fx);
+            float cu = courtesyUpper[heading], cf = courtesyFore[heading];
+            upper = blend_heading(upper,heading ? 3.14159265f-cu : cu,activeCourtesy,&m->softArmTurn[i][0][0]);
+            fore = blend_heading(fore,heading ? 3.14159265f-cf : cf,activeCourtesy,&m->softArmTurn[i][0][1]);
+            float cheekUpper=0.f, cheekFore=0.f;
+            if (flower>.001f) cheek_arm(m,i,heading,bloom,&cheekUpper,&cheekFore);
+            // Apply the arm-opening style only to free gestures. The cheek
+            // target is defined on the character itself and must stay there.
+            upper = blend_heading(upper+angle,cheekUpper,activeFlower,&m->softArmTurn[i][1][0]);
+            fore = blend_heading(fore,cheekFore,activeFlower,&m->softArmTurn[i][1][1]);
+            angle=0.f; dx=cosf(upper); dy=sinf(upper); fx=cosf(fore); fy=sinf(fore);
+        }
         // Draw the elbows toward the ribs before pivoting on the support toe.
         dx += (side*.30f-dx)*turn;
         dy += ((heading ? -.65f : -.35f)-dy)*turn;
         aim_segment_continuous(m,m->arm[i],m->forearm[i],cosf(angle)*dx-sinf(angle)*dy,
-                               sinf(angle)*dx+cosf(angle)*dy,blend,blendArms ? &m->armBlendTurn[i][0] : NULL);
-        dx = handX+side*foreX[heading]; dy = handY+foreY[heading];
+                               sinf(angle)*dx+cosf(angle)*dy,armBlend,blendArms ? &m->armBlendTurn[i][0] : NULL);
+        dx = fx; dy = fy;
         aim_segment_continuous(m,m->forearm[i],use_cuff(m,i) ? NULL : m->hand[i],
-                    dx+(-side*.7f-dx)*turn,dy+(.76f-dy)*turn,blend,blendArms ? &m->armBlendTurn[i][1] : NULL);
+                    dx+(-side*.7f-dx)*turn,dy+(.76f-dy)*turn,armBlend,blendArms ? &m->armBlendTurn[i][1] : NULL);
     }
     for (int i=0; i<2; ++i) {
         spBone *ankle=m->ankle[i];
@@ -995,15 +1082,16 @@ float model_dance_footwork(Model *m, float beats, float blend, float steps, floa
         float dx=stance + outward*unit*(lift*(11.f+15.f*accent)*steps+32.f*freeFoot[heading]) - soleX;
         float dy=floor + unit*(lift*lift*(13.f+12.f*accent)*steps + 24.f*freeFoot[heading]) - soleY;
         float closeStance = m->danceCenter + outward*unit*fminf(13.f,style.stance);
-        dx += (closeStance-stance)*footwork + unit*knees*(4.f+23.f*outward)*feet.kneeLift[heading];
-        dy += (m->danceFloor[i]-floor)*footwork +
+        dx += (closeStance-stance)*(footwork+soft) + unit*(knees*(4.f+23.f*outward)*feet.kneeLift[heading] +
+              34.f*outward*toePoint[heading]);
+        dy += (m->danceFloor[i]-floor)*(footwork+soft) +
               unit*(20.f*travel*feet.travelLift[heading] + 43.f*knees*feet.kneeLift[heading]);
         dx += (stance-outward*(heading ? .68f : 0.f)*style.stance*unit-soleX-dx)*turn;
         dy += (floor+(heading ? 14.f : 0.f)*unit-soleY-dy)*turn;
         // Rotate the boot about its forward toe, carrying the ankle with it.
         float toeAngle = -26.f*push*cheer - (heading ? 13.f : 6.f)*turn;
         float roll = sinf(6.2831853f*beats);
-        toeAngle -= travel*feet.travelLift[heading]*(3.f+11.f*roll) +
+        toeAngle -= 13.f*toePoint[heading] + travel*feet.travelLift[heading]*(3.f+11.f*roll) +
                     knees*feet.kneeLift[heading]*(8.f+6.f*roll);
         float radians = toeAngle*.017453293f;
         float rx = ankle->worldX-soleX-16.f*unit, ry = ankle->worldY-soleY;
@@ -1018,6 +1106,12 @@ float model_dance_footwork(Model *m, float beats, float blend, float steps, floa
     }
     float skip = style.bounce*(1.f-pulse)*steps*fmaxf(0.f,1.f-cheer-trackWeight);
     return ((40.f*arc*cheer+hop)*style.jump+skip)*unit*blend;
+}
+
+float model_dance_footwork(Model *m, float beats, float blend, float steps, float accent,
+                  float cheer, float waveArms, const float *tracks, float turn, float quiet,
+                  float travel, float knees) {
+    return model_dance_soft(m,beats,blend,steps,accent,cheer,waveArms,tracks,turn,quiet,travel,knees,0.f,0.f);
 }
 
 float model_dance(Model *m, float beats, float blend, float steps, float accent,

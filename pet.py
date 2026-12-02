@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidge
 
 from displays import display_neighbor
 from media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
-from music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, WEIGHTED_MOVES, schedule_move
+from music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, SOFT_MOVES, WEIGHTED_MOVES, schedule_move
 from rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
 from roster import ROSTER
 
@@ -631,7 +631,7 @@ class Amiya(QWidget):
                 menu.addAction(label).setEnabled(False)
                 moves = menu.addMenu("舞步")
                 group = QActionGroup(moves)
-                for name in ("自动编舞", *REFERENCE_MOVES, *FOOTWORK_MOVES, "应援跳", "交替挥手", "轻轻摇头", "点步摆臂", "乐句转身"):
+                for name in ("自动编舞", *REFERENCE_MOVES, *SOFT_MOVES, *FOOTWORK_MOVES, "应援跳", "交替挥手", "轻轻摇头", "点步摆臂", "乐句转身"):
                     action = moves.addAction(name)
                     group.addAction(action)
                     action.setCheckable(True)
@@ -802,7 +802,7 @@ class Amiya(QWidget):
         for i, name in enumerate(WEIGHTED_MOVES):
             target = float(name == self.dance_move)
             self.move_weights[i] += (target-self.move_weights[i])*(1.-math.exp(-6.*dt))
-        cheer, wave, *tracks, quiet, travel, knee = self.move_weights
+        cheer, wave, *tracks, quiet, travel, knee, curtsy, flower = self.move_weights
         start = self.move_start-self.footwork_phase
         pose = ((self.dance_beats-start) % 8, smooth(self.dance_blend),
                 self.dance_steps, self.dance_accent, cheer, wave)
@@ -812,7 +812,7 @@ class Amiya(QWidget):
         turn = (self.dance_beats-self.turn_start)/2.5
         travel = self.advance_dance_travel(previous-start, pose[0], travel, pose[1]*(1.-quiet))
         lift = self.rig.step(dt, self.side, 0., 0., face=face, dance=pose, tracks=tracks,
-                             turn=turn if 0. < turn < 1. else None, quiet=quiet, footwork=(travel, knee))
+                             turn=turn if 0. < turn < 1. else None, quiet=quiet, footwork=(travel, knee), soft=(curtsy, flower))
         self.root.setY(floor+self.ground_offset()-lift)
         self.redraw()
         return True
@@ -1309,6 +1309,11 @@ if __name__ == "__main__":
                     model.step(.05, 0, 0., 0., dance=(.5, 1., 1., .7, 0., 0.),
                                footwork=(float(i == 0), float(i == 1)))
                     if model.dance_travel(4.) <= 0. or not any(model.frame.constBits()[3::4]):
+                        raise RuntimeError(f"{role}的{step}渲染失败")
+                for i, step in enumerate(SOFT_MOVES):
+                    model.step(.05, 0, 0., 0., dance=(2., 1., 1., .4, 0., 0.),
+                               soft=(float(i == 0), float(i == 1)))
+                    if not any(model.frame.constBits()[3::4]):
                         raise RuntimeError(f"{role}的{step}渲染失败")
             finally:
                 model.close()

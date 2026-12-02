@@ -7,11 +7,26 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
-from music import BeatTracker, MusicPhrases, Rhythm, choose_move
+from music import BeatTracker, MusicPhrases, Rhythm, SOFT_MOVES, choose_move, schedule_move
 from pet import Amiya
 
 
 class MusicTest(unittest.TestCase):
+    def test_knee_lifts_remain_an_occasional_automatic_or_fixed_move(self):
+        # v1.14 selected one knee lift per 4–6 eight-beat figures in these passages.
+        cases = (("轻快", "渐强", 4), ("激昂", "展开", 5),
+                 ("明朗", "展开", 5), ("激昂", "高潮", 6))
+        for mood, section, old_cycle in cases:
+            with self.subTest(mood=mood, section=section):
+                state = Rhythm(locked=True, energy=.8, mood=mood, section=section)
+                moves = [choose_move(state, 2*bar) for bar in range(420)]
+                relative_rate = moves.count("交替提膝")/len(moves)*old_cycle
+                self.assertGreater(relative_rate, .65)
+                self.assertLess(relative_rate, .95)
+                self.assertTrue(set(SOFT_MOVES).intersection(moves))
+                fixed, _ = schedule_move(state, 4, "交替提膝", "花瓣托颊", 16, 0)
+                self.assertEqual(fixed, "交替提膝")
+
     def test_automatic_footwork_follows_the_section_and_leaves_quiet_passages_still(self):
         def moves(**section):
             state = Rhythm(locked=True, energy=.8, **section)

@@ -55,6 +55,7 @@ def load_library():
         ("model_close", None, [ptr]),
         ("model_dance", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f]),
         ("model_dance_footwork", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f, f, f]),
+        ("model_dance_soft", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f, f, f, f, f]),
         ("model_dance_travel", f, [ptr, f]),
         ("model_dance_style", None, [ptr, ct.POINTER(f), f]),
         ("model_walk_phase", f, [ptr]),
@@ -133,7 +134,7 @@ class Rig:
         self.seated_height = self.seated_reach * self.scale / DENSITY
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.)):
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.)):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands, grip)
         self.turn_phase = turn if dance is not None and turn is not None and 0. < turn < 1. else None
@@ -141,8 +142,8 @@ class Rig:
         if dance is not None:
             weights = (ct.c_float * 3)(*tracks) if tracks is not None else None
             tuck = min(1., 1.4*math.sin(math.pi*self.turn_phase)**2) if self.turn_phase is not None else 0.
-            lift = self.api.model_dance_footwork(self.handle, *dance, weights, tuck, quiet,
-                                                 *footwork) * self.scale/DENSITY
+            lift = self.api.model_dance_soft(self.handle, *dance, weights, tuck, quiet,
+                                             *footwork, *soft) * self.scale/DENSITY
         self.draw()
         return lift
 

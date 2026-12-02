@@ -109,7 +109,22 @@ static const DanceTrackKey open_and_salute[] = {
     {8,       {{-31,  24}, {242,  76},           -2,  3, -2,    0,  0}}
 };
 
-// Tracks 0..2 are 点额抱心, 斜指侧点 and 开掌敬礼 respectively.
+// Brush one foot out, keep the toe down through a shallow plié, then
+// straighten and close before transferring to the other side.
+static const DanceTrackKey side_courtesy[] = {
+    {0,   {{-74,-74}, {-28,-28},  0, 4, 0, 0, 0}},
+    {.6f, {{-67,-70}, {-22,-24}, -3, 6, 0, .08f, 0}},
+    {1.6f,{{-52,-63}, {-21,-29}, -7, 3,-1, 1, 0}},
+    {2.4f,{{-57,-65}, {-26,-34}, -8,16,-4, 1, 0}},
+    {3.1f,{{-58,-65}, {-23,-30}, -6, 6,-2, .85f, 0}},
+    {4,   {{-74,-74}, {-28,-28},  0, 4, 0, 0, 0}},
+    {4.6f,{{-70,-67}, {-24,-22},  3, 6, 0,-.08f, 0}},
+    {5.6f,{{-63,-52}, {-29,-21},  7, 3, 1,-1, 0}},
+    {6.4f,{{-65,-57}, {-34,-26},  8,16,-4,-1, 0}},
+    {7.1f,{{-65,-58}, {-30,-23},  6, 6,-2,-.85f, 0}},
+    {8,   {{-74,-74}, {-28,-28},  0, 4, 0, 0, 0}}
+};
+
 static DanceTrackPose sample_dance_track(int track, float beats) {
     const DanceTrackKey *keys = temple_and_heart;
     int count = sizeof(temple_and_heart) / sizeof(temple_and_heart[0]);
@@ -119,6 +134,9 @@ static DanceTrackPose sample_dance_track(int track, float beats) {
     } else if (track == 2) {
         keys = open_and_salute;
         count = sizeof(open_and_salute) / sizeof(open_and_salute[0]);
+    } else if (track == 3) {
+        keys = side_courtesy;
+        count = sizeof(side_courtesy) / sizeof(side_courtesy[0]);
     }
     float t = fmodf(beats, 8.f);
     if (t < 0.f) t += 8.f;
