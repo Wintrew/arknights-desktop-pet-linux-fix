@@ -18,6 +18,8 @@ class Rhythm:
 
     mood: str = "舒缓"
     section: str = "引入"
+    lyrical: bool = False
+    calm: bool = False
 
     def beats(self, now):
         return (now-self.origin)/self.period
@@ -54,17 +56,25 @@ class MusicPhrases:
         self.chorus_level = None
         self.chorus_grace = 0
         self.pitch_sum = [0.]*12
+        self.pitch_frames = []
+        self.expression_scores = deque(maxlen=3)
+        self.lyrical = self.calm = False
 
-    def feed(self, energy, bass, bright, attack, period, locked, chroma=()):
+    def feed(self, energy, bass, bright, attack, period, locked, chroma=(), rms=0.):
         if not self.samples:
             self.length = max(100, round(400*period))
         for i, value in enumerate(chroma):
             self.pitch_sum[i] += value
-        self.samples.append((energy, bass, bright, attack))
+        # The native meter delivers a new pitch profile every 350 ms.
+        if chroma and len(self.samples) % 35 == 0:
+            total = sum(chroma)
+            if total > .001:
+                self.pitch_frames.append(tuple(v/total for v in chroma))
+        self.samples.append((energy, bass, bright, attack, rms))
         if len(self.samples) < self.length:
             return
         samples, self.samples = self.samples, []
-        level, low, color, pulse = (sum(col)/len(samples) for col in zip(*samples))
+        level, low, color, pulse, mean_rms = (sum(col)/len(samples) for col in zip(*samples))
         # Eight bins keep the distribution of accents within a four-beat group.
         bins = [samples[i*self.length//8:(i+1)*self.length//8] for i in range(8)]
         pattern = [sum(s[3] for s in bucket)/len(bucket) for bucket in bins]
@@ -87,6 +97,31 @@ class MusicPhrases:
             self.mood = tone
         elif tone == "明朗" and self.mood == "轻快":
             self.mood = tone
+        # A lyrical chorus can have loud drums. Look for pitched material that
+        # rises and falls across a phrase, even after the arrangement gets loud.
+        # Normalizing by its own RMS keeps this independent of output volume.
+        profiles, self.pitch_frames = self.pitch_frames, []
+        pitched = (len(profiles) >= 2 and mean_rms > 0. and sum(pitches) > .18*mean_rms
+                   and sum(max(p) for p in profiles)/len(profiles) > .16)
+        score = 0.
+        self.calm = False
+        if pitched:
+            floor = sorted(sample[4] for sample in samples)[len(samples)//4]/mean_rms
+            # Short pitched drum hits separated by silence do not sustain a line.
+            # A single rest within a melody should not cancel its whole phrase.
+            score = .10
+            if floor > .12:
+                self.calm = pulse < .045 or (pulse < .12 and low < .50 and level < .61)
+                motion = sum(sum(abs(a-b) for a,b in zip(previous, current))
+                             for previous,current in zip(profiles, profiles[1:]))/(len(profiles)-1)
+                score = min(.40, 1.-floor) + .11*motion
+                if locked:
+                    score -= max(0., 1./period-2.) * min(.08, .30*pulse)
+        self.expression_scores.append(score)
+        expression = sum(self.expression_scores)/len(self.expression_scores)
+        self.lyrical = self.calm or expression >= (.21 if self.lyrical else .29)
+        if self.lyrical:
+            self.mood = "低回" if tone == "低回" else ("舒缓" if self.calm else "抒情")
         total = sum(pitches)
         pitch_distribution = tuple(v/total for v in pitches) if total > .001 else ()
         past = list(self.history)
@@ -143,14 +178,18 @@ class MusicPhrases:
 
 
 REFERENCE_MOVES = ("点额抱心", "斜指侧点", "开掌敬礼")
-WEIGHTED_MOVES = ("应援跳", "交替挥手", "抒情摆手", *REFERENCE_MOVES)
+WEIGHTED_MOVES = ("应援跳", "交替挥手", "抒情摆手", *REFERENCE_MOVES, "轻轻摇头")
 
 
 def choose_move(state, phrase):
+    if state.calm:
+        return "轻轻摇头"
     if state.section in ("引入", "回落") or not state.locked:
         return "抒情摆手"
     pair = phrase//2
-    if state.section in ("副歌候选", "高潮"):
+    if state.lyrical:
+        sequence = ("抒情摆手", "点额抱心")
+    elif state.section in ("副歌候选", "高潮"):
         sequence = ("斜指侧点", "应援跳", "开掌敬礼", "交替挥手")
     elif state.section in ("渐强", "变奏候选"):
         sequence = ("点额抱心", "交替挥手", "斜指侧点")
@@ -319,12 +358,12 @@ class BeatTracker:
                 self.period, self.locked = period, True
             self.phrases.feed(min(1., math.log1p(12*rms)/1.80), min(1., bass/max(.003,rms)),
                               min(1., treble/max(.003,rms)), min(1., rise), self.period,
-                              self.locked and now-max(self.last_hit,self.envelope.last_lock) < 2., chroma)
+                              self.locked and now-max(self.last_hit,self.envelope.last_lock) < 2., chroma, rms)
 
     def snapshot(self, now):
         audible = self.audible if self.sound_since is not None and now-self.sound_since > .35 else -math.inf
         return Rhythm(audible, self.origin or 0., self.period, self.locked and now-max(self.last_hit,self.envelope.last_lock) < 2., self.energy,
-                      self.phrases.mood, self.phrases.section)
+                      self.phrases.mood, self.phrases.section, self.phrases.lyrical, self.phrases.calm)
 
 
 class MusicInput:

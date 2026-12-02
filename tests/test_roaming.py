@@ -84,6 +84,14 @@ class RoamingTest(unittest.TestCase):
             self.until(lambda: len(self.host.guests) == 1)
         return next(iter(self.host.guests.values()))
 
+    def test_guest_removed_from_roster_stays_on_older_host(self):
+        self.discover_mesh()
+        self.owner.net.begin_visit(self.host.net.identity, dict(role="克丽斯腾", size=100, direction=1))
+        self.until(lambda: self.owner.net.pending is None)
+        self.assertIsNone(self.owner.net.active)
+        self.assertFalse(self.host.guests)
+        self.assertTrue(self.owner.home.isVisible())
+
     def test_wall_rename_hop_and_tray_recall(self):
         self.discover_mesh()
         with patch("lan.random.random", return_value=.25):

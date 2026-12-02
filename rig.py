@@ -1,5 +1,6 @@
 """Spine 3.8 adapter for the default Amiya model."""
 import ctypes as ct
+import math
 import os
 import subprocess
 import sys
@@ -16,6 +17,7 @@ BASE = QPointF(256, 456)
 SCALE = 0.94
 DENSITY = 2
 HAND, CHEST, LEG = range(3)
+DANCE_AUTO_FACE = 7
 
 
 def library_path():
@@ -47,11 +49,12 @@ def load_library():
     api = ct.CDLL(str(library_path()))
     ptr, f, i = ct.c_void_p, ct.c_float, ct.c_int
     for name, result, args in [
-        ("model_open", ptr, [ct.c_char_p, i, ct.c_char_p, i, ct.POINTER(ct.c_char_p), ct.POINTER(f), i]),
+        ("model_open", ptr, [ct.c_char_p, i, ct.c_char_p, i, ct.POINTER(ct.c_char_p), ct.POINTER(f), i, i]),
         ("model_prepare_atlas", None, [ptr, i]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
-        ("model_dance", f, [ptr, f, f, f, f, f, f, f, ct.POINTER(f)]),
+        ("model_dance", f, [ptr, f, f, f, f, f, f, f, ct.POINTER(f), f, f]),
+        ("model_dance_style", None, [ptr, ct.POINTER(f), f]),
         ("model_walk_phase", f, [ptr]),
         ("model_set_walk_phase", None, [ptr, f]),
         ("model_walk_speed", f, [ptr]),
@@ -93,7 +96,7 @@ class Rig:
         atlas = asset.with_suffix(".atlas").read_bytes()
         skeleton = asset.with_suffix(".skel").read_bytes()
         self.handle = self.api.model_open(atlas, len(atlas), skeleton, len(skeleton),
-                                          bindings, gait, g.keep_authored_pose)
+                                          bindings, gait, g.keep_authored_pose, profile.foreground_dance_arm)
         if not self.handle:
             raise RuntimeError(f"无法加载{name}的模型或骨骼绑定")
         self.size, self.base, self.full_scale = SIZE, BASE, SCALE
@@ -102,7 +105,10 @@ class Rig:
             self.api.model_layout(self.handle, layout)
             self.size, self.base = 1024, QPointF(512, 800)
             self.full_scale = min(1.15, 425 / layout[1], 450 / layout[0])
+        style = (ct.c_float * len(profile.dance))(*profile.dance)
+        self.api.model_dance_style(self.handle, style, SCALE/self.full_scale)
         self.seated_reach = self.api.model_seated_height(self.handle)
+        self.turn_view = self.turn_phase = self.turn_projection = None
         self.set_scale(factor)
         self.frame = QImage()
         self.set_render_density(DENSITY)
@@ -113,21 +119,27 @@ class Rig:
         if self.frame.width() == pixels:
             return False
         self.frame = QImage(pixels, pixels, QImage.Format_RGBA8888_Premultiplied)
+        if self.turn_view:
+            self.turn_view.height = None
         self.pixels = ct.addressof(ct.c_ubyte.from_buffer(self.frame.bits()))
         return True
 
     def set_scale(self, factor):
         self.scale = self.full_scale * factor
+        if self.turn_view:
+            self.turn_view.height = None
         self.seated_height = self.seated_reach * self.scale / DENSITY
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None):
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0.):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands, grip)
+        self.turn_phase = turn if dance is not None and turn is not None and 0. < turn < 1. else None
         lift = 0.
         if dance is not None:
             weights = (ct.c_float * 3)(*tracks) if tracks is not None else None
-            lift = self.api.model_dance(self.handle, *dance, weights) * self.scale/DENSITY
+            tuck = min(1., 1.4*math.sin(math.pi*self.turn_phase)**2) if self.turn_phase is not None else 0.
+            lift = self.api.model_dance(self.handle, *dance, weights, tuck, quiet) * self.scale/DENSITY
         self.draw()
         return lift
 
@@ -142,6 +154,13 @@ class Rig:
         multiplier = pixels / self.size
         self.api.model_draw(self.handle, self.pixels, pixels, self.texture, self.width, self.height,
                             self.scale*multiplier, self.base.x()*multiplier, self.base.y()*multiplier)
+        self.turn_projection = None
+        if self.turn_phase is not None:
+            if self.turn_view is None:
+                from dance_turn import DanceTurn
+                self.turn_view = DanceTurn(self.name)
+            self.turn_projection = self.turn_view.composite(self.frame, self.turn_phase, self.base*multiplier,
+                                                           self.support(), DENSITY*multiplier)
 
     def flip_center(self):
         xy = (ct.c_float * 2)()
@@ -160,7 +179,8 @@ class Rig:
     def grip_point(self, grip, side):
         xy = (ct.c_float * 2)()
         self.api.model_grip(self.handle, grip, side, xy)
-        return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
+        point = QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
+        return self.turn_projection.map(point) if self.turn_projection else point
 
     def hip(self):
         xy = (ct.c_float * 2)()

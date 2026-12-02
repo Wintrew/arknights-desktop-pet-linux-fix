@@ -3,7 +3,7 @@ import math
 import random
 import unittest
 
-from music import BeatTracker
+from music import BeatTracker, MusicPhrases, Rhythm, choose_move
 
 
 class AnalysisTest(unittest.TestCase):
@@ -40,7 +40,6 @@ class AnalysisTest(unittest.TestCase):
         self.assertGreater(accurate/checked, .90)
 
     def test_level_plateau_does_not_latch_chorus(self):
-        from music import MusicPhrases
         phrases = MusicPhrases()
 
         def feed(level, count):
@@ -54,3 +53,54 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(phrases.section, "副歌候选")
         feed(.75, 130)
         self.assertEqual(phrases.section, "展开")
+
+    def test_same_tempo_and_volume_can_call_for_different_chorus_moves(self):
+        for period in (.34, .68):
+            for gain in (.025, .2):
+                for melodic in (False, True):
+                    with self.subTest(period=period, gain=gain, melodic=melodic):
+                        phrases = MusicPhrases()
+                        for i in range(1200):
+                            # Long notes with space between accents versus a
+                            # continuous, compressed backing at the same tempo.
+                            rms = gain*(1 + (.50 if melodic else .04)*math.sin(i*.058))
+                            root = ((i//35) % 4)*2 if melodic else 0
+                            chroma = tuple(rms*(.32 if n == root else .015) for n in range(12))
+                            phrases.feed(.76, .63, .29, .18, period, True, chroma, rms)
+                        self.assertEqual(phrases.lyrical, melodic)
+                        self.assertFalse(phrases.calm)
+                        state = Rhythm(period=period, locked=True, section="高潮", lyrical=phrases.lyrical)
+                        moves = {choose_move(state, phrase) for phrase in range(8)}
+                        if melodic:
+                            self.assertEqual(moves, {"点额抱心", "抒情摆手"})
+                        else:
+                            self.assertIn("应援跳", moves)
+
+    def test_gentle_pitched_sound_nods_and_silence_clears_expression(self):
+        tracker = BeatTracker()
+        for i in range(550):
+            rms = .10 + .008*math.sin(i*.04)
+            chroma = tuple(rms*(.30 if n in (2, 7) else .01) for n in range(12))
+            tracker.feed(i/100, rms, rms*.32, rms*.08, chroma)
+        state = tracker.snapshot(5.49)
+        self.assertTrue(state.calm)
+        self.assertEqual(choose_move(state, 0), "轻轻摇头")
+        for i in range(550, 700):
+            tracker.feed(i/100, 0., 0., 0., (0.,)*12)
+        self.assertFalse(tracker.snapshot(7.).calm)
+        self.assertFalse(tracker.snapshot(7.).lyrical)
+
+    def test_steady_broadband_noise_does_not_nod(self):
+        tracker = BeatTracker()
+        for i in range(500):
+            tracker.feed(i/100, .12, .04, .035, (.004,)*12)
+        self.assertFalse(tracker.snapshot(5.).calm)
+
+    def test_short_tuned_drum_hits_do_not_form_a_sustained_melody(self):
+        phrases = MusicPhrases()
+        for i in range(800):
+            rms = .5*math.exp(-(i%50)/3.)
+            chroma = tuple(.01 if n in (3, 7) else .001 for n in range(12))
+            phrases.feed(.25, .63, .15, float(i%50 == 0), .5, True, chroma, rms)
+        self.assertFalse(phrases.calm)
+        self.assertFalse(phrases.lyrical)

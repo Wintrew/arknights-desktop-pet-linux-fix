@@ -22,7 +22,7 @@ class RenderingTest(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_trimmed_mesh_cannot_read_atlas_gutters(self):
-        rig = Rig("克丽斯腾")
+        rig = Rig("缪尔赛思")
         self.addCleanup(rig.close)
         atlas = (ROOT / "assets" / (ROSTER[rig.name].asset + ".atlas")).read_text()
         regions = re.findall(r"  rotate: (true|false|90|180|270)\s+xy: (\d+), (\d+)\s+size: (\d+), (\d+)", atlas)

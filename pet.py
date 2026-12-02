@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidge
 
 from media_controls import MEDIA_LABELS, MediaButton, send_media
 from music import MusicInput, Rhythm, REFERENCE_MOVES, WEIGHTED_MOVES, choose_move
-from rig import CHEST, DENSITY, HAND, LEG, ROOT, Rig
+from rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
 from roster import ROSTER
 
 
@@ -175,6 +175,7 @@ class Amiya(QWidget):
         self.dance_phrase = None
         self.dance_target = 0.
         self.move_start = 0.
+        self.turn_start = -math.inf
         self.dance_beats = 0.
         self.dance_choice = "自动编舞"
         self.dance_move = "点步摆臂"
@@ -556,10 +557,6 @@ class Amiya(QWidget):
                 replacement.walk(False)
             replacement.step(.30 if self.mode == "rest" else 0., self.side, self.weight, self.angle*self.facing,
                              self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip)
-            self.stop_music()
-            if self.mode == "dance":
-                self.mode = "walk"
-                replacement.walk(True)
             previous, self.rig = self.rig, replacement
             previous.close()
             if self.mode == "held":
@@ -624,7 +621,7 @@ class Amiya(QWidget):
                 self.sendHome.emit()
             menu.deleteLater()
             return
-        if self.rig.name == "阿米娅" and sys.platform in ("darwin", "win32"):
+        if sys.platform in ("darwin", "win32"):
             dance = menu.addAction("随音乐起舞")
             dance.setCheckable(True)
             dance.setChecked(self.music is not None and not self.music.stop_event.is_set())
@@ -638,7 +635,7 @@ class Amiya(QWidget):
                 menu.addAction(label).setEnabled(False)
                 moves = menu.addMenu("舞步")
                 group = QActionGroup(moves)
-                for name in ("自动编舞", *REFERENCE_MOVES, "应援跳", "交替挥手", "抒情摆手", "点步摆臂"):
+                for name in ("自动编舞", *REFERENCE_MOVES, "应援跳", "交替挥手", "抒情摆手", "轻轻摇头", "点步摆臂", "乐句转身"):
                     action = moves.addAction(name)
                     group.addAction(action)
                     action.setCheckable(True)
@@ -704,11 +701,13 @@ class Amiya(QWidget):
             self.mode = "dance"
             self.dance_beats = state.beats(now) % 1
             self.move_start = 0.
+            self.turn_start = -math.inf
             self.dance_move = "点步摆臂"
             self.dance_blend = self.dance_steps = self.dance_accent = 0.
             self.dance_phrase = None
             self.move_weights = [0.]*len(WEIGHTED_MOVES)
-        self.dance_blend = clamp(self.dance_blend + (dt/.36 if playing else -dt/.40), 0., 1.)
+        finishing_turn = 0. < self.dance_beats-self.turn_start < 2.5
+        self.dance_blend = clamp(self.dance_blend + (dt/.36 if playing or finishing_turn else -dt/.40), 0., 1.)
         if not self.dance_blend:
             self.mode = "walk"
             self.rig.walk(True)
@@ -721,13 +720,23 @@ class Amiya(QWidget):
         phrase = math.floor(self.dance_beats/4.)
         if phrase != self.dance_phrase:
             self.dance_phrase = phrase
-            selected = choose_move(state, phrase) if self.dance_choice == "自动编舞" else self.dance_choice
-            finishing = self.dance_move in REFERENCE_MOVES and phrase*4-self.move_start < 8
-            if selected != self.dance_move and (self.dance_choice != "自动编舞" or not finishing):
+            auto = self.dance_choice == "自动编舞"
+            beat = phrase*4
+            selected = choose_move(state, phrase) if auto else self.dance_choice
+            finishing = self.dance_move in REFERENCE_MOVES and beat-self.move_start < 8
+            peak = (state.locked and not state.lyrical and state.section in ("高潮", "副歌候选") and
+                    state.mood in ("激昂", "轻快", "明朗") and state.energy >= .58)
+            if auto and playing and peak and not finishing and beat >= 8 and beat-self.turn_start >= 24:
+                selected = "乐句转身"
+            if selected == "乐句转身" and (auto or beat-self.turn_start >= 8):
+                self.turn_start = beat
+            if selected != self.dance_move and (not auto or not finishing):
                 self.dance_move = selected
                 if selected in REFERENCE_MOVES:
                     self.move_start = phrase*4
-            self.dance_target = 1. if state.locked and state.energy > .48 else 0.
+            self.dance_target = float(state.locked and state.energy > .48)
+            if auto and (state.lyrical or state.calm):
+                self.dance_target *= .25
         self.dance_steps += (float(state.locked and playing)-self.dance_steps)*(1.-math.exp(-4.*dt))
         self.dance_accent += (self.dance_target-self.dance_accent)*(1.-math.exp(-4.*dt))
         for i, name in enumerate(WEIGHTED_MOVES):
@@ -735,8 +744,12 @@ class Amiya(QWidget):
             self.move_weights[i] += (target-self.move_weights[i])*(1.-math.exp(-6.*dt))
         pose = ((self.dance_beats-self.move_start) % 8, smooth(self.dance_blend),
                 self.dance_steps, self.dance_accent, *self.move_weights[:3])
-        face = self.face_override if self.face_override is not None else (1 if state.mood in ("轻快", "激昂", "明朗") else 0)
-        lift = self.rig.step(dt, self.side, 0., 0., face=face, dance=pose, tracks=self.move_weights[3:])
+        face = self.face_override if self.face_override is not None else DANCE_AUTO_FACE
+        # Finish the weight transfer and unwind to the same facing before
+        # the next phrase. A hand-picked dance never acquires surprise turns.
+        turn = (self.dance_beats-self.turn_start)/2.5
+        lift = self.rig.step(dt, self.side, 0., 0., face=face, dance=pose, tracks=self.move_weights[3:6],
+                             turn=turn if 0. < turn < 1. else None, quiet=self.move_weights[6])
         self.root.setY(floor+self.ground_offset()-lift)
         self.redraw()
         return True
@@ -1214,6 +1227,13 @@ if __name__ == "__main__":
                         model.step(.3, side, 0 if walking else 1, math.pi if grip == LEG else 0, grip=grip)
                         if not any(model.frame.constBits()[3::4]):
                             raise RuntimeError(f"{role} 渲染为空")
+                apex = model.step(.3, 0, 0., 0., face=DANCE_AUTO_FACE,
+                                  dance=(6., 1., 1., .7, 0., 0., 0.), tracks=(0., 0., 1.))
+                if apex <= 0 or not any(model.frame.constBits()[3::4]):
+                    raise RuntimeError(f"{role} 起跳渲染失败")
+                model.step(.05, 0, 0., 0., dance=(1., 1., 1., .7, 0., 0., 0.), turn=.5)
+                if not model.turn_view.back.available:
+                    raise RuntimeError(f"{role} 背面资源缺失")
             finally:
                 model.close()
         sys.exit(0)

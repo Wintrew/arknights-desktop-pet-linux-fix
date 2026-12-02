@@ -1,0 +1,60 @@
+"""Project the dancing front and the matching rear view around the planted foot."""
+import math
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QPainter, QTransform
+
+from backview import BackView
+
+
+class DanceTurn:
+    def __init__(self, name):
+        self.back = BackView(name)
+        self.height = None
+
+    def composite(self, frame, phase, origin, feet, pixel_scale):
+        front = frame.copy()
+        sole_y = origin.y() - feet[2]*pixel_scale
+        if self.height is None:
+            mask = front.createAlphaMask(Qt.ThresholdDither)
+            bits = bytes(mask.constBits())
+            top = (len(bits)-len(bits.lstrip(b'\0'))) // mask.bytesPerLine()
+            self.height = max(1, round(sole_y-top))
+        back = self.back.frame(phase, self.height)
+        rear = back is not None and not back.isNull()
+        # Accelerate out of the wind-up and slow through the finish. Rigs
+        # without a reverse view pivot to three-quarter profile and return.
+        pos = phase*phase*(3.-2.*phase)
+        angle = 2.*math.pi*pos if rear else 1.25*math.sin(math.pi*pos)
+        cosine, sine = math.cos(angle), math.sin(angle)
+        width = math.hypot(cosine, .59*sine)
+        pivot = QPointF(max(feet[:2]), -feet[2])
+        # Project in desktop coordinates, then conjugate into the
+        # high-resolution image. The same transform also locates grip targets.
+        def projection(point):
+            transform = QTransform()
+            transform.translate(point.x(), point.y())
+            transform.shear(-.085*sine, 0.)
+            transform.scale(width, 1.)
+            transform.translate(-point.x(), -point.y())
+            return transform
+        frame.fill(Qt.transparent)
+        painter = QPainter(frame)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.setTransform(projection(origin+pivot*pixel_scale))
+        rear_weight = max(0., min(1., .5-cosine/.46)) if rear else 0.
+        rear_weight *= rear_weight*(3.-2.*rear_weight)
+        if rear_weight < 1.:
+            painter.setOpacity(1.-rear_weight)
+            painter.drawImage(0, 0, front)
+        if rear_weight > 0.:
+            if rear_weight < 1.:
+                # Cross-dissolve premultiplied edges without losing opacity
+                # in regions covered by both silhouettes at the side view.
+                painter.setCompositionMode(QPainter.CompositionMode_Plus)
+            painter.setOpacity(rear_weight)
+            center = origin.x() + .5*(feet[0]+feet[1])*pixel_scale
+            width_px = self.height * back.width()/back.height()
+            painter.drawImage(QRectF(center-width_px/2, sole_y-self.height, width_px, self.height), back)
+        painter.end()
+        return projection(pivot)

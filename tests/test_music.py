@@ -84,21 +84,30 @@ class MusicTest(unittest.TestCase):
             self.assertEqual(tracker.snapshot(t+1.5).section, "引入")
         self.assertEqual(moods, ["沉稳", "轻快"])
 
-    def test_cheer_reaches_with_one_arm_and_lands(self):
-        from rig import Rig
-        rig = Rig()
-        self.addCleanup(rig.close)
-        rig.walk(False)
-        def sample(beat):
-            height = rig.step(.04, 0, 0., 0., dance=(beat, 1., 1., .8, 1., 0., 0.))
-            return height, rig.palm(0).x(), rig.palm(1).x()
-        start, front, back = sample(.3)
-        apex, extended, tucked = sample(1.)
-        self.assertEqual(start, 0.)
-        self.assertGreater(apex, 15.)
-        self.assertGreater(extended-front, 24.)
-        self.assertLess(abs(tucked-back), 16.)
-        self.assertEqual(sample(1.6)[0], 0.)
+    def test_cheer_holds_the_reach_and_nape_through_consecutive_jumps(self):
+        from rig import CHEST, Rig
+        from roster import ROSTER
+        for name in ROSTER:
+            with self.subTest(name=name):
+                rig = Rig(name)
+                try:
+                    rig.walk(False)
+                    rig.step(.45, 0, 0., 0.)
+                    heights = []
+                    for i in range(33):
+                        beat = i/8
+                        heights.append(rig.step(.05, 0, 0., 0., dance=(beat, 1., 1., .8, 1., 0., 0.)))
+                        collar = rig.grip_point(CHEST, 0)
+                        back, front = sorted((rig.palm(0)-collar, rig.palm(1)-collar), key=lambda p: p.x())
+                        self.assertGreater(front.x(), 32.)
+                        self.assertLess(front.y(), -10.)
+                        self.assertLess(back.x(), 1.)
+                        self.assertLess(back.y(), 1.)
+                        self.assertLess(back.manhattanLength(), 30.)
+                    self.assertEqual(heights[0::16], [0., 0., 0.])
+                    self.assertGreater(min(heights[8::16]), 10.)
+                finally:
+                    rig.close()
 
     def test_reference_phrases_keep_stance_and_finish_the_jump(self):
         from rig import Rig
@@ -121,6 +130,49 @@ class MusicTest(unittest.TestCase):
         self.assertGreater(frame(6., (0, 0, 1)), 10.)
         self.assertEqual(frame(6.58, (0, 0, 1)), 0.)
 
+    def test_roster_smiles_during_airtime_and_restores_the_landing_face(self):
+        from rig import DANCE_AUTO_FACE, Rig
+        from roster import ROSTER
+        for name in ROSTER:
+            with self.subTest(name=name):
+                rig = Rig(name)
+                try:
+                    rig.walk(False)
+                    rig.step(.4, 0, 0., 0.)
+                    def render(beat, face):
+                        height = rig.step(0., 0, 0., 0., face=face,
+                                          dance=(beat, 1., 1., .8, 1., 0., 0.))
+                        return height, bytes(rig.frame.constBits())
+
+                    height, auto = render(1., DANCE_AUTO_FACE)
+                    self.assertGreater(height, 5.)
+                    self.assertFalse(auto == render(1., 0)[1])
+                    self.assertFalse(auto == render(1., 2)[1])
+                    height, landed = render(1.75, DANCE_AUTO_FACE)
+                    self.assertEqual(height, 0.)
+                    self.assertTrue(landed == render(1.75, 0)[1])
+                finally:
+                    rig.close()
+
+    def test_switching_dancer_keeps_music_and_beat(self):
+        app = QApplication.instance() or QApplication([])
+        pet = Amiya(size=100)
+        pet.timer.stop()
+        self.addCleanup(lambda: pet.rig.close())
+        self.addCleanup(pet.close)
+        now = pet.last_time
+        floor = pet.display.availableGeometry().bottom()-6
+        music = SimpleNamespace(state=Rhythm(now, now, .5, True, .77), stop_event=Event(), error="")
+        pet.music = music
+        self.assertTrue(pet.dance_tick(.04, now, floor))
+        beat = pet.dance_beats
+        pet.switch_role("缪尔赛思")
+        self.assertIs(pet.music, music)
+        self.assertFalse(music.stop_event.is_set())
+        self.assertEqual(pet.mode, "dance")
+        self.assertTrue(pet.dance_tick(.04, now+.04, floor))
+        self.assertGreater(pet.dance_beats, beat)
+
     def test_auto_completes_reference_phrase(self):
         app = QApplication.instance() or QApplication([])
         pet = Amiya(size=100)
@@ -142,15 +194,26 @@ class MusicTest(unittest.TestCase):
 
     def test_supporting_boot_stays_planted(self):
         from rig import Rig
-        rig = Rig()
-        self.addCleanup(rig.close)
-        rig.walk(False)
-        for stance in (0, 1):
-            positions = []
-            for i in range(1, 20):
-                rig.step(.025, 0, 0., 0., dance=(stance+i/20, 1., 1., 1., 0., 0., 0.))
-                positions.append(rig.support()[stance])
-            self.assertLess(max(positions)-min(positions), .5)
+        from roster import ROSTER
+        for name in ROSTER:
+            with self.subTest(name=name):
+                rig = Rig(name)
+                try:
+                    rig.walk(False)
+                    rig.step(.45, 0, 0., 0.)
+                    supporting = []
+                    for beat in (0, 1):
+                        positions = []
+                        for i in range(1, 20):
+                            rig.step(.025, 0, 0., 0., dance=(beat+i/20, 1., 1., 1., 0., 0., 0.))
+                            positions.append(rig.support()[:2])
+                        travel = [max(foot)-min(foot) for foot in zip(*positions)]
+                        self.assertLess(min(travel), .5)
+                        self.assertGreater(max(travel), 3.)
+                        supporting.append(travel.index(min(travel)))
+                    self.assertNotEqual(*supporting)
+                finally:
+                    rig.close()
 
     def test_pet_dances_switches_phrase_and_recovers(self):
         app = QApplication.instance() or QApplication([])
