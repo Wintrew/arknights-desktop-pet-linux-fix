@@ -12,8 +12,20 @@ from pet import Amiya
 
 
 class MusicTest(unittest.TestCase):
+    def test_slow_dance_beat_subdivides_at_eighty_bpm(self):
+        for raw, expected in ((60, 120), (70, 140), (79.99, 159.98), (80, 80), (81, 81)):
+            with self.subTest(raw=raw):
+                tracker = BeatTracker()
+                tracker.period = 60/raw
+                tracker.origin = tracker.last_hit = 1.
+                tracker.locked = True
+                state = tracker.snapshot(1.1)
+                self.assertAlmostEqual(60/state.period, expected)
+                self.assertAlmostEqual(state.beats(1. + tracker.period), 2 if raw < 80 else 1)
+                self.assertAlmostEqual(60/tracker.period, raw)
+
     def test_tempo_and_phase_across_dynamic_range(self):
-        for bpm in (80, 100, 120, 150):
+        for bpm, dance_bpm in ((60, 120), (80, 80), (100, 100), (120, 120), (150, 150)):
             tracker = BeatTracker()
             period = 60/bpm
             for i in range(1201):
@@ -23,7 +35,7 @@ class MusicTest(unittest.TestCase):
                 tracker.feed(t, level, level*.7)
             state = tracker.snapshot(t)
             self.assertTrue(state.locked)
-            self.assertAlmostEqual(60/state.period, bpm, delta=2)
+            self.assertAlmostEqual(60/state.period, dance_bpm, delta=2)
             self.assertLess(abs(math.remainder(state.beats(t), 1)), .08)
             for i in range(140):
                 tracker.feed(12+(i+1)*.01, 0., 0.)

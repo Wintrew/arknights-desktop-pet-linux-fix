@@ -58,6 +58,7 @@ class MusicPhrases:
         self.pitch_sum = [0.]*12
         self.pitch_frames = []
         self.expression_scores = deque(maxlen=3)
+        self.mood_scores = deque(maxlen=3)
         self.lyrical = self.calm = False
 
     def feed(self, energy, bass, bright, attack, period, locked, chroma=(), rms=0.):
@@ -103,7 +104,7 @@ class MusicPhrases:
         profiles, self.pitch_frames = self.pitch_frames, []
         pitched = (len(profiles) >= 2 and mean_rms > 0. and sum(pitches) > .18*mean_rms
                    and sum(max(p) for p in profiles)/len(profiles) > .16)
-        score = 0.
+        score = motion = 0.
         self.calm = False
         if pitched:
             floor = sorted(sample[4] for sample in samples)[len(samples)//4]/mean_rms
@@ -122,6 +123,8 @@ class MusicPhrases:
         self.lyrical = self.calm or expression >= (.21 if self.lyrical else .29)
         if self.lyrical:
             self.mood = "低回" if tone == "低回" else ("舒缓" if self.calm else "抒情")
+        if len(profiles) >= 2 and mean_rms > .002:
+            self.update_mood(samples, period, color, pulse, tone, expression, motion)
         total = sum(pitches)
         pitch_distribution = tuple(v/total for v in pitches) if total > .001 else ()
         past = list(self.history)
@@ -175,6 +178,39 @@ class MusicPhrases:
             self.section, self.chorus_level = "高潮", None
         else:
             self.section, self.chorus_level = "展开", None
+
+    def update_mood(self, samples, period, brightness, attack, tone, expression, motion):
+        # A repeated bass accent can drive a slow song. Compare its envelope
+        # with the preceding beat; output gain cancels in this correlation.
+        bass = [s[1]*s[4] for s in samples]
+        center = sum(bass)/len(bass)
+        bass = [v-center for v in bass]
+        lag = round(period*100)
+        power = sum(v*v for v in bass)/len(bass)
+        periodicity = sum(a*b for a,b in zip(bass[lag:], bass))/((len(bass)-lag)*power+1e-12)
+        treble = sorted(s[2]*s[4] for s in samples)
+        treble_floor = treble[len(treble)//4]/(sum(treble)/len(treble)+1e-5)
+
+        # Two ridge fits to song-level PMEmo listener ratings on 100 distinct
+        # development artists. Their inputs are relative to the current phrase.
+        arousal = -2.04 + 4.90*brightness + 1.03*treble_floor + 1.06*periodicity
+        valence = -2.17 + 3.24*brightness + 2.19*treble_floor
+        self.mood_scores.append((arousal, valence))
+        arousal, valence = (sum(axis)/len(axis) for axis in zip(*self.mood_scores))
+        accented = attack > .025 or (periodicity > .35 and power > (.12*center)**2)
+        if arousal > 0 and accented:
+            self.calm = False
+            if arousal > .50 and motion < .60 and (expression < .26 or periodicity > .25):
+                self.lyrical = False
+            self.mood = "激昂"
+            if valence > .16:
+                self.mood = "明朗" if tone == "明朗" else "轻快"
+        elif valence < -.16 and tone != "明朗":
+            self.mood = "低回"
+        elif self.lyrical and not self.calm:
+            self.mood = "抒情"
+        else:
+            self.mood = "沉稳" if self.mood == "沉稳" else "舒缓"
 
 
 REFERENCE_MOVES = ("点额抱心", "斜指侧点", "开掌敬礼")
@@ -360,7 +396,10 @@ class BeatTracker:
 
     def snapshot(self, now):
         audible = self.audible if self.sound_since is not None and now-self.sound_since > .35 else -math.inf
-        return Rhythm(audible, self.origin or 0., self.period, self.locked and now-max(self.last_hit,self.envelope.last_lock) < 2., self.energy,
+        # Subdivide a slow detected beat for display and dancing. Keeping its
+        # original downbeat also keeps every other dance beat on the music.
+        dance_period = self.period/2 if self.period > 60./80 else self.period
+        return Rhythm(audible, self.origin or 0., dance_period, self.locked and now-max(self.last_hit,self.envelope.last_lock) < 2., self.energy,
                       self.phrases.mood, self.phrases.section, self.phrases.lyrical, self.phrases.calm)
 
 

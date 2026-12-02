@@ -104,3 +104,29 @@ class AnalysisTest(unittest.TestCase):
             phrases.feed(.25, .63, .15, float(i%50 == 0), .5, True, chroma, rms)
         self.assertFalse(phrases.calm)
         self.assertFalse(phrases.lyrical)
+
+    def test_slow_bass_accents_and_bright_backing_stay_active_across_gains(self):
+        for gain in (.04, .32):
+            tracker = BeatTracker()
+            for i in range(1600):
+                kick = math.exp(-13*(i%80)/80)  # 75 BPM
+                rms = gain*(.70 + .23*kick)
+                root = (i//140)%3
+                chroma = tuple(rms*(.18 if n in (root,root+4,root+7) else .015) for n in range(12))
+                tracker.feed(i/100, rms, gain*(.26+.34*kick), rms*.38, chroma)
+            state = tracker.snapshot(15.99)
+            self.assertTrue(state.locked)
+            self.assertIn(state.mood, ("轻快", "明朗"))
+            self.assertFalse(state.calm)
+
+    def test_loud_sustained_chords_do_not_imply_high_arousal(self):
+        tracker = BeatTracker()
+        for i in range(1200):
+            rms = .35 + .02*math.sin(i*.007)
+            root = (i//200)%3
+            chroma = tuple(rms*(.18 if n in (root,root+3,root+7) else .015) for n in range(12))
+            tracker.feed(i/100, rms, rms*.30, rms*.085, chroma)
+        state = tracker.snapshot(11.99)
+        self.assertGreater(state.energy, .9)
+        self.assertIn(state.mood, ("低回", "舒缓"))
+        self.assertTrue(state.calm)
