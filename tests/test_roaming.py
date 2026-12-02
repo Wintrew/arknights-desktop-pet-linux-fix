@@ -12,6 +12,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtWidgets import QApplication
 
+from lan import Roaming
 from pet import Amiya
 from roaming_ui import RoamingDesktop
 
@@ -96,6 +97,64 @@ class RoamingTest(unittest.TestCase):
         self.assertTrue(recall.isEnabled())
         recall.trigger()
         self.until(lambda: self.owner.home.isVisible() and not self.third.guests)
+
+    def test_shared_bench_arrival_expiry_and_recall(self):
+        self.discover_mesh()
+        home = self.host.home
+        home.next_rest = 0
+        with patch.object(home, "update_hover"):
+            home.tick()
+        self.assertEqual(home.mode, "rest")
+        self.assertIsNotNone(home.rest_until)
+        guest = self.visit()
+        guest.timer.stop()
+        bench = home.bench
+        seat = bench.seat_x(-home.facing)
+        guest.root.setX(seat-5)
+        with patch.object(guest, "update_hover"):
+            for _ in range(10):
+                guest.last_time -= .04
+                guest.tick()
+                if guest.mode == "rest":
+                    break
+        self.assertIs(guest.bench, bench)
+        self.assertIsNone(bench.vacancy())
+        self.assertEqual(guest.facing, -home.facing)
+        self.assertGreater((guest.rest_x-home.rest_x)*guest.facing, 0)
+        self.assertTrue(59 < guest.rest_until-time.monotonic() <= 300)
+        self.assertIsNone(self.host.nearest_seat(self.third.home, home.rest_area()))
+        for _ in range(8):
+            guest.advance_rest(.04, home.rest_area())
+        guest.rest_until = time.monotonic()-1
+        guest.tick()
+        self.assertEqual(guest.mode, "rise")
+        guest.advance_rest(.30, home.rest_area())
+        self.assertEqual(guest.mode, "walk")
+        self.assertIsNone(guest.bench)
+        self.assertEqual(bench.vacancy(), -home.facing)
+        guest.start_rest(bench)
+        self.owner.net.recall()
+        self.until(lambda: not self.host.guests)
+        self.assertEqual(list(bench.occupants.values()), [home])
+
+    def test_four_visitor_reservations_then_reuse(self):
+        host = self.host.net
+        visitors = [Roaming(str(i)) for i in range(5)]
+        offer = dict(role="阿米娅", size=60, direction=1)
+        for visitor in visitors:
+            self.addCleanup(visitor.stop)
+            visitor.local_networks = lambda: []
+            visitor.start(QHostAddress.LocalHost, 0)
+            host.announce(QHostAddress.LocalHost, visitor.udp.localPort())
+            self.until(lambda: host.identity in visitor.peers)
+        for visitor in visitors:
+            visitor.begin_visit(host.identity, offer)
+        self.until(lambda: len(self.host.guests) == 4 and all(v.pending is None for v in visitors))
+        refused, = [v for v in visitors if v.active is None]
+        next(v for v in visitors if v.active).recall()
+        self.until(lambda: len(self.host.guests) == 3)
+        refused.begin_visit(host.identity, offer)
+        self.until(lambda: len(self.host.guests) == 4 and refused.active)
 
     def test_one_way_discovery_unicast_and_reciprocal_visits(self):
         mac, windows = self.owner, self.host

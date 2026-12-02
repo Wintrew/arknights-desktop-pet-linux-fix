@@ -1,5 +1,6 @@
 from functools import lru_cache
 import math
+import random
 import sys
 import time
 
@@ -96,6 +97,28 @@ def recovery_pose(keys, elapsed, contact):
 SIZE_OPTIONS = {"大": 100, "中": 80, "小": 60}
 
 
+class Bench:
+    def __init__(self, pet, area):
+        factor = pet.size_percent/100
+        height = max(18.*factor, pet.rig.seated_height-6.*factor)/.90
+        width = max(height*bench_image().width()/bench_image().height(), 150.*factor)
+        self.occupants = {}
+        half = width/2
+        margin = max(half, 62 + .21*width)
+        cx = clamp(pet.root.x()-pet.facing*.21*width, area.left()+margin, area.right()-margin)
+        self.rect = QRectF(cx-half, area.bottom()-6-height, width, height)
+
+    def seat_x(self, facing):
+        return self.rect.center().x() + facing*.21*self.rect.width()
+
+    def vacancy(self):
+        if len(self.occupants) == 1:
+            side, sitter = next(iter(self.occupants.items()))
+            if sitter.mode == "rest":
+                return -side
+        return None
+
+
 class Amiya(QWidget):
     # Keep space around the skeleton origin for ears and swinging arms.
     window_anchor = QPointF(240, 298)
@@ -110,6 +133,10 @@ class Amiya(QWidget):
         self.setWindowTitle(role)
         self.owner = owner
         self.desktop = None
+        self.bench = None
+        self.join_after = 0.
+        self.next_rest = time.monotonic()+random.uniform(120, 240)
+        self.rest_until = None
         self.name_rect = QRect()
         self.setAttribute(Qt.WA_TranslucentBackground)
         if sys.platform == "darwin":
@@ -155,6 +182,9 @@ class Amiya(QWidget):
         self.timer.start(16)
 
     def enter_screen(self, direction):
+        self.leave_bench()
+        self.join_after = 0.
+        self.next_rest = time.monotonic()+random.uniform(120, 240)
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         area = screen.availableGeometry()
         x = area.center().x()
@@ -188,6 +218,7 @@ class Amiya(QWidget):
         if self.mode == "held":
             self.place_held(QPointF(QCursor.pos()) + self.grip_offset, floor)
         elif self.mode in ("rest", "rise"):
+            self.refit_solo_bench()
             self.place_on_bench(self.rest_area())
         elif self.mode == "flip":
             anchor = QPointF(self.flip_start.x(), floor)
@@ -297,8 +328,9 @@ class Amiya(QWidget):
         self.frame.fill(Qt.transparent)
         painter = QPainter(self.frame)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        if self.mode in ("rest", "rise"):
-            painter.setOpacity(smooth(min(1., self.rest_progress*2.5)))
+        if self.bench and next(iter(self.bench.occupants.values())) is self:
+            opacity = max(p.rest_progress for p in self.bench.occupants.values())
+            painter.setOpacity(smooth(min(1., opacity*2.5)))
             painter.drawImage(self.bench_rect.translated(-QPointF(corner)), bench_image())
             painter.setOpacity(1.)
         painter.translate(self.origin)
@@ -430,10 +462,7 @@ class Amiya(QWidget):
     def mouseReleaseEvent(self, event):
         if self.mode == "rest" and event.button() == Qt.LeftButton:
             if self.rest_press is not None and not self.is_rest_drag(event.globalPosition()):
-                self.mode = "rise"
-                self.rig.walk(True)
-                self.skip_hover = True
-                self.unsetCursor()
+                self.start_rise()
             self.rest_press = None
             event.accept()
             return
@@ -462,6 +491,7 @@ class Amiya(QWidget):
             if self.mode == "held":
                 self.root = QPointF(QCursor.pos()) + self.grip_offset - self.held_offset()
             if self.mode == "rest":
+                self.refit_solo_bench()
                 self.place_on_bench(self.rest_area())
             self.setWindowTitle(name)
             self.hands = self.hover_time = 0.
@@ -549,18 +579,60 @@ class Amiya(QWidget):
             QApplication.quit()
         menu.deleteLater()
 
-    def start_rest(self):
+    def leave_bench(self):
+        if self.bench:
+            del self.bench.occupants[self.facing]
+            self.bench = None
+        self.rest_until = None
+
+    def start_rise(self):
+        self.mode = "rise"
+        self.rest_until = None
+        self.rig.walk(True)
+        self.skip_hover = True
+        self.unsetCursor()
+
+    def walk_to_rest(self, now, area, stride):
+        if self.desktop and now >= self.join_after:
+            vacancy = self.desktop.nearest_seat(self, area)
+            if vacancy:
+                bench, side = vacancy
+                distance = bench.seat_x(side)-self.root.x()
+                if abs(distance) <= stride+1:
+                    self.start_rest(bench, automatic=True)
+                    return True
+                self.facing = 1 if distance > 0 else -1
+                return False
+        if now >= self.next_rest:
+            self.start_rest(automatic=True)
+            return True
+        return False
+
+    def start_rest(self, bench=None, automatic=False):
         if self.mode not in ("walk", "hover"):
             return
+        area = (QApplication.screenAt(self.root.toPoint()) or self.screen()).availableGeometry()
+        if bench is None:
+            bench = Bench(self, area)
+        else:
+            side = bench.vacancy()
+            if side is None:
+                return
+            self.facing = side
+            self.raise_()
+        self.bench = bench
+        bench.occupants[self.facing] = self
+        self.rest_until = time.monotonic()+random.uniform(60, 300) if automatic or self.owner else None
         self.interactionStarted.emit()
         self.mode = "rest"
         self.rest_progress = 0.
         self.rest_press = None
         self.angle = self.spin = self.hover_time = 0.
-        self.rest_x = self.root.x()
+        self.sit_start_x = self.root.x()
+        self.rest_x = bench.seat_x(self.facing)
         self.rig.sit()
         self.setCursor(Qt.PointingHandCursor)
-        self.advance_rest(0., self.screen().availableGeometry())
+        self.advance_rest(0., area)
         self.redraw()
 
     def rest_area(self):
@@ -568,21 +640,27 @@ class Amiya(QWidget):
         contact = QPointF(self.rest_x, self.rest_floor).toPoint()
         return (QApplication.screenAt(contact) or self.screen()).availableGeometry()
 
+    def refit_solo_bench(self):
+        if len(self.bench.occupants) == 1:
+            replacement = Bench(self, self.rest_area())
+            self.bench.rect = replacement.rect
+            self.rest_x = self.bench.seat_x(self.facing)
+
     def place_on_bench(self, area):
         floor = self.rest_floor = area.bottom()-6
         factor = self.size_percent/100
         # The seat contacts the underside of the pelvis; its centre is about
         # a tenth of the way down the transparent sprite.
-        seat_height = max(18.*factor, self.rig.seated_height-6.*factor)
-        height = seat_height/.90
-        width = height * bench_image().width()/bench_image().height()
-        cx = clamp(self.rest_x, area.left()+width/2, area.right()-width/2)
-        self.bench_rect = QRectF(cx-width/2, floor-height, width, height)
+        self.bench_rect = self.bench.rect
+        self.bench_rect.moveBottom(floor)
+        seat_height = .90*self.bench_rect.height()
         blend = smooth(self.rest_progress)
         hip = self.rig.hip()
         grounded = floor+self.rig.support()[2]
         seated = floor-seat_height-6.*factor-hip.y()
-        self.root = QPointF(self.rest_x-self.facing*hip.x()*blend, grounded+(seated-grounded)*blend)
+        start_x = self.sit_start_x if self.mode == "rest" else self.rest_x
+        x = start_x + (self.rest_x-start_x-self.facing*hip.x())*blend
+        self.root = QPointF(x, grounded+(seated-grounded)*blend)
 
     def advance_rest(self, dt, area):
         delta = dt/.26
@@ -592,7 +670,11 @@ class Amiya(QWidget):
         self.rig.step(dt, self.side, 0., 0., face=face, hands=smooth(self.hands))
         self.place_on_bench(area)
         if self.mode == "rise" and self.rest_progress == 0.:
+            self.leave_bench()
             self.mode = "walk"
+            now = time.monotonic()
+            self.join_after = now+30
+            self.next_rest = now+random.uniform(120, 240)
 
     def start_flip(self):
         if self.mode not in ("walk", "hover"):
@@ -735,6 +817,8 @@ class Amiya(QWidget):
         now = time.monotonic()
         dt = clamp(now - self.last_time, .001, .04)
         self.last_time = now
+        if self.mode == "rest" and self.rest_until is not None and now >= self.rest_until:
+            self.start_rise()
         if self.mode in ("rest", "rise"):
             self.advance_rest(dt, self.rest_area())
             self.redraw()
@@ -798,7 +882,10 @@ class Amiya(QWidget):
             self.root.setY(ground_y)
         else:
             self.root.setY(ground_y)
-            x = self.root.x() + self.facing * self.rig.walk_speed * dt
+            stride = self.rig.walk_speed * dt
+            if not self.menu_open and self.walk_to_rest(now, area, stride):
+                return
+            x = self.root.x() + self.facing * stride
             if (x >= right and self.facing == 1) or (x <= left and self.facing == -1):
                 self.wallHit.emit(self.facing)
                 self.facing = -self.facing

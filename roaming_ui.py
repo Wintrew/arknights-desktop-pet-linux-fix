@@ -80,6 +80,7 @@ class RoamingDesktop:
 
     def away_changed(self, away):
         if away:
+            self.home.leave_bench()
             self.home.timer.stop()
             if self.home.mode == "held":
                 self.home.releaseMouse()
@@ -95,10 +96,26 @@ class RoamingDesktop:
         except (RuntimeError, OSError):
             link.close()
             return
+        guest.desktop = self
         self.guests[link] = guest
         guest.wallHit.connect(lambda direction: self.net.guest_wall(link, direction))
         guest.sendHome.connect(link.close)
         guest.enter_screen(data["direction"])
+
+    def nearest_seat(self, pet, area):
+        best = None
+        nearest = float("inf")
+        for other in (self.home, *self.guests.values()):
+            bench = other.bench
+            if bench is None or other is pet or other.isHidden():
+                continue
+            side = bench.vacancy()
+            if side is None or not area.contains(bench.rect.center().toPoint()):
+                continue
+            distance = abs(bench.seat_x(side)-pet.root.x())
+            if distance < nearest:
+                best, nearest = (bench, side), distance
+        return best
 
     def rename_guest(self, link, name):
         if link in self.guests:
@@ -108,6 +125,7 @@ class RoamingDesktop:
     def depart(self, link):
         guest = self.guests.pop(link, None)
         if guest:
+            guest.leave_bench()
             guest.timer.stop()
             if guest.mode == "held":
                 guest.releaseMouse()

@@ -331,6 +331,11 @@ class Roaming(QObject):
                     or msg["size"] not in (60, 80, 100) or not self.direction(msg)):
                 link.close()
                 return
+            # Reserve the local pet's place so a recall can always complete.
+            # Pending ready/show handshakes count as occupied visitor places.
+            if len({other.peer for other in self.incoming if other.offer} | {src}) > 4:
+                link.close()
+                return
             link.peer = src
             link.offer = {k: msg[k] for k in ("role", "size", "direction")}
             link.send("ready", id=self.identity)
