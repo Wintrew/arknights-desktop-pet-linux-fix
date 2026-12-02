@@ -14,6 +14,7 @@ elif macos:
 else:
     native_library, icon = root / "build/libamiya.so", None
 notices = [
+    (str(root / "LICENSE"), "Licenses"),
     (str(root / "THIRD_PARTY.md"), "Licenses"),
     (str(root / "vendor/spine-c/LICENSE"), "Licenses/Spine"),
     (str(root / "packaging/licenses/GPL-3.0.txt"), "Licenses/Qt"),

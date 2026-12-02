@@ -25,7 +25,7 @@ def build(machine):
     subprocess.run([sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm",
                     "packaging/desktop-pet.spec"], cwd=ROOT, check=True)
     dist = ROOT / "dist"
-    for file in ("README.md", "REFERENCES.md", "THIRD_PARTY.md"):
+    for file in ("LICENSE", "README.md", "REFERENCES.md", "THIRD_PARTY.md"):
         shutil.copy2(ROOT / file, dist / FOLDER / file)
     name = f"Arknights-Desktop-Pet-{VERSION}-Linux-{machine}"
     with tempfile.TemporaryDirectory(dir=dist) as scratch:

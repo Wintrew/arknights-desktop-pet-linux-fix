@@ -147,10 +147,8 @@ python3 -m venv .venv
 
 生成的 `.tar.gz` 位于 `dist/`。用于发布的构建环境、X11 窗口与托盘检查、虚拟音频输出测试见 [Linux 构建流程](.github/workflows/linux.yml)。
 
-## 素材和运行时
+## 开源许可与素材
 
-角色素材、Spine Runtimes 和发行包中的第三方库各有相应许可。使用前请阅读[第三方声明](THIRD_PARTY.md)。
+本项目原创的桌宠程序、动画控制代码、构建脚本、测试和文档文字采用 MIT 许可证。你可以修改、分发这些代码，也可以在商业项目中复用桌宠的拖拽、窗沿和编舞逻辑。复制全部或实质部分时，请保留版权和许可声明。[MIT 许可证全文](LICENSE)
 
-图集、纹理和骨骼文件来自 Ark-Models 的[干员基建模型](https://github.com/isHarryh/Ark-Models/tree/main/models)。角色素材版权归上海鹰角网络有限公司所有，上游注明仅限非商业使用。
-
-项目使用 [Esoteric Software 的 spine-c 3.8](https://github.com/EsotericSoftware/spine-runtimes/tree/3.8/spine-c)。运行时的使用与分发条件见 [随附许可证](vendor/spine-c/LICENSE)。
+《明日方舟》的角色模型、纹理、预制动作，以及渲染出的背身帧、图标和截图，权利归鹰角网络及相应权利人。Ark-Models 对其收录的素材注明仅供非商业使用。集成或分发 Spine 3.8 运行时还须遵守其随附条款，发行包中的 Qt 等依赖各有许可。[素材与第三方组件说明](THIRD_PARTY.md) · [Spine 3.8 许可证](vendor/spine-c/LICENSE)

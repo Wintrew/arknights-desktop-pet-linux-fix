@@ -1,6 +1,8 @@
 # 第三方素材与组件
 
-这是免费的非官方同人桌宠。角色名称、美术、纹理和动作的权利属于上海鹰角网络有限公司及相应权利人。素材取自 Ark-Models，按上游声明仅供非商业使用。仓库的公开可见性不授予角色素材的商业授权。[素材来源](https://github.com/isHarryh/Ark-Models)
+根目录的 MIT 许可证适用于项目贡献者原创的程序、动画控制逻辑、构建脚本、测试和文档文字。发行包在 `Licenses/LICENSE` 中附有相同文本。
+
+这是免费的非官方同人桌宠。《明日方舟》的角色名称、美术、纹理、骨骼和预制动作归上海鹰角网络有限公司及相应权利人。基建模型来源 Ark-Models 注明仅限非商业用途。战斗背面模型来源 ArknightsResource 将其项目用途说明为学习和研究。使用角色内容渲染出的 `assets/back`、`assets/back-dance`、`assets/hang` 图像、应用图标（含 `packaging/Amiya.ico`）、教程截图和演示中的角色画面同样涉及原素材权利。[基建素材版权声明](https://github.com/isHarryh/Ark-Models#版权声明) · [战斗素材来源声明](https://github.com/fexli/ArknightsResource/blob/53d2ac251329a54d714dec3b0b6fbdbedef1df17/README.md#0x00-legal-notice)
 
 Spine C Runtime 3.8 版权所有 Esoteric Software LLC。集成和分发适用随附的 2019 年版 Spine Runtimes License Agreement。如未按 Spine Editor License Agreement 第 2 节取得集成授权，则每位产品用户须取得自己的 Spine Editor 许可证。完整条款在仓库的 `vendor/spine-c/LICENSE` 及发行包的 Licenses/Spine 目录中。[Spine 运行时许可证](https://github.com/EsotericSoftware/spine-runtimes/blob/3.8/LICENSE)
 
@@ -14,7 +16,7 @@ Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库�
 
 ## 板凳素材
 
-休息用的 [板凳精灵](assets/rest_bench.png) 由本项目使用内置 ImageGen 单独生成。导出时裁去了透明边距，并保留了透明通道。
+休息用的板凳精灵由本项目使用 ImageGen 单独生成。导出时裁去了透明边距，并保留了透明通道。对于贡献者有权授权的部分，这张板凳图也按 MIT 提供。[板凳精灵](assets/rest_bench.png)
 
 生成提示词为「透明背景的明日方舟基建小人家具精灵。单独一张矮而宽的无靠背木板凳，暖灰木面、深灰金属凳脚、细深色描边、简洁赛璐璐明暗。近正面略见右侧与少量坐面，长边接近水平。完整四脚，适合缩小显示，无人、无字、无地面或投影。」
 
