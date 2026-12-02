@@ -78,7 +78,7 @@ int music_read(float *levels, int capacity) {
             if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT))
                 for (int ch=0; ch<format->nChannels; ++ch)
                     mono+=decode_sample(data+i*format->nBlockAlign+ch*(format->wBitsPerSample/8));
-            count+=meter_sample(&meter,mono/format->nChannels,levels+2*count);
+            count+=meter_sample(&meter,mono/format->nChannels,levels+MUSIC_FEATURES*count);
         }
         IAudioCaptureClient_ReleaseBuffer(capture,frames);
     }

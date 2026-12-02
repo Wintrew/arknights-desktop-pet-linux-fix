@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
-from music import BeatTracker, Rhythm
+from music import BeatTracker, MusicPhrases, Rhythm, choose_move
 from pet import Amiya
 
 
@@ -48,6 +48,98 @@ class MusicTest(unittest.TestCase):
         self.assertFalse(tracker.snapshot(3).locked)
         self.assertGreater(tracker.snapshot(3).audible, 2.9)
 
+    def test_recurring_contrast_and_timbre_variation(self):
+        analysis = MusicPhrases()
+        def phrase(level, bass, treble, count):
+            for _ in range(count):
+                for i in range(200):
+                    analysis.feed(level, bass, treble, .25*math.exp(-(i%50)/10), .5, True)
+            return analysis.section
+
+        self.assertEqual(phrase(.18, .25, .10, 2), "引入")
+        self.assertEqual(analysis.mood, "舒缓")
+        phrase(.32, .46, .23, 3)
+        self.assertEqual(phrase(.74, .65, .30, 1), "渐强")
+        self.assertEqual(phrase(.74, .65, .30, 3), "高潮")
+        self.assertEqual(analysis.mood, "激昂")
+        self.assertEqual(phrase(.26, .45, .11, 1), "回落")
+        phrase(.26, .45, .11, 2)
+        self.assertEqual(phrase(.74, .65, .30, 2), "副歌候选")
+        phrase(.26, .45, .11, 3)
+        self.assertEqual(phrase(.74, .20, .55, 2), "变奏候选")
+        self.assertEqual(analysis.mood, "轻快")
+        self.assertEqual(choose_move(Rhythm(locked=True, mood="激昂", section="副歌候选"), 2), "应援跳")
+
+    def test_same_volume_can_be_subdued_or_bright(self):
+        moods = []
+        for bass, treble in ((.75, .07), (.30, .39)):
+            tracker = BeatTracker()
+            for i in range(1600):
+                t = i/100
+                rms = .025+.10*math.exp(-((t+.001)%.65)/.05)
+                tracker.feed(t, rms, rms*bass, rms*treble)
+            moods.append(tracker.snapshot(t).mood)
+            for i in range(150):
+                tracker.feed(t+(i+1)*.01, 0., 0., 0.)
+            self.assertEqual(tracker.snapshot(t+1.5).section, "引入")
+        self.assertEqual(moods, ["沉稳", "轻快"])
+
+    def test_cheer_reaches_with_one_arm_and_lands(self):
+        from rig import Rig
+        rig = Rig()
+        self.addCleanup(rig.close)
+        rig.walk(False)
+        def sample(beat):
+            height = rig.step(.04, 0, 0., 0., dance=(beat, 1., 1., .8, 1., 0., 0.))
+            return height, rig.palm(0).x(), rig.palm(1).x()
+        start, front, back = sample(.3)
+        apex, extended, tucked = sample(1.)
+        self.assertEqual(start, 0.)
+        self.assertGreater(apex, 15.)
+        self.assertGreater(extended-front, 24.)
+        self.assertLess(abs(tucked-back), 16.)
+        self.assertEqual(sample(1.6)[0], 0.)
+
+    def test_reference_phrases_keep_stance_and_finish_the_jump(self):
+        from rig import Rig
+        rig = Rig()
+        self.addCleanup(rig.close)
+        rig.walk(False)
+        def frame(beat, weights):
+            return rig.step(.02, 0, 0., 0., dance=(beat, 1., 1., .6, 0., 0., 0.), tracks=weights)
+
+        frame(1., (0, 1, 0))
+        left, right = rig.support()[:2]
+        frame(1.65, (0, 1, 0))
+        self.assertGreater(rig.support()[0], left+1.)
+        self.assertAlmostEqual(rig.support()[1], right, delta=.5)
+        frame(5., (1, 0, 0))
+        open_span = abs(rig.palm(1).x()-rig.palm(0).x())
+        frame(7., (1, 0, 0))
+        self.assertLess(abs(rig.palm(1).x()-rig.palm(0).x()), open_span-15.)
+        self.assertEqual(frame(5.38, (0, 0, 1)), 0.)
+        self.assertGreater(frame(6., (0, 0, 1)), 10.)
+        self.assertEqual(frame(6.58, (0, 0, 1)), 0.)
+
+    def test_auto_completes_reference_phrase(self):
+        app = QApplication.instance() or QApplication([])
+        pet = Amiya(size=100)
+        pet.timer.stop()
+        self.addCleanup(pet.rig.close)
+        self.addCleanup(pet.close)
+        start = pet.last_time
+        floor = pet.display.availableGeometry().bottom()-6
+        pet.music = SimpleNamespace(stop_event=Event(), error="")
+        for i in range(275):
+            now = start+i*.02
+            # Section changes inside the eight-beat point-and-tap figure.
+            section = "高潮" if i<50 else "回落"
+            pet.music.state = Rhythm(now, start, .5, True, .77, "激昂", section)
+            self.assertTrue(pet.dance_tick(.02, now, floor))
+            if i in (10, 150):
+                self.assertEqual(pet.dance_move, "斜指侧点")
+        self.assertEqual(pet.dance_move, "抒情摆手")
+
     def test_supporting_boot_stays_planted(self):
         from rig import Rig
         rig = Rig()
@@ -56,7 +148,7 @@ class MusicTest(unittest.TestCase):
         for stance in (0, 1):
             positions = []
             for i in range(1, 20):
-                rig.step(.025, 0, 0., 0., dance=(stance+i/20, 1., 1., 1.))
+                rig.step(.025, 0, 0., 0., dance=(stance+i/20, 1., 1., 1., 0., 0., 0.))
                 positions.append(rig.support()[stance])
             self.assertLess(max(positions)-min(positions), .5)
 

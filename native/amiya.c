@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <string.h>
 #include <stdint.h>
+#include "dance_tracks.h"
 
 enum FacePart { FACE_NONE, EYE_LEFT, BROW, MOUTH, EYE_RIGHT };
 
@@ -29,7 +30,7 @@ typedef struct {
     int liftedSide;
     float greeting, lift, walkMix, leftSupport;
     spAnimation *walk, *idle, *sit;
-    int resting;
+    int resting, danceArmInFront;
     float seatBlend;
     spBone *thigh[2], *shin[2], *ankle[2];
     int variant, face, keepAuthoredPose;
@@ -654,6 +655,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     spAnimationState_apply(m->state, m->s);
     spSkeleton_updateWorldTransform(m->s);
     m->face = face;
+    m->danceArmInFront = 0;
     float handLift = grip == HAND ? weight : 0.f;
     if (m->variant) {
         if (weight > .001f || air > .001f || impact > .001f)
@@ -732,13 +734,56 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
 
 // Original two-beat phrases for Amiya. The support sole has a fixed target;
 // the free foot traces a small arc and reaches the floor on the next beat.
-void model_dance(Model *m, float beats, float blend, float steps, float accent) {
-    if (m->variant || blend <= 0.f) return;
+static float ramp(float x) {
+    x = fmaxf(0.f, fminf(1.f, x));
+    return x*x*(3.f-2.f*x);
+}
+
+float model_dance(Model *m, float beats, float blend, float steps, float accent,
+                  float cheer, float waveArms, float lyrical, const float *tracks) {
+    if (m->variant || blend <= 0.f) return 0.f;
+    // Two beats: compress, roll onto the toes, reach through the apex on
+    // beat two, then absorb the landing before the next phrase.
+    float t = fmodf(beats, 2.f);
+    float flight = fmaxf(0.f, fminf(1.f, (t-.66f)/.68f));
+    float arc = 4.f*flight*(1.f-flight);
+    float push = ramp((t-.36f)/.32f)*(1.f-ramp((t-1.24f)/.32f));
+    float extend = ramp((t-.42f)/.48f)*(1.f-ramp((t-1.18f)/.56f));
+    float crouch = (ramp(t/.32f)*(1.f-ramp((t-.32f)/.33f)) +
+                    ramp((t-1.30f)/.18f)*(1.f-ramp((t-1.48f)/.43f)))*cheer;
+    // Mix in beat-keyed phrases. Convert arm headings to directions before
+    // blending to avoid a long rotation when a wrist passes through 180°.
+    float trackWeight = 0.f, shift = 0.f, dip = 0.f, lean = 0.f, hop = 0.f;
+    float freeFoot[2] = {0}, upperX[2] = {0}, upperY[2] = {0}, foreX[2] = {0}, foreY[2] = {0};
+    for (int track = 0; tracks && track < 3; ++track) {
+        float w = tracks[track];
+        if (w < .0001f) continue;
+        DanceTrackPose p = sample_dance_track(track, beats);
+        trackWeight += w;
+        shift += w*p.sway;
+        dip += w*p.dip;
+        lean += w*p.lean;
+        hop += w*p.hop;
+        for (int i=0; i<2; ++i) {
+            float upper=p.upper[i]*.017453293f, fore=p.fore[i]*.017453293f;
+            upperX[i] += w*cosf(upper);
+            upperY[i] += w*sinf(upper);
+            foreX[i] += w*cosf(fore);
+            foreY[i] += w*sinf(fore);
+            freeFoot[i] += w*fmaxf(0.f, i ? -p.foot : p.foot);
+        }
+    }
+    // Amiya's idle draw order covers her wrists with hair at face height.
+    // Move the near sleeve and glove together; retain the far arm behind the head.
+    m->danceArmInFront = trackWeight*blend > .15f;
+    steps *= 1.f-.85f*lyrical;
+
     float swing = sinf(beats * 3.14159265f);
     float pulse = .5f + .5f*cosf(beats * 6.2831853f);
-    offset_world(m->waist, (5.f+8.f*steps)*swing*blend, -(3.f+4.f*steps)*pulse*blend);
-    bend_joint(m->chest, (3.f+5.f*accent)*swing*blend);
-    bend_joint(m->head, (-2.f*swing + 3.f*pulse)*blend);
+    offset_world(m->waist, ((5.f+8.f*steps)*swing*(1.f-cheer-trackWeight)+8.f*extend*cheer+shift)*blend,
+                 (-(3.f+4.f*steps)*pulse*(1.f-trackWeight)-20.f*crouch+8.f*push*cheer-dip)*blend);
+    bend_joint(m->chest, ((3.f+5.f*accent)*swing*(1.f-trackWeight)-9.f*extend*cheer+lean)*blend);
+    bend_joint(m->head, ((-2.f*swing+3.f*pulse)*(1.f-trackWeight)+.36f*lean)*blend);
     spSkeleton_updateWorldTransform(m->s);
     for (int j=0; j<m->s->ikConstraintsCount; ++j) {
         spIkConstraint *ik=m->s->ikConstraints[j];
@@ -753,19 +798,34 @@ void model_dance(Model *m, float beats, float blend, float steps, float accent) 
     for (int i=0; i<2; ++i) {
         float side = m->arm[i]->worldX < m->arm[1-i]->worldX ? -1.f : 1.f;
         float wave = (i ? -swing : swing);
-        aim_segment(m,m->arm[i],m->forearm[i],side*(.42f+.48f*accent),-.9f+accent*(.85f+.65f*wave),blend);
-        aim_segment(m,m->forearm[i],m->hand[i],side*(.22f+.6f*wave),-.45f+.65f*steps+.85f*accent,blend);
+        float armX=side*(.42f+.48f*accent), armY=-.9f+accent*(.85f+.65f*wave);
+        float handX=side*(.22f+.6f*wave), handY=-.45f+.65f*steps+.85f*accent;
+        float base=1.f-cheer-waveArms-lyrical-trackWeight;
+        float reach=i==0 ? extend : 0.f;
+        armX=base*armX + cheer*(-.25f+1.95f*reach) + waveArms*side*.85f + lyrical*side*(.78f+.18f*wave);
+        armY=base*armY + cheer*(-1.f+1.48f*reach) + waveArms*(.35f+.76f*wave) - lyrical*.25f;
+        handX=base*handX + cheer*(.72f+.98f*reach) + waveArms*side*(.22f-.50f*wave) + lyrical*(.6f*side+.45f*swing);
+        handY=base*handY + cheer*(-.35f+.74f*reach) + waveArms*1.2f + lyrical*(.30f+.40f*wave);
+        aim_segment(m,m->arm[i],m->forearm[i],armX+side*upperX[i],armY+upperY[i],blend);
+        aim_segment(m,m->forearm[i],m->hand[i],handX+side*foreX[i],handY+foreY[i],blend);
     }
     for (int i=0; i<2; ++i) {
         spBone *ankle=m->ankle[i];
         float soleX,soleY;
         spBone_localToWorld(m->shoe[i]->bone,m->sole[i].x,m->sole[i].y,&soleX,&soleY);
-        float lift=fmaxf(0.f,i ? swing : -swing);
+        float lift=fmaxf(0.f,i ? swing : -swing)*(1.f-cheer-trackWeight);
         float outward=i ? -1.f : 1.f;
-        float dx=m->sole[i].anchor + outward*(12.f+lift*(11.f+15.f*accent)*steps) - soleX;
-        float dy=m->floor + lift*lift*(13.f+12.f*accent)*steps - soleY;
-        solve_ankle(m,i,ankle->worldX+dx,ankle->worldY+dy,0.f,blend);
+        float dx=m->sole[i].anchor + outward*(12.f+lift*(11.f+15.f*accent)*steps+32.f*freeFoot[i]) - soleX;
+        float dy=m->floor + lift*lift*(13.f+12.f*accent)*steps + 24.f*freeFoot[i] - soleY;
+        // Rotate the boot about its forward toe, carrying the ankle with it.
+        float toeAngle = -26.f*push*cheer;
+        float radians = toeAngle*.017453293f;
+        float rx = ankle->worldX-soleX-16.f, ry = ankle->worldY-soleY;
+        dx += (cosf(radians)-1.f)*rx - sinf(radians)*ry;
+        dy += sinf(radians)*rx + (cosf(radians)-1.f)*ry + (i ? 8.f : 0.f)*arc*cheer;
+        solve_ankle(m,i,ankle->worldX+dx,ankle->worldY+dy,toeAngle,blend);
     }
+    return (40.f*arc*cheer+hop)*blend;
 }
 
 static int lifted_slot(Model *m, spSlot *slot, int side) {
@@ -939,6 +999,19 @@ void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex
     int farSide = m->arm[1]->worldX > m->arm[0]->worldX ? 1 : 0;
     int greeting = m->greeting > .001f && m->greeting > m->lift;
     spSlot **order = greeting ? greeting_order(m, farSide) : m->s->drawOrder;
+    if (m->danceArmInFront) {
+        // Stable partition, so opaque slots and their antialiased edges are
+        // composited just once. Preserve the authored order within each group.
+        int n = 0;
+        for (int foreground=0; foreground<=1; ++foreground) {
+            for (int i=0; i<slots; ++i) {
+                spSlot *slot = m->s->drawOrder[i];
+                if ((m->greetingLayer[slot->data->index] == 2-farSide) == foreground)
+                    m->greetingOrder[n++] = slot;
+            }
+        }
+        order = m->greetingOrder;
+    }
     float front = fminf(1, fmaxf(0, (fmaxf(m->lift, m->greeting)-.30f)/.65f));
     EyeLine eyes = eye_line(m);
     for (int pass = 0; pass < (front > 0.f ? 2 : 1); ++pass) {

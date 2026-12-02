@@ -31,7 +31,7 @@ def library_path():
         inputs.append(ROOT / "native/audio_windows.c")
     lib = ROOT / "build" / name
     lib.parent.mkdir(exist_ok=True)
-    headers = [ROOT / "native/audio_levels.h", *list((source / "include/spine").glob("*.h"))]
+    headers = [ROOT / "native/dance_tracks.h", ROOT / "native/audio_levels.h", *list((source / "include/spine").glob("*.h"))]
     if not lib.exists() or lib.stat().st_mtime < max(p.stat().st_mtime for p in inputs + headers):
         temporary = lib.with_name(f"{lib.name}.{os.getpid()}")
         flags = ["-static-libgcc", "-Wl,--export-all-symbols"] if windows else ["-fPIC"]
@@ -51,7 +51,7 @@ def load_library():
         ("model_prepare_atlas", None, [ptr, i]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
-        ("model_dance", None, [ptr, f, f, f, f]),
+        ("model_dance", f, [ptr, f, f, f, f, f, f, f, ct.POINTER(f)]),
         ("model_walk_phase", f, [ptr]),
         ("model_set_walk_phase", None, [ptr, f]),
         ("model_walk_speed", f, [ptr]),
@@ -121,12 +121,15 @@ class Rig:
         self.seated_height = self.seated_reach * self.scale / DENSITY
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None):
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands, grip)
+        lift = 0.
         if dance is not None:
-            self.api.model_dance(self.handle, *dance)
+            weights = (ct.c_float * 3)(*tracks) if tracks is not None else None
+            lift = self.api.model_dance(self.handle, *dance, weights) * self.scale/DENSITY
         self.draw()
+        return lift
 
     def walk_phase(self):
         return self.api.model_walk_phase(self.handle)

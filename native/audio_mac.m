@@ -8,7 +8,7 @@
 static AudioObjectID tap, device;
 static AudioDeviceIOProcID proc;
 static LevelMeter meter;
-static float ring[512][2];
+static float ring[512][MUSIC_FEATURES];
 static _Atomic unsigned head, tail;
 
 static OSStatus record(AudioObjectID id, const AudioTimeStamp *now, const AudioBufferList *input,
@@ -18,7 +18,7 @@ static OSStatus record(AudioObjectID id, const AudioTimeStamp *now, const AudioB
     AudioBuffer b = input->mBuffers[0];
     const float *pcm = b.mData;
     for (unsigned i=0; pcm && i<b.mDataByteSize/sizeof(float); ++i) {
-        float levels[2];
+        float levels[MUSIC_FEATURES];
         if (meter_sample(&meter, pcm[i], levels)) {
             unsigned h = atomic_load_explicit(&head, memory_order_relaxed);
             if (h-atomic_load_explicit(&tail, memory_order_acquire) < 512) {
@@ -78,7 +78,7 @@ int music_read(float *levels, int capacity) {
     unsigned t = atomic_load_explicit(&tail, memory_order_relaxed);
     unsigned n = atomic_load_explicit(&head, memory_order_acquire)-t;
     if (n > capacity) n = capacity;
-    for (unsigned i=0; i<n; ++i) memcpy(levels+2*i, ring[(t+i)%512], 2*sizeof(float));
+    for (unsigned i=0; i<n; ++i) memcpy(levels+MUSIC_FEATURES*i, ring[(t+i)%512], sizeof(ring[0]));
     atomic_store_explicit(&tail, t+n, memory_order_release);
     return (int)n;
 }

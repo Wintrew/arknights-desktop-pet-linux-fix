@@ -9,7 +9,7 @@ from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPaint
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
 from media_controls import MEDIA_LABELS, MediaButton, send_media
-from music import MusicInput, Rhythm
+from music import MusicInput, Rhythm, REFERENCE_MOVES, WEIGHTED_MOVES, choose_move
 from rig import CHEST, DENSITY, HAND, LEG, ROOT, Rig
 from roster import ROSTER
 
@@ -174,7 +174,11 @@ class Amiya(QWidget):
         self.dance_blend = self.dance_steps = self.dance_accent = 0.
         self.dance_phrase = None
         self.dance_target = 0.
+        self.move_start = 0.
         self.dance_beats = 0.
+        self.dance_choice = "自动编舞"
+        self.dance_move = "点步摆臂"
+        self.move_weights = [0.]*len(WEIGHTED_MOVES)
         self.bench = None
         self.join_after = 0.
         self.next_rest = time.monotonic()+random.uniform(120, 240)
@@ -629,7 +633,17 @@ class Amiya(QWidget):
                 state = self.music.state
                 recent = time.monotonic()-state.audible < 1.
                 label = f"约 {60/state.period:.0f} BPM" if recent and state.locked else ("正在听节拍" if recent else "等待系统播放音乐")
+                if recent:
+                    label += f" · {state.mood} · {state.section}"
                 menu.addAction(label).setEnabled(False)
+                moves = menu.addMenu("舞步")
+                group = QActionGroup(moves)
+                for name in ("自动编舞", *REFERENCE_MOVES, "应援跳", "交替挥手", "抒情摆手", "点步摆臂"):
+                    action = moves.addAction(name)
+                    group.addAction(action)
+                    action.setCheckable(True)
+                    action.setChecked(self.dance_choice == name)
+                    action.triggered.connect(lambda checked, move=name: setattr(self, "dance_choice", move))
         if self.desktop:
             self.desktop.actions(menu.addMenu("局域网穿屏"))
         roles = menu.addMenu("切换角色")
@@ -688,9 +702,12 @@ class Amiya(QWidget):
             self.interactionStarted.emit()
             self.rig.walk(False)
             self.mode = "dance"
-            self.dance_beats = state.beats(now) % 4
+            self.dance_beats = state.beats(now) % 1
+            self.move_start = 0.
+            self.dance_move = "点步摆臂"
             self.dance_blend = self.dance_steps = self.dance_accent = 0.
             self.dance_phrase = None
+            self.move_weights = [0.]*len(WEIGHTED_MOVES)
         self.dance_blend = clamp(self.dance_blend + (dt/.36 if playing else -dt/.40), 0., 1.)
         if not self.dance_blend:
             self.mode = "walk"
@@ -704,12 +721,23 @@ class Amiya(QWidget):
         phrase = math.floor(self.dance_beats/4.)
         if phrase != self.dance_phrase:
             self.dance_phrase = phrase
+            selected = choose_move(state, phrase) if self.dance_choice == "自动编舞" else self.dance_choice
+            finishing = self.dance_move in REFERENCE_MOVES and phrase*4-self.move_start < 8
+            if selected != self.dance_move and (self.dance_choice != "自动编舞" or not finishing):
+                self.dance_move = selected
+                if selected in REFERENCE_MOVES:
+                    self.move_start = phrase*4
             self.dance_target = 1. if state.locked and state.energy > .48 else 0.
         self.dance_steps += (float(state.locked and playing)-self.dance_steps)*(1.-math.exp(-4.*dt))
         self.dance_accent += (self.dance_target-self.dance_accent)*(1.-math.exp(-4.*dt))
-        pose = (self.dance_beats % 4, smooth(self.dance_blend), self.dance_steps, self.dance_accent)
-        self.rig.step(dt, self.side, 0., 0., face=self.face_override or 0, dance=pose)
-        self.root.setY(floor+self.ground_offset())
+        for i, name in enumerate(WEIGHTED_MOVES):
+            target = float(name == self.dance_move)
+            self.move_weights[i] += (target-self.move_weights[i])*(1.-math.exp(-6.*dt))
+        pose = ((self.dance_beats-self.move_start) % 8, smooth(self.dance_blend),
+                self.dance_steps, self.dance_accent, *self.move_weights[:3])
+        face = self.face_override if self.face_override is not None else (1 if state.mood in ("轻快", "激昂", "明朗") else 0)
+        lift = self.rig.step(dt, self.side, 0., 0., face=face, dance=pose, tracks=self.move_weights[3:])
+        self.root.setY(floor+self.ground_offset()-lift)
         self.redraw()
         return True
 

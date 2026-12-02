@@ -26,7 +26,7 @@ def main():
     dist = ROOT / "dist"
     folder = "ArknightsDesktopPet"
     with tempfile.TemporaryDirectory(dir=dist) as staging:
-        archive = shutil.make_archive(str(Path(staging) / "Arknights-Desktop-Pet-1.10.0-Windows-x64"),
+        archive = shutil.make_archive(str(Path(staging) / "Arknights-Desktop-Pet-1.11.0-Windows-x64"),
                                       "zip", dist, folder)
         with tempfile.TemporaryDirectory(prefix="桌宠测试 ") as unpack:
             with zipfile.ZipFile(archive) as package:
