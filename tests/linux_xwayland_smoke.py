@@ -46,7 +46,6 @@ def check(archive):
                 raise RuntimeError("Weston did not open its Wayland and X11 sockets")
 
             env.update(DISPLAY=":" + displays.pop().name[1:], WAYLAND_DISPLAY=socket)
-            subprocess.run(["xdotool", "mousemove", "0", "0"], env=env, check=True, timeout=10)
             app = subprocess.Popen([program], env=env, cwd=root)
             try:
                 # Finding the mapped window on Weston's own X server verifies
