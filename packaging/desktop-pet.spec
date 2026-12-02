@@ -33,7 +33,7 @@ files = COLLECT(exe, analysis.binaries, analysis.datas, name="ArknightsDesktopPe
 if not windows:
     app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
                  bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
-                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.13.0",
-                             "CFBundleVersion": "23", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
+                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.14.0",
+                             "CFBundleVersion": "24", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
                              "NSAudioCaptureUsageDescription": "开启随音乐起舞时，在本机分析系统音频的节拍和强弱，驱动桌宠跳舞。",
                              "NSLocalNetworkUsageDescription": "发现开启穿屏的桌宠，让角色在局域网电脑之间串门。"})

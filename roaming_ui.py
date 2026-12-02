@@ -5,6 +5,8 @@ from pathlib import Path
 from PySide6.QtGui import QCursor, QIcon
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox, QSystemTrayIcon
 
+from displays import display_distance, display_neighbor
+from duet import Duet
 from lan import Roaming, clean_name
 
 
@@ -19,6 +21,8 @@ class RoamingDesktop:
         name = clean_name(self.settings.value("lan/name", "")) or account or "桌宠主人"
         self.net = Roaming(name, home)
         self.guests = {}
+        self.duet = None
+        self.duet_traveller = None
         self.net.awayChanged.connect(self.away_changed)
         self.net.visitorArrived.connect(self.arrive)
         self.net.visitorLeft.connect(self.depart)
@@ -27,6 +31,7 @@ class RoamingDesktop:
                                                               **self.walk_pose(home, direction)))
         self.leaving = set()
         home.interactionStarted.connect(self.cancel_departure)
+        home.interactionStarted.connect(lambda: self.drop_duet(home))
         home.desktop = self
         icon = QIcon(str(Path(__file__).resolve().parent / "packaging" / "Amiya.ico"))
         self.tray = QSystemTrayIcon(icon, home)
@@ -66,6 +71,7 @@ class RoamingDesktop:
                 QMessageBox.warning(self.home, "无法开启局域网穿屏", str(err))
                 return
         else:
+            self.drop_duet(self.home)
             self.net.stop()
         self.settings.setValue("lan/enabled", bool(enabled))
 
@@ -92,8 +98,85 @@ class RoamingDesktop:
             return self.net.pending is not None
         return pet.visit_link.wait_for_handoff or time.monotonic() < getattr(pet, "wall_deadline", 0.)
 
+    def drop_duet(self, pet):
+        if self.duet and pet in (self.home, self.duet.guest):
+            self.duet = None
+        if pet in (self.home, self.duet_traveller):
+            self.duet_traveller = None
+
+    @staticmethod
+    def available_for_duet(pet):
+        return pet.mode in ("walk", "dance") and not pet.isHidden() and not pet.menu_open
+
+    def duet_tick(self, pet, dt, now, area):
+        home = self.home
+        source = home.music
+        if not self.guests or not source or source.stop_event.is_set():
+            self.drop_duet(home)
+            return False
+        state = source.state
+        if (now-state.audible >= .85 or self.net.active or self.net.pending
+                or not self.available_for_duet(home)):
+            self.drop_duet(home)
+            return False
+
+        if self.duet:
+            guest = self.duet.guest
+            if (not self.available_for_duet(guest) or guest.visit_link.wait_for_handoff
+                    or display_distance(guest.display, home.display) != 0
+                    or home.display != self.duet.screen or home.display.availableGeometry().getRect() != self.duet.area
+                    or self.duet.sizes != (home.size_percent, guest.size_percent)):
+                self.drop_duet(guest)
+        if not self.duet:
+            if self.select_duet_partner(pet, dt, area):
+                return True
+        if not self.duet or pet not in (home, self.duet.guest):
+            return False
+        self.duet.advance(pet, dt, now, area.bottom()-6, state)
+        return True
+
+    def select_duet_partner(self, pet, dt, area):
+        home = self.home
+        candidates = []
+        for link, guest in self.guests.items():
+            if link.wait_for_handoff or link.closed:
+                continue
+            en_route = guest is self.duet_traveller and guest.mode == "cross"
+            if not en_route and not self.available_for_duet(guest):
+                continue
+            hops = display_distance(guest.display, home.display)
+            if hops is not None:
+                # Prefer an available guest on this screen; retain an existing
+                # traveller rather than redirecting several passing visitors.
+                rank = (hops != 0, guest is not self.duet_traveller if hops else False, abs(hops),
+                        abs(guest.root.x()-home.root.x()))
+                candidates.append((rank, hops, guest))
+        self.duet_traveller = None
+        for _, hops, guest in sorted(candidates, key=lambda candidate: candidate[0]):
+            if not hops:
+                if guest.mode == "cross":
+                    continue
+                pair = Duet(home, guest, home.display.availableGeometry())
+                if pair.targets:
+                    self.duet = pair
+                    break
+            else:
+                self.duet_traveller = guest
+                if pet is not guest or guest.mode == "cross":
+                    break
+                direction = 1 if hops > 0 else -1
+                edge = area.right()+1 if direction > 0 else area.left()
+                guest.approach_dance(edge, dt, area.bottom()-6)
+                if (guest.mode == "walk" and direction*(edge-guest.root.x()) < guest.edge_span()
+                        and display_neighbor(guest.display, direction) is not None):
+                    guest.facing = direction
+                    guest.walk_across_displays(area, 0.)
+                return True
+        return False
+
     def away_changed(self, away):
         if away:
+            self.drop_duet(self.home)
             self.home.stop_music()
             if self.home.isVisible() and self.home.mode != "exit":
                 direction = self.net.active.offer["direction"]
@@ -118,6 +201,7 @@ class RoamingDesktop:
             self.net.guest_wall(link, direction, **self.walk_pose(guest, direction))
         guest.wallHit.connect(visit_wall)
         guest.sendHome.connect(link.close)
+        guest.interactionStarted.connect(lambda: self.drop_duet(guest))
         guest.enter_screen(data["direction"], **self.net.pose(data))
 
     def nearest_seat(self, pet, area):
@@ -143,6 +227,7 @@ class RoamingDesktop:
     def depart(self, link):
         guest = self.guests.pop(link, None)
         if guest:
+            self.drop_duet(guest)
             if (guest.mode == "walk" and guest.wall_attempt and self.net.identity
                     and guest.wall_attempt == guest.facing):
                 self.leaving.add(guest)
@@ -170,6 +255,7 @@ class RoamingDesktop:
         guest.deleteLater()
 
     def close(self):
+        self.drop_duet(self.home)
         self.home.stop_music()
         self.net.stop()
         for guest in self.leaving:

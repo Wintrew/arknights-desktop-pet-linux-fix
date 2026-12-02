@@ -4,15 +4,18 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QPoint, QRect, QSettings
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtWidgets import QApplication
 
 from lan import Roaming
+from music import Rhythm
 from pet import Amiya, display_neighbor
 from roaming_ui import RoamingDesktop
 
@@ -91,6 +94,51 @@ class RoamingTest(unittest.TestCase):
         self.assertIsNone(self.owner.net.active)
         self.assertFalse(self.host.guests)
         self.assertTrue(self.owner.home.isVisible())
+
+    def test_recall_a_dancing_visitor_over_the_visit_connection(self):
+        self.discover_mesh()
+        guest = self.visit()
+        guest.timer.stop()
+        self.finish_walk(guest)
+        home = self.host.home
+        # The receiver has two adjacent displays. The visitor arrived on the
+        # left while the local pet is dancing on the right.
+        displays = []
+        for x in (-800, 0):
+            display = Mock()
+            display.geometry.return_value = display.availableGeometry.return_value = QRect(x, 0, 800, 600)
+            display.virtualSiblings.return_value = displays
+            displays.append(display)
+        guest.display, home.display = displays
+        guest.root.setX(-230.)
+        home.root.setX(380.)
+        home.dance_choice = "交替提膝"
+        music = SimpleNamespace(stop_event=Event(), error="")
+        home.music = music
+        start = time.monotonic()
+        crossed = False
+        with patch("pet.QCursor.pos", return_value=QPoint(-10000, -10000)), \
+             patch("pet.time.monotonic") as clock:
+            for frame in range(1800):
+                now = start + frame/50
+                music.state = Rhythm(now, start, .5, True, .8, "激昂", "展开")
+                clock.return_value = now
+                home.tick()
+                guest.tick()
+                crossed |= guest.mode == "cross"
+                if home.mode == guest.mode == "dance" and guest.dance_move == "交替提膝":
+                    break
+            else:
+                self.fail("A network visitor did not join the host's dance")
+            self.assertAlmostEqual(home.dance_beats, guest.dance_beats, delta=.05)
+        self.assertTrue(crossed)
+        self.assertIs(guest.display, home.display)
+        self.assertIsNone(guest.music)
+        self.owner.net.recall()
+        self.until(lambda: not self.host.guests and self.owner.net.active is None)
+        self.assertTrue(self.owner.home.isVisible())
+        self.assertIs(home.music, music)
+        self.assertFalse(music.stop_event.is_set())
 
     def test_wall_rename_hop_and_tray_recall(self):
         self.discover_mesh()

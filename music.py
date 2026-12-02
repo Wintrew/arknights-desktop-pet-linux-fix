@@ -215,6 +215,7 @@ class MusicPhrases:
 
 REFERENCE_MOVES = ("点额抱心", "斜指侧点", "开掌敬礼")
 FOOTWORK_MOVES = ("并步横移", "交替提膝")
+EIGHT_BEAT_MOVES = (*REFERENCE_MOVES, *FOOTWORK_MOVES)
 WEIGHTED_MOVES = ("应援跳", "交替挥手", *REFERENCE_MOVES, "轻轻摇头", *FOOTWORK_MOVES)
 
 
@@ -240,6 +241,22 @@ def choose_move(state, phrase):
     else:
         sequence = ("点步摆臂", "交替挥手")
     return sequence[pair % len(sequence)]
+
+
+def schedule_move(state, phrase, requested, current, move_start, turn_start, playing=True):
+    """Choose the next phrase and its turn downbeat for one dancer or a pair."""
+    downbeat = 4*phrase
+    if requested != "自动编舞":
+        if requested == "乐句转身" and downbeat-turn_start >= 8:
+            turn_start = downbeat
+        return requested, turn_start
+    if current in EIGHT_BEAT_MOVES and downbeat-move_start < 8:
+        return current, turn_start
+    peak = (state.locked and not state.lyrical and state.section in ("高潮", "副歌候选")
+            and state.mood in ("激昂", "轻快", "明朗") and state.energy >= .58)
+    if playing and peak and downbeat >= 8 and downbeat-turn_start >= 24:
+        return "乐句转身", downbeat
+    return choose_move(state, phrase), turn_start
 
 
 class BeatEnvelope:
