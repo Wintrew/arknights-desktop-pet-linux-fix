@@ -28,7 +28,7 @@ class DanceTurnTest(unittest.TestCase):
                 try:
                     rig.walk(False)
                     rig.step(.5, 0, 0., 0.)
-                    pose = (0., 1., 1., .6, 0., 0., 0.)
+                    pose = (0., 1., 1., .6, 0., 0.)
                     def frame(turn):
                         rig.step(0., 0, 0., 0., face=DANCE_AUTO_FACE, dance=pose, turn=turn)
                         return bytes(rig.frame.constBits())
@@ -47,7 +47,7 @@ class DanceTurnTest(unittest.TestCase):
         rig.walk(False)
         rig.step(.5, 0, 0., 0.)
         def pose(beat):
-            height = rig.step(0., 0, 0., 0., dance=(beat, 1., 1., .7, 0., 0., 0.), quiet=1.)
+            height = rig.step(0., 0, 0., 0., dance=(beat, 1., 1., .7, 0., 0.), quiet=1.)
             return height, rig.palm(0), rig.palm(1), rig.support()[:2], bytes(rig.frame.constBits())
         first, other = pose(1.), pose(3.)
         self.assertEqual(first[:3], other[:3])

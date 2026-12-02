@@ -1,30 +1,35 @@
 import ctypes as ct
 import sys
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QProcess
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QProcess
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QAbstractButton
 
 MEDIA_LABELS = ("上一首", "播放 / 暂停", "下一首")
+MEDIA_BUTTON_SIZE = 44
 
 
 class MediaButton(QAbstractButton):
     def __init__(self, index, parent):
         super().__init__(parent)
         self.index = index
+        self.pop_progress = 0.
         self.setAccessibleName(MEDIA_LABELS[index])
         self.setToolTip(MEDIA_LABELS[index])
         self.setFocusPolicy(Qt.NoFocus)
         self.setCursor(Qt.PointingHandCursor)
         self.hide()
 
-    def hitButton(self, pos):
-        delta = QPointF(pos) - QRectF(self.rect()).center()
-        return QPointF.dotProduct(delta, delta) <= (.46*self.width())**2
-
     def paintEvent(self, event):
         painter = QPainter(self)
+        # Per-pixel desktop windows need alpha even in the clickable padding.
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 2))
         painter.setRenderHint(QPainter.Antialiasing)
+        t = self.pop_progress
+        u = t - 1.
+        size = max(1, round(38*(1. + 2.5*u**3 + 1.5*u**2)))
+        offset = (self.width()-size)//2
+        painter.setViewport(QRect(offset, offset+round(6*(1.-t)**2), size, size))
         painter.setWindow(0, 0, 40, 40)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(0, 0, 0, 70))
@@ -44,9 +49,7 @@ class MediaButton(QAbstractButton):
                 painter.scale(-1, 1)
             painter.drawPolygon(QPolygonF([QPointF(13, 13), QPointF(13, 26), QPointF(23, 19.5)]))
             painter.drawRoundedRect(QRectF(24, 13, 3, 13), .6, .6)
-        painter.resetTransform()
         if self.underMouse():
-            painter.setWindow(0, 0, 40, 40)
             painter.setBrush(QColor("#ff871f"))
             painter.drawPolygon(QPolygonF([QPointF(33, 1), QPointF(37, 5), QPointF(33, 9), QPointF(29, 5)]))
         painter.end()

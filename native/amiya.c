@@ -38,7 +38,7 @@ typedef struct {
     spAnimation *walk, *idle, *sit;
     int resting, raiseDanceArm, danceArmInFront;
     DanceStyle dance;
-    float danceUnit, danceCenter, danceFloor[2], idleSoleX[2], danceSmile, danceBlink;
+    float danceUnit, danceCenter, danceFloor[2], idleSoleX[2], danceSmile;
     spSlot **danceProps;
     int weaponCount, propCount;
     int danceRightFoot, autoDanceFace, clipboardBehindHead;
@@ -578,7 +578,7 @@ static void expression_vertices(float *v, int n, int part, const Model *m, const
     float smile = m->danceSmile;
     if (!face || !part || !n) return;
     if (part == EYE_LEFT || part == EYE_RIGHT) {
-        float scale = face == DANCE_AUTO_FACE ? (1.f-.54f*smile)*(1.f-.92f*m->danceBlink)
+        float scale = face == DANCE_AUTO_FACE ? (1.f-.54f*smile)
                                                : face == 3 ? .075f : face == 2 ? 1.13f : .84f;
         for (int j = 0; j < n; j += 2) {
             float y = v[j]*eyes->upX + v[j+1]*eyes->upY;
@@ -725,7 +725,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     for (int j=0; j<m->weaponCount; ++j) spSlot_setAttachment(m->danceProps[j], NULL);
     spSkeleton_updateWorldTransform(m->s);
     m->autoDanceFace = face == DANCE_AUTO_FACE;
-    m->danceSmile = m->danceBlink = 0.f;
+    m->danceSmile = 0.f;
     m->face = m->autoDanceFace ? 0 : face;
     m->danceArmInFront = 0;
     m->clipboardBehindHead = 0;
@@ -839,7 +839,7 @@ static void cheer_arm(Model *m, int i, int rear, float extend,
 }
 
 float model_dance(Model *m, float beats, float blend, float steps, float accent,
-                  float cheer, float waveArms, float lyrical, const float *tracks, float turn, float quiet) {
+                  float cheer, float waveArms, const float *tracks, float turn, float quiet) {
     if (blend <= 0.f) return 0.f;
     if (cheer > .12f || turn > .01f)
         for (int j=m->weaponCount; j<m->propCount; ++j) spSlot_setAttachment(m->danceProps[j], NULL);
@@ -886,31 +886,24 @@ float model_dance(Model *m, float beats, float blend, float steps, float accent,
         float phrase = fmodf(beats, 8.f);
         float heart = tracks ? tracks[0]*.65f*ramp((phrase-6.30f)/.65f)*(1.f-ramp((phrase-7.45f)/.55f)) : 0.f;
         m->danceSmile = fminf(1.f, (arc*cheer + hop/29.f + heart)*blend*style.smile);
-        m->danceBlink = lyrical*blend*ramp((phrase-3.55f)/.16f)*(1.f-ramp((phrase-3.72f)/.22f));
-        if (m->variant && (m->danceSmile > .001f || m->danceBlink > .001f)) m->face = DANCE_AUTO_FACE;
+        if (m->variant && m->danceSmile > .001f) m->face = DANCE_AUTO_FACE;
         if (m->smileMouth && m->danceSmile > .3f) spSlot_setAttachment(m->smileSlot, m->smileMouth);
         if (!m->variant && m->danceSmile > .18f) {
             m->face = m->danceSmile > .92f ? 6 : 4;
             pose_face(m, m->face);
         }
-        if (!m->variant && m->danceBlink > .5f) spSkeleton_setAttachment(m->s, "F_Eye", "F_Eye_3");
     }
-    steps *= 1.f-lyrical;
 
     float swing = sinf(beats * 3.14159265f);
     float pulse = .5f + .5f*cosf(beats * 6.2831853f);
-    // Lyrical weight travels from one planted boot to the other over four
-    // beats. The shoulder follows the pelvis, then the wrist completes its arc.
-    float phrase = beats*.78539816f;
-    float carry = sinf(phrase), shoulder = sinf(phrase-.26f), wrist = sinf(phrase-.62f);
-    float breath = .5f-.5f*cosf(2.f*phrase);
-    float rhythmic = fmaxf(0.f,1.f-trackWeight-lyrical);
-    float sway = (5.f+8.f*steps)*swing*(rhythmic-cheer)+8.f*extend*cheer+shift + 8.f*carry*lyrical;
-    float sink = (3.f+4.f*steps)*pulse*rhythmic+20.f*crouch-8.f*push*cheer+dip + (1.f+2.f*breath)*lyrical;
+    float rhythmic = fmaxf(0.f,1.f-trackWeight);
+    float sway = (5.f+8.f*steps)*swing*(rhythmic-cheer)+8.f*extend*cheer+shift;
+    float sink = (3.f+4.f*steps)*pulse*rhythmic+20.f*crouch-8.f*push*cheer+dip;
     offset_world(m->waist, sway*blend*unit*style.sway, -sink*blend*unit*style.dip);
-    bend_joint(m->chest, ((3.f+5.f*accent)*swing*rhythmic-9.f*extend*cheer+lean+2.8f*shoulder*lyrical)*blend);
+    bend_joint(m->chest, ((3.f+5.f*accent)*swing*rhythmic-9.f*extend*cheer+lean)*blend);
+    float phrase = beats*.78539816f;
     float nod = 5.f*sinf(2.f*phrase) + .85f*sinf(4.f*phrase-.25f);
-    bend_joint(m->head, ((-2.f*swing+3.f*pulse)*rhythmic+.36f*lean+(.6f*breath-.9f*wrist)*lyrical)*blend +
+    bend_joint(m->head, ((-2.f*swing+3.f*pulse)*rhythmic+.36f*lean)*blend +
                         nod*quiet*groundBlend);
     spSkeleton_updateWorldTransform(m->s);
     for (int j=0; j<m->s->ikConstraintsCount; ++j) {
@@ -929,13 +922,13 @@ float model_dance(Model *m, float beats, float blend, float steps, float accent,
         float wave = heading ? -swing : swing;
         float armX=side*(.42f+.48f*accent), armY=-.9f+accent*(.85f+.65f*wave);
         float handX=side*(.22f+.6f*wave), handY=-.45f+.65f*steps+.85f*accent;
-        float base=1.f-cheer-waveArms-lyrical-trackWeight;
+        float base=1.f-cheer-waveArms-trackWeight;
         float cheerUpperX=0.f, cheerUpperY=0.f, cheerForeX=0.f, cheerForeY=0.f;
         if (cheer > .0001f) cheer_arm(m,i,heading,extend,&cheerUpperX,&cheerUpperY,&cheerForeX,&cheerForeY);
-        armX=base*armX + cheer*cheerUpperX + waveArms*side*.85f + lyrical*(.78f*side+.12f*shoulder);
-        armY=base*armY + cheer*cheerUpperY + waveArms*(.35f+.76f*wave) + lyrical*(-.34f+.24f*side*shoulder);
-        handX=base*handX + cheer*cheerForeX + waveArms*side*(.22f-.50f*wave) + lyrical*(.62f*side+.26f*wrist);
-        handY=base*handY + cheer*cheerForeY + waveArms*1.2f + lyrical*(.18f+.40f*side*wrist);
+        armX=base*armX + cheer*cheerUpperX + waveArms*side*.85f;
+        armY=base*armY + cheer*cheerUpperY + waveArms*(.35f+.76f*wave);
+        handX=base*handX + cheer*cheerForeX + waveArms*side*(.22f-.50f*wave);
+        handY=base*handY + cheer*cheerForeY + waveArms*1.2f;
         float angle=side*style.armOpen*(1.f-cheer)*.017453293f;
         float dx=armX+side*upperX[heading], dy=armY+upperY[heading];
         // Draw the elbows toward the ribs before pivoting on the support toe.
@@ -969,7 +962,7 @@ float model_dance(Model *m, float beats, float blend, float steps, float accent,
         dy += (m->danceFloor[i]-soleY-dy)*quiet;
         solve_ankle(m,i,ankle->worldX+dx,ankle->worldY+dy,toeAngle*(1.f-quiet),groundBlend);
     }
-    float skip = style.bounce*(1.f-pulse)*steps*fmaxf(0.f,1.f-cheer-trackWeight-lyrical);
+    float skip = style.bounce*(1.f-pulse)*steps*fmaxf(0.f,1.f-cheer-trackWeight);
     return ((40.f*arc*cheer+hop)*style.jump+skip)*unit*blend;
 }
 

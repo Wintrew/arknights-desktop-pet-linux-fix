@@ -178,17 +178,15 @@ class MusicPhrases:
 
 
 REFERENCE_MOVES = ("点额抱心", "斜指侧点", "开掌敬礼")
-WEIGHTED_MOVES = ("应援跳", "交替挥手", "抒情摆手", *REFERENCE_MOVES, "轻轻摇头")
+WEIGHTED_MOVES = ("应援跳", "交替挥手", *REFERENCE_MOVES, "轻轻摇头")
 
 
 def choose_move(state, phrase):
-    if state.calm:
+    if state.calm or state.section in ("引入", "回落") or not state.locked:
         return "轻轻摇头"
-    if state.section in ("引入", "回落") or not state.locked:
-        return "抒情摆手"
     pair = phrase//2
     if state.lyrical:
-        sequence = ("抒情摆手", "点额抱心")
+        sequence = ("轻轻摇头", "点额抱心")
     elif state.section in ("副歌候选", "高潮"):
         sequence = ("斜指侧点", "应援跳", "开掌敬礼", "交替挥手")
     elif state.section in ("渐强", "变奏候选"):
@@ -198,7 +196,7 @@ def choose_move(state, phrase):
     elif state.mood in ("轻快", "明朗"):
         sequence = ("点额抱心", "点步摆臂", "开掌敬礼")
     elif state.mood in ("舒缓", "低回"):
-        sequence = ("抒情摆手", "点额抱心")
+        sequence = ("轻轻摇头", "点额抱心")
     else:
         sequence = ("点步摆臂", "交替挥手")
     return sequence[pair % len(sequence)]

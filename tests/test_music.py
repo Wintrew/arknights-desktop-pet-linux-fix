@@ -96,7 +96,7 @@ class MusicTest(unittest.TestCase):
                     heights = []
                     for i in range(33):
                         beat = i/8
-                        heights.append(rig.step(.05, 0, 0., 0., dance=(beat, 1., 1., .8, 1., 0., 0.)))
+                        heights.append(rig.step(.05, 0, 0., 0., dance=(beat, 1., 1., .8, 1., 0.)))
                         collar = rig.grip_point(CHEST, 0)
                         back, front = sorted((rig.palm(0)-collar, rig.palm(1)-collar), key=lambda p: p.x())
                         self.assertGreater(front.x(), 32.)
@@ -115,7 +115,7 @@ class MusicTest(unittest.TestCase):
         self.addCleanup(rig.close)
         rig.walk(False)
         def frame(beat, weights):
-            return rig.step(.02, 0, 0., 0., dance=(beat, 1., 1., .6, 0., 0., 0.), tracks=weights)
+            return rig.step(.02, 0, 0., 0., dance=(beat, 1., 1., .6, 0., 0.), tracks=weights)
 
         frame(1., (0, 1, 0))
         left, right = rig.support()[:2]
@@ -141,7 +141,7 @@ class MusicTest(unittest.TestCase):
                     rig.step(.4, 0, 0., 0.)
                     def render(beat, face):
                         height = rig.step(0., 0, 0., 0., face=face,
-                                          dance=(beat, 1., 1., .8, 1., 0., 0.))
+                                          dance=(beat, 1., 1., .8, 1., 0.))
                         return height, bytes(rig.frame.constBits())
 
                     height, auto = render(1., DANCE_AUTO_FACE)
@@ -190,7 +190,7 @@ class MusicTest(unittest.TestCase):
             self.assertTrue(pet.dance_tick(.02, now, floor))
             if i in (10, 150):
                 self.assertEqual(pet.dance_move, "斜指侧点")
-        self.assertEqual(pet.dance_move, "抒情摆手")
+        self.assertEqual(pet.dance_move, "轻轻摇头")
 
     def test_supporting_boot_stays_planted(self):
         from rig import Rig
@@ -205,7 +205,7 @@ class MusicTest(unittest.TestCase):
                     for beat in (0, 1):
                         positions = []
                         for i in range(1, 20):
-                            rig.step(.025, 0, 0., 0., dance=(beat+i/20, 1., 1., 1., 0., 0., 0.))
+                            rig.step(.025, 0, 0., 0., dance=(beat+i/20, 1., 1., 1., 0., 0.))
                             positions.append(rig.support()[:2])
                         travel = [max(foot)-min(foot) for foot in zip(*positions)]
                         self.assertLess(min(travel), .5)

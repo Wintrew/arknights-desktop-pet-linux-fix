@@ -8,7 +8,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
-from media_controls import MEDIA_LABELS, MediaButton, send_media
+from media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
 from music import MusicInput, Rhythm, REFERENCE_MOVES, WEIGHTED_MOVES, choose_move
 from rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
 from roster import ROSTER
@@ -197,6 +197,7 @@ class Amiya(QWidget):
             self.size_percent = size
         self.rig = Rig(role, factor=self.size_percent/100)
         self.hover_area = QRegion()
+        self.media_hover_bridge = QRect()
         self.leave_time = 0.
         self.menu_open = False
         self.hover_time = self.hands = 0.
@@ -423,13 +424,15 @@ class Amiya(QWidget):
         self.body_region = QRegion(QBitmap.fromImage(mask)) | handles
         if refresh_hover_area and self.mode == "hover":
             self.hover_area = self.body_region
+        area = self.display.availableGeometry().translated(-self.pos()).intersected(self.rect())
+        media_region = self.layout_media(area)
         if self.owner:
-            area = self.display.availableGeometry().translated(-self.pos())
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
             cx = clamp(self.origin.x(), area.left()+width/2, area.right()-width/2)
-            top = max(1, area.top()+1, self.body_region.boundingRect().top()-25)
+            anchor = self.media_hover_bridge.top() if not self.media_hover_bridge.isEmpty() else self.body_region.boundingRect().top()
+            top = max(1, area.top()+1, anchor-25)
             self.name_rect = QRect(round(cx-width/2), top, width, 22)
-        self.input_region = self.body_region | QRegion(self.name_rect) | self.layout_media()
+        self.input_region = self.body_region | QRegion(self.name_rect) | media_region
         # Layered Windows windows and transparent Cocoa windows use per-pixel
         # alpha. A native 1-bit window mask would also clip visible pixels.
         if sys.platform not in ("darwin", "win32"):
@@ -441,29 +444,37 @@ class Amiya(QWidget):
         if message:
             QToolTip.showText(QCursor.pos(), message, self.buttons[index])
 
-    def layout_media(self):
+    def layout_media(self, area):
         region = QRegion()
-        # All three controls stay within the available screen, even near a corner.
-        area = self.display.availableGeometry().translated(-self.pos())
-        cx = clamp(self.origin.x(), area.left()+65, area.right()-65)
+        self.media_hover_bridge = QRect()
+        if self.mode != "hover" or self.menu_open:
+            for button in self.buttons:
+                button.hide()
+            return region
+        # Anchor to the head as it was on hover entry. Moving ears and raised
+        # hands then cannot shift the controls while the pointer approaches.
+        body = self.hover_area.boundingRect()
+        size = MEDIA_BUTTON_SIZE
+        width = size*len(self.buttons)
+        left = round(clamp(self.origin.x()-width/2, area.left(), area.right()+1-width))
+        crown = body.top()+.10*body.height()-4
+        top = round(clamp(crown-size/2, area.top()+(26 if self.owner else 0), area.bottom()+1-size))
+        # This corridor only keeps the row open. Desktop clicks between the
+        # character and the buttons still pass through transparent pixels.
+        bridge_bottom = max(top+size, body.top()+round(body.height()*.48))
+        self.media_hover_bridge = QRect(left, top, width, bridge_bottom-top)
         for i, button in enumerate(self.buttons):
             t = clamp((self.hover_time - .28 - .075*i)/.19, 0., 1.)
-            if self.mode != "hover" or self.menu_open or t == 0.:
+            if t == 0.:
                 button.hide()
                 continue
-            # Fast rise, slight overshoot, then settle into the row.
-            u = t - 1.
-            pop = 1. + 2.5*u**3 + 1.5*u**2
-            size = max(1, round(38*pop))
-            cy = max(22., self.hover_area.boundingRect().top() - 22., area.top()+22.)
-            if self.owner:
-                cy = max(22., area.top()+22., self.name_rect.top()-22.)
-            rect = QRect(0, 0, size, size)
-            rect.moveCenter(QPointF(cx + (i-1)*43, cy + 12*(1.-t)**2).toPoint())
+            rect = QRect(left+i*size, top, size, size)
             button.setGeometry(rect)
-            button.setEnabled(t >= .45)
+            if button.pop_progress != t:
+                button.pop_progress = t
+                button.update()
             button.show()
-            region |= QRegion(rect, QRegion.Ellipse)
+            region |= QRegion(rect)
         return region
 
     def paintEvent(self, event):
@@ -586,7 +597,8 @@ class Amiya(QWidget):
             self.hover_area = self.body_region
             self.hover_time = 0.
             self.leave_time = 0.
-        if over_body or self.hover_area.contains(local) or self.menu_open or any(b.isDown() for b in self.buttons):
+        if (over_body or self.hover_area.contains(local) or self.media_hover_bridge.contains(local)
+                or self.menu_open or any(b.isDown() for b in self.buttons)):
             self.leave_time = 0.
             if not self.menu_open:
                 self.hover_time = min(1.2, self.hover_time + dt)
@@ -635,7 +647,7 @@ class Amiya(QWidget):
                 menu.addAction(label).setEnabled(False)
                 moves = menu.addMenu("舞步")
                 group = QActionGroup(moves)
-                for name in ("自动编舞", *REFERENCE_MOVES, "应援跳", "交替挥手", "抒情摆手", "轻轻摇头", "点步摆臂", "乐句转身"):
+                for name in ("自动编舞", *REFERENCE_MOVES, "应援跳", "交替挥手", "轻轻摇头", "点步摆臂", "乐句转身"):
                     action = moves.addAction(name)
                     group.addAction(action)
                     action.setCheckable(True)
@@ -742,14 +754,15 @@ class Amiya(QWidget):
         for i, name in enumerate(WEIGHTED_MOVES):
             target = float(name == self.dance_move)
             self.move_weights[i] += (target-self.move_weights[i])*(1.-math.exp(-6.*dt))
+        cheer, wave, *tracks, quiet = self.move_weights
         pose = ((self.dance_beats-self.move_start) % 8, smooth(self.dance_blend),
-                self.dance_steps, self.dance_accent, *self.move_weights[:3])
+                self.dance_steps, self.dance_accent, cheer, wave)
         face = self.face_override if self.face_override is not None else DANCE_AUTO_FACE
         # Finish the weight transfer and unwind to the same facing before
         # the next phrase. A hand-picked dance never acquires surprise turns.
         turn = (self.dance_beats-self.turn_start)/2.5
-        lift = self.rig.step(dt, self.side, 0., 0., face=face, dance=pose, tracks=self.move_weights[3:6],
-                             turn=turn if 0. < turn < 1. else None, quiet=self.move_weights[6])
+        lift = self.rig.step(dt, self.side, 0., 0., face=face, dance=pose, tracks=tracks,
+                             turn=turn if 0. < turn < 1. else None, quiet=quiet)
         self.root.setY(floor+self.ground_offset()-lift)
         self.redraw()
         return True
@@ -1228,10 +1241,10 @@ if __name__ == "__main__":
                         if not any(model.frame.constBits()[3::4]):
                             raise RuntimeError(f"{role} 渲染为空")
                 apex = model.step(.3, 0, 0., 0., face=DANCE_AUTO_FACE,
-                                  dance=(6., 1., 1., .7, 0., 0., 0.), tracks=(0., 0., 1.))
+                                  dance=(6., 1., 1., .7, 0., 0.), tracks=(0., 0., 1.))
                 if apex <= 0 or not any(model.frame.constBits()[3::4]):
                     raise RuntimeError(f"{role} 起跳渲染失败")
-                model.step(.05, 0, 0., 0., dance=(1., 1., 1., .7, 0., 0., 0.), turn=.5)
+                model.step(.05, 0, 0., 0., dance=(1., 1., 1., .7, 0., 0.), turn=.5)
                 if not model.turn_view.back.available:
                     raise RuntimeError(f"{role} 背面资源缺失")
             finally:

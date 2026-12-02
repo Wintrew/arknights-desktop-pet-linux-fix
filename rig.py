@@ -53,7 +53,7 @@ def load_library():
         ("model_prepare_atlas", None, [ptr, i]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
-        ("model_dance", f, [ptr, f, f, f, f, f, f, f, ct.POINTER(f), f, f]),
+        ("model_dance", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f]),
         ("model_dance_style", None, [ptr, ct.POINTER(f), f]),
         ("model_walk_phase", f, [ptr]),
         ("model_set_walk_phase", None, [ptr, f]),
