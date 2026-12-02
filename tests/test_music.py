@@ -12,6 +12,18 @@ from pet import Amiya
 
 
 class MusicTest(unittest.TestCase):
+    def test_automatic_footwork_follows_the_section_and_leaves_quiet_passages_still(self):
+        def moves(**section):
+            state = Rhythm(locked=True, energy=.8, **section)
+            return {choose_move(state, phrase) for phrase in range(12)}
+
+        for section in ("展开", "渐强", "高潮"):
+            self.assertTrue({"并步横移", "交替提膝"} <= moves(mood="轻快", section=section))
+        self.assertIn("并步横移", moves(mood="明朗", section="展开", lyrical=True))
+        for section in ("引入", "回落"):
+            self.assertEqual(moves(mood="轻快", section=section), {"轻轻摇头"})
+        self.assertEqual(moves(mood="舒缓", section="展开", calm=True), {"轻轻摇头"})
+
     def test_slow_dance_beat_subdivides_at_eighty_bpm(self):
         for raw, expected in ((60, 120), (70, 140), (79.99, 159.98), (80, 80), (81, 81)):
             with self.subTest(raw=raw):

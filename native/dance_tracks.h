@@ -3,6 +3,42 @@
 
 #include <math.h>
 
+/* Travel is in the standard model's coordinates. Both the screen position
+   and the planted soles use this same trajectory. */
+static float travel_offset(float beats) {
+    return 32.f*(1.f-cosf(beats*.7853981634f));
+}
+
+typedef struct {
+    float travelX[2], travelLift[2], kneeLift[2];
+} DanceFeet;
+
+static DanceFeet sample_feet(float beats) {
+    float phase = fmodf(beats, 8.f);
+    if (phase < 0.f) phase += 8.f;
+    int beat = (int)phase;
+    int pair = beat/2;
+    int direction = pair < 2 ? 1 : -1;
+    float begin = 32.f*(pair < 2 ? pair : 4-pair);
+    float u = fminf(1.f,fmaxf(0.f,(phase-beat-.06f)/.84f));
+    float progress = u*u*(3.f-2.f*u);
+    float arc = sinf(3.14159265f*u);
+    arc *= arc;
+    float root = travel_offset(phase);
+    DanceFeet feet = {0};
+    for (int side=0; side<2; ++side) {
+        /* Side zero is the foot on model +X. Lead out, bring the other foot
+           alongside, then change the lead foot when travelling back. */
+        int lead = side == (direction < 0);
+        int swing = (beat%2 == 0) == lead;
+        float fraction = swing ? progress : (lead ? 1.f : 0.f);
+        feet.travelX[side] = begin + direction*32.f*fraction - root;
+        feet.travelLift[side] = swing ? arc : 0.f;
+        feet.kneeLift[side] = side == beat%2 ? arc : 0.f;
+    }
+    return feet;
+}
+
 typedef struct {
     float upper[2], fore[2], sway, dip, lean, foot, hop;
 } DanceTrackPose;

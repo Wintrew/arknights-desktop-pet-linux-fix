@@ -9,7 +9,7 @@ from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPaint
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
 from media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
-from music import MusicInput, Rhythm, REFERENCE_MOVES, WEIGHTED_MOVES, choose_move
+from music import FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, WEIGHTED_MOVES, choose_move
 from rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
 from roster import ROSTER
 
@@ -175,6 +175,7 @@ class Amiya(QWidget):
         self.dance_phrase = None
         self.dance_target = 0.
         self.move_start = 0.
+        self.footwork_phase = 0.
         self.turn_start = -math.inf
         self.dance_beats = 0.
         self.dance_choice = "自动编舞"
@@ -647,7 +648,7 @@ class Amiya(QWidget):
                 menu.addAction(label).setEnabled(False)
                 moves = menu.addMenu("舞步")
                 group = QActionGroup(moves)
-                for name in ("自动编舞", *REFERENCE_MOVES, "应援跳", "交替挥手", "轻轻摇头", "点步摆臂", "乐句转身"):
+                for name in ("自动编舞", *REFERENCE_MOVES, *FOOTWORK_MOVES, "应援跳", "交替挥手", "轻轻摇头", "点步摆臂", "乐句转身"):
                     action = moves.addAction(name)
                     group.addAction(action)
                     action.setCheckable(True)
@@ -700,6 +701,32 @@ class Amiya(QWidget):
         self.music = MusicInput(self.rig.api)
         self.music.thread.start()
 
+    def dance_travel_bounds(self, reach):
+        area = self.display.availableGeometry()
+        margin = min(self.edge_span(), area.width()*.5)
+        # Reserve room for the silhouette without moving a dancer that
+        # started inside the margin. Keep the entire routine near its start.
+        home = self.dance_home_x
+        left = max(home-reach, min(home, area.left()+margin))
+        right = min(home+reach, max(home, area.right()+1-margin))
+        return left, right
+
+    def advance_dance_travel(self, previous, beat, weight, blend):
+        if weight < .0001:
+            return 0.
+        start = self.rig.dance_travel(previous % 8.)
+        delta = self.rig.dance_travel(beat)-start
+        reach = self.rig.dance_travel(4.)
+        left, right = self.dance_travel_bounds(reach)
+        available = right-self.root.x() if delta*self.facing >= 0. else self.root.x()-left
+        remaining = reach-start if delta >= 0. else start
+        if remaining > .0001:
+            weight *= clamp(available/remaining, 0., 1.)
+        # Integrate only the moving step. Fading its weight, changing size or
+        # resetting a phrase mid-dance therefore cannot spring back to home.
+        self.root.setX(self.root.x()+self.facing*delta*weight*blend)
+        return weight
+
     def dance_tick(self, dt, now, floor):
         if self.music is None and self.mode != "dance":
             return False
@@ -713,6 +740,8 @@ class Amiya(QWidget):
             self.mode = "dance"
             self.dance_beats = state.beats(now) % 1
             self.move_start = 0.
+            self.footwork_phase = 0.
+            self.dance_home_x = self.root.x()
             self.turn_start = -math.inf
             self.dance_move = "点步摆臂"
             self.dance_blend = self.dance_steps = self.dance_accent = 0.
@@ -725,6 +754,7 @@ class Amiya(QWidget):
             self.rig.walk(True)
             return False
         # Ease into the predicted phase instead of snapping the limbs when tempo locks.
+        previous = self.dance_beats
         self.dance_beats += dt/state.period
         if playing and state.locked:
             error = math.remainder(state.beats(now)-self.dance_beats, 1.)
@@ -735,7 +765,7 @@ class Amiya(QWidget):
             auto = self.dance_choice == "自动编舞"
             beat = phrase*4
             selected = choose_move(state, phrase) if auto else self.dance_choice
-            finishing = self.dance_move in REFERENCE_MOVES and beat-self.move_start < 8
+            finishing = self.dance_move in (*REFERENCE_MOVES, *FOOTWORK_MOVES) and beat-self.move_start < 8
             peak = (state.locked and not state.lyrical and state.section in ("高潮", "副歌候选") and
                     state.mood in ("激昂", "轻快", "明朗") and state.energy >= .58)
             if auto and playing and peak and not finishing and beat >= 8 and beat-self.turn_start >= 24:
@@ -744,8 +774,16 @@ class Amiya(QWidget):
                 self.turn_start = beat
             if selected != self.dance_move and (not auto or not finishing):
                 self.dance_move = selected
-                if selected in REFERENCE_MOVES:
+                if selected in (*REFERENCE_MOVES, *FOOTWORK_MOVES):
                     self.move_start = phrase*4
+                    self.footwork_phase = 0.
+                    if selected == "并步横移":
+                        reach = self.rig.dance_travel(4.)
+                        left, right = self.dance_travel_bounds(reach)
+                        ahead = right-self.root.x() if self.facing > 0 else self.root.x()-left
+                        behind = self.root.x()-left if self.facing > 0 else right-self.root.x()
+                        if ahead < reach-.01 and behind > ahead:
+                            self.footwork_phase = 4.
             self.dance_target = float(state.locked and state.energy > .48)
             if auto and (state.lyrical or state.calm):
                 self.dance_target *= .25
@@ -754,15 +792,17 @@ class Amiya(QWidget):
         for i, name in enumerate(WEIGHTED_MOVES):
             target = float(name == self.dance_move)
             self.move_weights[i] += (target-self.move_weights[i])*(1.-math.exp(-6.*dt))
-        cheer, wave, *tracks, quiet = self.move_weights
-        pose = ((self.dance_beats-self.move_start) % 8, smooth(self.dance_blend),
+        cheer, wave, *tracks, quiet, travel, knee = self.move_weights
+        start = self.move_start-self.footwork_phase
+        pose = ((self.dance_beats-start) % 8, smooth(self.dance_blend),
                 self.dance_steps, self.dance_accent, cheer, wave)
         face = self.face_override if self.face_override is not None else DANCE_AUTO_FACE
         # Finish the weight transfer and unwind to the same facing before
         # the next phrase. A hand-picked dance never acquires surprise turns.
         turn = (self.dance_beats-self.turn_start)/2.5
+        travel = self.advance_dance_travel(previous-start, pose[0], travel, pose[1]*(1.-quiet))
         lift = self.rig.step(dt, self.side, 0., 0., face=face, dance=pose, tracks=tracks,
-                             turn=turn if 0. < turn < 1. else None, quiet=quiet)
+                             turn=turn if 0. < turn < 1. else None, quiet=quiet, footwork=(travel, knee))
         self.root.setY(floor+self.ground_offset()-lift)
         self.redraw()
         return True
@@ -1112,6 +1152,8 @@ class Amiya(QWidget):
                 self.display = replacement
                 area = replacement.availableGeometry()
                 self.root.setX(area.center().x())
+                if self.mode == "dance":
+                    self.dance_home_x = self.root.x()
                 self.root.setY(area.bottom()-6)
 
     def walk_across_displays(self, area, stride):
@@ -1247,6 +1289,11 @@ if __name__ == "__main__":
                 model.step(.05, 0, 0., 0., dance=(1., 1., 1., .7, 0., 0.), turn=.5)
                 if not model.turn_view.back.available:
                     raise RuntimeError(f"{role} 背面资源缺失")
+                for i, step in enumerate(FOOTWORK_MOVES):
+                    model.step(.05, 0, 0., 0., dance=(.5, 1., 1., .7, 0., 0.),
+                               footwork=(float(i == 0), float(i == 1)))
+                    if model.dance_travel(4.) <= 0. or not any(model.frame.constBits()[3::4]):
+                        raise RuntimeError(f"{role}的{step}渲染失败")
             finally:
                 model.close()
         sys.exit(0)
