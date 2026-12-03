@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QDrag, QDropEvent, QRegion
+from PySide6.QtGui import QDrag, QDropEvent, QFontMetrics, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from file_widgets import DevicePicker, DiscardCorner, FILE_SHELF_MIME, FileShelf, ReceiveOffer, portrait
+from file_widgets import DevicePicker, DiscardCorner, FILE_SHELF_MIME, FileShelf, ReceiveOffer, font_px, portrait
 from roster import ROSTER
 
 
@@ -50,7 +50,7 @@ class FileWidgetTest(unittest.TestCase):
         with TemporaryDirectory() as d:
             files = [Path(d) / s for s in ("作品一.txt", "海报.png")]
             for path in files:
-                path.write_text(path.name)
+                path.write_text(path.name, encoding="utf-8")
             shelf.set_content(files, "发送给小北")
             results = []
             shelf.exported.connect(lambda: results.append("exported"))
@@ -79,7 +79,7 @@ class FileWidgetTest(unittest.TestCase):
 
                 with patch.object(QDrag, "exec", native_drag):
                     shelf.start_drag()
-                self.assertTrue(all(path.read_text() == path.name for path in files))
+                self.assertTrue(all(path.read_text(encoding="utf-8") == path.name for path in files))
                 self.assertFalse(shelf.dragging)
             self.assertEqual(results, ["exported", "discarded"])
 
@@ -88,14 +88,20 @@ class FileWidgetTest(unittest.TestCase):
         shelf.set_content(["duet.py"], "文件暂存")
         self.assertEqual(shelf.summary, "duet.py")
         self.assertEqual(shelf.toolTip(), "")
-        self.assertLess(shelf.width(), 120)
+        metrics = QFontMetrics(font_px(shelf.font(), 12))
+        text_box = shelf.rect().adjusted(33, 0, -10, 0)
+        self.assertEqual(text_box.width(), metrics.horizontalAdvance("duet.py"))
         shelf.show()
         self.assertFalse(shelf.mask().contains(QPoint(0, 0)))
         self.assertTrue(shelf.mask().contains(shelf.rect().center()))
         long_name = "分镜与音乐编排" * 15 + ".flac"
         shelf.set_content([long_name, "notes.txt"], "发送给 A", .01, True)
-        self.assertIn("…", shelf.summary)
-        self.assertTrue(shelf.summary.endswith(".flac +1件"))
+        self.assertTrue(shelf.summary.endswith(" +1件"))
+        shortened = shelf.summary.removesuffix(" +1件")
+        self.assertRegex(shortened, r"…|\.{3}")
+        self.assertTrue(shortened.startswith(long_name[0]) and shortened.endswith(long_name[-1]))
+        self.assertLess(len(shortened), len(long_name))
+        self.assertLessEqual(metrics.horizontalAdvance(shelf.summary), 164)
         self.assertEqual(shelf.accessibleName(), long_name + " +1件")
         size = shelf.size()
         shelf.set_content([long_name, "notes.txt"], "发送给 A", .99, True)

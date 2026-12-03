@@ -131,7 +131,7 @@ class CourierDeliveryTest(unittest.TestCase):
     def test_offline_shelf_and_live_device_choice(self):
         first = self.desk("本机")
         file = self.root / "sample.txt"
-        file.write_text("hello")
+        file.write_text("hello", encoding="utf-8")
         self.drop(first.home, [file])
         item, = first.files.parcels
         self.assertEqual(item.shelf.summary, file.name)
@@ -150,12 +150,12 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertTrue(first.home.rig.carrying)
         new.shelf.discarded.emit()
         self.assertFalse(first.home.rig.carrying)
-        self.assertEqual(file.read_text(), "hello")
+        self.assertEqual(file.read_text(encoding="utf-8"), "hello")
 
     def test_decline_keeps_the_original_on_the_sender(self):
         sender, receiver = self.desk("发件"), self.desk("收件")
         path = self.root / "备忘.txt"
-        path.write_text("draft")
+        path.write_text("draft", encoding="utf-8")
         self.drop(sender.home, [path])
         item, = sender.files.parcels
         item.shelf.clicked.emit()
@@ -171,7 +171,7 @@ class CourierDeliveryTest(unittest.TestCase):
     def test_deferred_picker_never_sends_when_one_peer_remains(self):
         sender, receiver, _ = (self.desk(name) for name in ("本机", "甲", "乙"))
         path = self.root / "笔记.txt"
-        path.write_text("笔记")
+        path.write_text("笔记", encoding="utf-8")
         self.drop(sender.home, [path])
         item, = sender.files.parcels
         remaining = {receiver.net.identity: sender.net.file_devices()[receiver.net.identity]}

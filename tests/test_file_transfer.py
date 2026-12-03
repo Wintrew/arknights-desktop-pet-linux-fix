@@ -114,21 +114,21 @@ class FileTransferTest(unittest.TestCase):
 
     def test_download_volume_without_hard_links_and_existing_destination(self):
         incoming = self.folder / "文件.txt"
-        incoming.write_text("第二份")
+        incoming.write_text("第二份", encoding="utf-8")
         self.shelf.mkdir()
-        (self.shelf / incoming.name).write_text("第一份")
+        (self.shelf / incoming.name).write_text("第一份", encoding="utf-8")
         with patch("file_transfer.os.link", side_effect=OSError(errno.ENOTSUP, "no hard links")):
             key = self.tx.send(self.right.identity, [incoming])
             self.until(lambda: self.offers)
             self.rx.accept(key, self.shelf)
             self.until(lambda: key in self.sent and self.saved)
-        self.assertEqual((self.shelf / incoming.name).read_text(), "第一份")
-        self.assertEqual(self.saved[0][0].read_text(), "第二份")
+        self.assertEqual((self.shelf / incoming.name).read_text(encoding="utf-8"), "第一份")
+        self.assertEqual(self.saved[0][0].read_text(encoding="utf-8"), "第二份")
         self.assertNotEqual(self.saved[0][0].name, incoming.name)
 
     def test_selected_id_must_match_certificate_before_upload(self):
         p = self.folder / "note.txt"
-        p.write_text("note")
+        p.write_text("note", encoding="utf-8")
         hashing = threading.Event()
         resume = threading.Event()
         digest = ft._digest
@@ -154,7 +154,7 @@ class FileTransferTest(unittest.TestCase):
 
     def test_reconnect_requires_original_certificate_private_key(self):
         p = self.folder / "note.txt"
-        p.write_text("note")
+        p.write_text("note", encoding="utf-8")
         key = self.tx.send(self.right.identity, [p])
         self.until(lambda: self.offers)
         self.tx.jobs[key].socket.shutdown(socket.SHUT_RDWR)
@@ -180,7 +180,7 @@ class FileTransferTest(unittest.TestCase):
         self.left.peers[self.right.identity].file_port = 1
         self.right.file_identity._chain = FileIdentity()._chain
         p = self.folder / "reverse.txt"
-        p.write_text("reverse")
+        p.write_text("reverse", encoding="utf-8")
         with patch.object(self.tx, "_upload", wraps=self.tx._upload) as upload:
             key = self.tx.send(self.right.identity, [p])
             self.until(lambda: self.tx.jobs[key].tries > 0)
@@ -249,7 +249,7 @@ class FileTransferTest(unittest.TestCase):
 
     def test_cancel_during_confirmation_closes_both_jobs(self):
         p = self.folder / "cancel"
-        p.write_text("test")
+        p.write_text("test", encoding="utf-8")
         key = self.tx.send(self.right.identity, [p])
         self.until(lambda: self.offers)
         self.right.fileCancel.emit("0"*32, key)
