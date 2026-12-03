@@ -77,6 +77,7 @@ def load_library():
         ("model_flip_center", None, [ptr, ct.POINTER(f)]),
         ("model_support", None, [ptr, f, ct.POINTER(f)]),
         ("model_grip", None, [ptr, i, i, ct.POINTER(f)]),
+        ("model_carry", None, [ptr, i, f]),
         ("model_draw", None, [ptr, ptr, i, ptr, i, i, f, f, f]),
     ]:
         fn = getattr(api, name)
@@ -126,6 +127,9 @@ class Rig:
         self.seat_extents = tuple(bounds)
         self.turn_view = self.turn_phase = self.turn_projection = None
         self.rear_pose = None
+        self.carrying = False
+        self.carry_mix = 0.
+        self.carry_side = 0
         self.set_scale(factor)
         self.frame = QImage()
         self.set_render_density(DENSITY)
@@ -155,6 +159,9 @@ class Rig:
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands, grip)
         if seat_swing:
             self.api.model_seat_swing(self.handle, seat_swing)
+        self.carry_mix += ((1. if self.carrying else 0.) - self.carry_mix) * (1.-math.exp(-15.*dt))
+        if self.carry_mix > .002:
+            self.api.model_carry(self.handle, self.carry_side, self.carry_mix)
         self.rear_pose = rear_pose if dance is not None else None
         self.turn_phase = turn if dance is not None and turn is not None and 0. < turn < 1. else None
         lift = 0.

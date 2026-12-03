@@ -22,24 +22,23 @@ class BackView:
             self.path = assets / "back" / (profile.asset + ".png")
         self.available = self.path.is_file()
         self.sheet = QImage()
-        self.height = 0
-        self.frames = {}
+        self.last_index = None
+        self.cell = QImage()
 
-    def frame(self, phase, pixel_height):
-        height = round(pixel_height)
-        if height < 1 or not self.available:
+    def frame(self, phase, pixel_height=None):
+        """Return a native tile for painting, or a thumbnail of the requested height."""
+        if not self.available or (pixel_height is not None and round(pixel_height) < 1):
             return QImage()
         if self.sheet.isNull():
             self.sheet = QImage(str(self.path)).convertToFormat(QImage.Format_RGBA8888_Premultiplied)
             if self.sheet.isNull():
                 self.available = False
                 return QImage()
-        if self.height != height:
-            self.height = height
-            self.frames.clear()
         index = math.floor((phase % 1.) * (self.columns*self.rows))
-        if index not in self.frames:
+        if index != self.last_index:
             w, h = self.sheet.width() // self.columns, self.sheet.height() // self.rows
-            cell = self.sheet.copy((index % self.columns)*w, (index // self.columns)*h, w, h)
-            self.frames[index] = cell.scaledToHeight(height, Qt.SmoothTransformation)
-        return self.frames[index]
+            self.cell = self.sheet.copy((index % self.columns)*w, (index // self.columns)*h, w, h)
+            self.last_index = index
+        if pixel_height is None or round(pixel_height) == self.cell.height():
+            return self.cell
+        return self.cell.scaledToHeight(round(pixel_height), Qt.SmoothTransformation)

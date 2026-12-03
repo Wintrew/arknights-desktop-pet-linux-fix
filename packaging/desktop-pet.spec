@@ -37,8 +37,15 @@ if sys.platform.startswith("linux"):
                 notices.append((str(distribution(pkg).locate_file(rel)), f"Licenses/{pkg}"))
 else:
     xlib_imports = []
+if not macos:
+    for pkg in ("cryptography", "cffi", "pycparser"):
+        dist = distribution(pkg)
+        for rel in dist.files or ():
+            if rel.name.startswith(("LICENSE", "COPYING")):
+                notices.append((str(dist.locate_file(rel)), f"Licenses/{pkg}"))
 analysis = Analysis(
     [str(root / "pet.py")], pathex=[str(root)], hiddenimports=xlib_imports,
+    excludes=["cryptography"] if macos else [],
     binaries=[(str(native_library), ".")],
     datas=[(str(root / "assets"), "assets"), (str(root / "packaging/Amiya.ico"), "packaging"), *notices],
 )
@@ -73,9 +80,10 @@ exe = EXE(archive, analysis.scripts, [], exclude_binaries=True, name="ArknightsD
           console=False, target_arch="universal2" if macos else None, icon=icon)
 files = COLLECT(exe, analysis.binaries, analysis.datas, name="ArknightsDesktopPet")
 if macos:
+    release_version = (root / "packaging/VERSION").read_text(encoding="ascii").strip()
     app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
                  bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
-                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": "1.18.0",
-                             "CFBundleVersion": "29", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
+                 info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": release_version.split("-")[0],
+                             "CFBundleVersion": "30b1", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
                              "NSAudioCaptureUsageDescription": "开启随音乐起舞时，在本机分析系统音频的节拍和强弱，驱动桌宠跳舞。",
-                             "NSLocalNetworkUsageDescription": "发现开启穿屏的桌宠，让角色在局域网电脑之间串门。"})
+                             "NSLocalNetworkUsageDescription": "发现开启穿屏的桌宠，让角色在局域网电脑间串门，并向你选定的设备投递文件。"})

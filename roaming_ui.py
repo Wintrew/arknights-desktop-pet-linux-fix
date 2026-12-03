@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMes
 
 from displays import display_distance, display_neighbor
 from duet import Duet
+from file_courier import FileCourier
 from lan import Roaming, clean_name
 
 
@@ -36,24 +37,31 @@ class RoamingDesktop:
             account = ""
         name = clean_name(self.settings.value("lan/name", "")) or account or "桌宠主人"
         self.net = Roaming(name, home)
+        self.net.role = home.rig.name
         self.guests = {}
         self.duet = None
         self.duet_traveller = None
         self.net.awayChanged.connect(self.away_changed)
+        self.net.courierReturning.connect(self.courier_returning)
         self.net.visitorArrived.connect(self.arrive)
         self.net.visitorLeft.connect(self.depart)
         self.net.visitorRenamed.connect(self.rename_guest)
         home.wallHit.connect(lambda direction: self.net.wall(direction, home.rig.name, home.size_percent,
-                                                              **self.walk_pose(home, direction)))
+                                                              **self.walk_pose(home, direction))
+                             if not home.rig.carrying else None)
         self.leaving = set()
         home.interactionStarted.connect(self.cancel_departure)
         home.interactionStarted.connect(lambda: self.drop_duet(home))
         home.desktop = self
+        self.files = FileCourier(self)
+        self.outbound_delivery = ""
+        home.walkedOut.connect(self.courier_exited)
         icon = QIcon(str(Path(__file__).resolve().parent / "packaging" / "Amiya.ico"))
         self.tray = QSystemTrayIcon(icon, home)
         self.tray_menu = QMenu()
+        self.tray_recall = self.add_recall_action(self.tray_menu)
         self.tray_settings = self.tray_menu.addMenu("设置")
-        self.tray_commands = self.tray_menu.addMenu("动作")
+        self.tray_menu.addAction("退出桌宠", QApplication.quit)
         self.tray_menu.aboutToShow.connect(self.tray_actions)
         self.tray_actions()
         self.tray.setContextMenu(self.tray_menu)
@@ -83,15 +91,14 @@ class RoamingDesktop:
         recall = menu.addAction("召回我的桌宠")
         recall.setEnabled(bool(self.net.active or self.net.pending))
         recall.triggered.connect(lambda: self.net.recall())
+        return recall
 
     def tray_actions(self):
         self.tray_settings.clear()
-        self.tray_commands.clear()
+        self.tray_recall.setEnabled(bool(self.net.active or self.net.pending))
         self.add_network_settings(self.tray_settings)
         self.home.add_window_seating_action(self.tray_settings)
         self.home.add_autostart_action(self.tray_settings)
-        self.add_recall_action(self.tray_commands)
-        self.tray_commands.addAction("退出桌宠", QApplication.quit)
 
     def set_enabled(self, enabled):
         if enabled:
@@ -136,7 +143,8 @@ class RoamingDesktop:
 
     @staticmethod
     def available_for_duet(pet):
-        return pet.mode in ("walk", "dance") and not pet.isHidden() and not pet.menu_open
+        return (pet.mode in ("walk", "dance") and not pet.rig.carrying and not pet.file_drag_over
+                and not pet.isHidden() and not pet.menu_open)
 
     def duet_tick(self, pet, dt, now, area):
         home = self.home
@@ -224,11 +232,33 @@ class RoamingDesktop:
             if self.home.isVisible() and self.home.mode != "exit":
                 direction = self.net.active.offer["direction"]
                 self.net.active.offer.update(self.walk_pose(self.home, direction))
-                self.home.start_exit(direction)
+                if delivery := self.net.active.offer.get("delivery"):
+                    self.outbound_delivery = delivery
+                    self.home.start_portal_exit(direction)
+                else:
+                    self.home.start_exit(direction)
             self.tray.setToolTip("明日方舟桌宠 · 正在串门，右键可召回")
         else:
-            self.home.enter_screen(self.net.return_direction, **self.net.return_pose)
+            self.courier_exited()
+            if not self.net.return_portal:
+                self.home.enter_screen(self.net.return_direction, **self.net.return_pose)
             self.tray.setToolTip("明日方舟桌宠")
+
+    def courier_exited(self):
+        if self.outbound_delivery:
+            self.files.sender_left(self.outbound_delivery)
+            self.outbound_delivery = ""
+
+    def courier_returning(self, direction, phase):
+        self.courier_exited()
+        self.home.start_portal_entry(direction, phase)
+
+    def return_courier(self, guest, link):
+        direction = guest.portal_direction()
+        link.send("courier-return", delivery=link.offer["delivery"], direction=direction, phase=guest.rig.walk_phase())
+        link.sock.flush()
+        guest.walkedOut.connect(lambda: link.sock.disconnectFromHost() if not link.closed else None)
+        guest.start_portal_exit(direction)
 
     def arrive(self, link, data):
         try:
@@ -240,12 +270,17 @@ class RoamingDesktop:
         guest.desktop = self
         self.guests[link] = guest
         def visit_wall(direction):
+            if guest.rig.carrying:
+                return
             guest.wall_deadline = time.monotonic()+.35
             self.net.guest_wall(link, direction, **self.walk_pose(guest, direction))
         guest.wallHit.connect(visit_wall)
         guest.sendHome.connect(link.close)
         guest.interactionStarted.connect(lambda: self.drop_duet(guest))
-        guest.enter_screen(data["direction"], **self.net.pose(data))
+        if data.get("delivery") and self.files.arrival(data["delivery"], link, guest):
+            guest.start_portal_entry(data["direction"], phase=data.get("phase", 0.))
+        else:
+            guest.enter_screen(data["direction"], **self.net.pose(data))
 
     def nearest_seat(self, pet, area):
         best = None
@@ -270,6 +305,7 @@ class RoamingDesktop:
     def depart(self, link):
         guest = self.guests.pop(link, None)
         if guest:
+            self.files.guest_left(guest)
             self.drop_duet(guest)
             if (guest.mode == "walk" and guest.wall_attempt and self.net.identity
                     and guest.wall_attempt == guest.facing):
@@ -303,6 +339,7 @@ class RoamingDesktop:
             self.recall_button.hide()
         self.drop_duet(self.home)
         self.home.stop_music()
+        self.files.close()
         self.net.stop()
         for guest in self.leaving:
             self.dispose_guest(guest)

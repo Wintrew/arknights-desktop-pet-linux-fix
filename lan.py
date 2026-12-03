@@ -3,11 +3,11 @@ from dataclasses import dataclass
 import json
 import random
 import time
-import uuid
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QAbstractSocket, QHostAddress, QNetworkInterface, QTcpServer, QTcpSocket, QUdpSocket
 
+from file_identity import FileIdentity
 from roster import ROSTER
 
 
@@ -46,6 +46,16 @@ class Peer:
     seen: float
     accepts_invites: bool = False
     retry_after: float = 0.
+    name: str = ""
+    role: str = ""
+    file_port: int = 0
+    discovery_port: int = 0
+
+    def read_profile(self, msg):
+        self.name = clean_name(msg.get("name"))
+        role, port = msg.get("avatar"), msg.get("files2")
+        self.role = role if isinstance(role, str) and role in ROSTER else ""
+        self.file_port = port if type(port) is int and 0 < port <= 65535 else 0
 
 
 class Link(QObject):
@@ -61,6 +71,7 @@ class Link(QObject):
         self.smooth_guest = False
         self.wait_for_handoff = False
         self.peer = ""
+        self.profile = None
         self.offer = None
         self.standby = self.live = self.closed = False
         self.deadline = time.monotonic() + 5.
@@ -92,6 +103,13 @@ class Link(QObject):
 
 
 class Roaming(QObject):
+    started = Signal(object)
+    stopping = Signal()
+    peersChanged = Signal()
+    filePull = Signal(str, str)
+    fileCancel = Signal(str, str)
+    deliveryFailed = Signal(str)
+    courierReturning = Signal(int, float)
     awayChanged = Signal(bool)
     visitorArrived = Signal(object, dict)
     visitorLeft = Signal(object)
@@ -100,13 +118,18 @@ class Roaming(QObject):
     def __init__(self, name, parent=None):
         super().__init__(parent)
         self.name = name
+        self.role = "阿米娅"
+        self.file_port = 0
+        self.accept_delivery = lambda peer, batch: False
         self.identity = ""
+        self.file_identity = None
         self.peers = {}
         self.incoming = set()
         self.inviting = {}  # Connections opened by us to welcome a visitor here.
         self.invited = {}   # Peers offering their own screens over a connected socket.
         self.active = self.pending = None
         self.return_direction = 0
+        self.return_portal = 0
         self.return_pose = {}
         self.departing = set()
         self.networks = []
@@ -121,18 +144,24 @@ class Roaming(QObject):
     def start(self, address=QHostAddress.AnyIPv4, discovery_port=DISCOVERY_PORT):
         if self.identity:
             return
+        identity = FileIdentity()
         flags = QUdpSocket.ShareAddress | QUdpSocket.ReuseAddressHint
         if not self.server.listen(address, 0):
             raise OSError(self.server.errorString())
         if not self.udp.bind(address, discovery_port, flags):
             self.server.close()
             raise OSError(self.udp.errorString())
-        self.identity = uuid.uuid4().hex
+        self.file_identity = identity
+        self.identity = identity.id
+        self.started.emit(address)
         self.pulse()
         self.timer.start()
 
     def stop(self):
+        self.stopping.emit()
         self.identity = ""
+        self.file_identity = None
+        self.file_port = 0
         self.timer.stop()
         self.server.close()
         self.udp.close()
@@ -140,6 +169,7 @@ class Roaming(QObject):
         for link in (*self.incoming, *self.inviting.values(), *self.invited.values()):
             link.close()
         self.peers.clear()
+        self.peersChanged.emit()
 
     def local_networks(self):
         entries = []
@@ -172,13 +202,28 @@ class Roaming(QObject):
                     and (peer in self.peers or len(self.peers) < 256)):
                 previous = self.peers.get(peer)
                 retry_after = previous.retry_after if previous and previous.address == address else 0.
-                self.peers[peer] = Peer(address, port, time.monotonic(), msg.get("invites") is True, retry_after)
+                current = Peer(address, port, time.monotonic(), msg.get("invites") is True, retry_after,
+                               discovery_port=datagram.senderPort())
+                current.read_profile(msg)
+                self.peers[peer] = current
+                if not previous or (previous.name, previous.role, previous.file_port, previous.address) != (
+                        current.name, current.role, current.file_port, current.address):
+                    self.peersChanged.emit()
+                if "pull" in msg or "cancel" in msg:
+                    command = "pull" if "pull" in msg else "cancel"
+                    if current.file_port and msg.get("dst") == self.identity and node_id(msg[command]):
+                        signal = self.filePull if command == "pull" else self.fileCancel
+                        signal.emit(peer, msg[command])
+                    continue
                 if not msg.get("reply"):
                     self.announce(address, datagram.senderPort(), reply=True)
 
-    def announce(self, address, port, reply=False):
+    def profile(self):
+        return dict(name=self.name, avatar=self.role, files2=self.file_port)
+
+    def announce(self, address, port, reply=False, **extra):
         beacon = encode(dict(app=PROTOCOL, id=self.identity, port=self.server.serverPort(),
-                             invites=True, reply=reply))
+                             invites=True, reply=reply, **self.profile(), **extra))
         self.udp.writeDatagram(beacon, address, port)
 
     def pulse(self):
@@ -187,7 +232,11 @@ class Roaming(QObject):
         for network in self.networks:
             if not network.broadcast().isNull():
                 self.announce(network.broadcast(), self.udp.localPort())
-        self.peers = {key: peer for key, peer in self.peers.items() if now-peer.seen < TIMEOUT}
+        stale = [key for key, peer in self.peers.items() if now-peer.seen >= TIMEOUT]
+        for key in stale:
+            del self.peers[key]
+        if stale:
+            self.peersChanged.emit()
         # An enabled host can offer its screen on a connection it initiates.
         # The guest can then travel even if only this direction is reachable.
         if len(self.inviting) < 8:
@@ -198,7 +247,7 @@ class Roaming(QObject):
                     link.peer = key
                     self.inviting[key] = link
                     link.sock.connected.connect(lambda conn=link: conn.send("invite", app=PROTOCOL,
-                                                src=self.identity, dst=conn.peer))
+                                                src=self.identity, dst=conn.peer, **self.profile()))
                     link.sock.connectToHost(peer.address, peer.port)
                     break
         for link in (*self.incoming, *self.inviting.values(), *self.invited.values(), self.pending, self.active):
@@ -230,6 +279,45 @@ class Roaming(QObject):
         self.name = name
         if self.active:
             self.active.send("name", name=name)
+        self.refresh_profile()
+
+    def refresh_profile(self):
+        if self.identity:
+            for peer in self.peers.values():
+                self.announce(peer.address, peer.discovery_port, reply=True)
+            for link in self.file_links():
+                if link.profile.file_port:
+                    link.send("profile", **self.profile())
+
+    def file_links(self):
+        return [link for link in (*self.inviting.values(), *self.invited.values(), *self.incoming, self.active)
+                if link and link.peer and link.profile and (link.live or link.standby)]
+
+    def file_devices(self):
+        routes = {link.peer: link.profile for link in self.file_links()}
+        routes.update(self.peers)
+        return {key: peer for key, peer in routes.items() if peer.file_port and peer.name and peer.role}
+
+    def request_file_pull(self, peer_id, batch):
+        self._file_command("pull", peer_id, batch)
+
+    def request_file_cancel(self, peer_id, batch):
+        self._file_command("cancel", peer_id, batch)
+
+    def _file_command(self, command, peer_id, batch):
+        for link in self.file_links():
+            if link.peer == peer_id:
+                link.send("file-" + command, batch=batch)
+                return
+        peer = self.peers.get(peer_id)
+        if peer and peer.discovery_port:
+            self.announce(peer.address, peer.discovery_port, reply=True, dst=peer_id, **{command: batch})
+
+    def set_link_profile(self, link, msg):
+        if not link.profile:
+            link.profile = Peer(link.sock.peerAddress(), 0, time.monotonic())
+        link.profile.read_profile(msg)
+        self.peersChanged.emit()
 
     def wall(self, direction, role, size, **pose):
         if self.identity and self.active is None:
@@ -280,6 +368,13 @@ class Roaming(QObject):
 
     def receive(self, link, msg):
         kind = msg["type"]
+        if kind in ("file-pull", "file-cancel", "profile") and link.profile and (link.live or link.standby):
+            if kind == "profile":
+                self.set_link_profile(link, msg)
+            elif link.profile.file_port and node_id(msg.get("batch")):
+                signal = self.filePull if kind == "file-pull" else self.fileCancel
+                signal.emit(link.peer, msg["batch"])
+            return
         if link.standby and kind == "ping" and not link.live:
             if link in (self.invited.get(link.peer), self.inviting.get(link.peer)):
                 link.deadline = time.monotonic() + TIMEOUT
@@ -288,6 +383,12 @@ class Roaming(QObject):
             link.deadline = time.monotonic() + TIMEOUT
             if kind == "ping":
                 return
+        if (kind == "courier-return" and link is self.active and link.live and link.offer.get("delivery")
+                and msg.get("delivery") == link.offer["delivery"] and self.direction(msg)):
+            if not self.return_portal:
+                self.return_portal = msg["direction"]
+                self.courierReturning.emit(self.return_portal, self.pose(msg).get("phase", 0.))
+            return
         if kind == "invite" and link in self.incoming and not link.offer:
             src = msg.get("src")
             if (msg.get("app") != PROTOCOL or msg.get("dst") != self.identity or not node_id(src)
@@ -298,15 +399,18 @@ class Roaming(QObject):
             self.invited[src] = link
             link.peer, link.standby = src, True
             link.deadline = time.monotonic() + TIMEOUT
-            link.send("invited", id=self.identity)
+            self.set_link_profile(link, msg)
+            link.send("invited", id=self.identity, **self.profile())
             if self.pending and not self.pending.standby and self.pending.peer == src:
                 offer = self.pending.offer
-                self.pending.close()
+                previous, self.pending = self.pending, None
+                previous.close()
                 self.begin_visit(src, offer)
             return
         if self.inviting.get(link.peer) is link:
             if kind == "invited" and not link.standby and msg.get("id") == link.peer:
                 link.standby = True
+                self.set_link_profile(link, msg)
                 link.deadline = time.monotonic() + TIMEOUT
                 return
             if kind != "visit" or not link.standby or msg.get("src") != link.peer or len(self.incoming) >= 8:
@@ -340,7 +444,8 @@ class Roaming(QObject):
             if (msg.get("app") != PROTOCOL or msg.get("dst") != self.identity or not node_id(src)
                     or src == self.identity or not name or not isinstance(msg.get("role"), str)
                     or msg["role"] not in ROSTER or type(msg.get("size")) is not int
-                    or msg["size"] not in (60, 80, 100) or not self.direction(msg)):
+                    or msg["size"] not in (60, 80, 100) or not self.direction(msg)
+                    or ("delivery" in msg and (not node_id(msg["delivery"]) or not self.accept_delivery(src, msg["delivery"])))):
                 link.close()
                 return
             # Reserve the local pet's place so a recall can always complete.
@@ -350,6 +455,8 @@ class Roaming(QObject):
                 return
             link.peer = src
             link.offer = {k: msg[k] for k in ("role", "size", "direction")}
+            if node_id(msg.get("delivery")):
+                link.offer["delivery"] = msg["delivery"]
             link.offer.update(self.pose(msg))
             link.send("ready", id=self.identity)
         elif link in self.incoming and link.offer and not link.live and kind == "show" and clean_name(msg.get("name")):
@@ -392,6 +499,8 @@ class Roaming(QObject):
                 del routes[link.peer]
         if self.pending is link:
             self.pending = None
+            if link.offer and link.offer.get("delivery"):
+                self.deliveryFailed.emit(link.offer["delivery"])
             if self.active and self.active.smooth_guest:
                 self.active.send("stay")
         if self.active is link:
@@ -399,7 +508,10 @@ class Roaming(QObject):
             if self.pending:
                 self.pending.close()
             self.awayChanged.emit(False)
+            self.return_portal = 0
         if link in self.incoming:
             self.incoming.remove(link)
             if link.live:
                 self.visitorLeft.emit(link)
+        if link.profile:
+            self.peersChanged.emit()

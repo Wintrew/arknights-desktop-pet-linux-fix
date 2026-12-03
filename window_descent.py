@@ -30,29 +30,30 @@ class WindowDescent:
         self.clearance = None
         self.update_frame(pet)
 
-    def sample(self, progress):
-        image, grip, feet = self.back.frame(progress, self.height_px)
-        offset = (feet-grip)/self.density
-        return image, grip/self.density, offset
-
     def update_frame(self, pet):
-        self.density = max(1., pet.devicePixelRatioF())
-        self.height_px = max(1, round(pet.rig.standing_height*self.density))
+        scale = pet.rig.standing_height / self.back.standing
         room = pet.display.availableGeometry().bottom()-6-pet.window_seat.point.y()
-        key = (round(room), self.height_px, self.density)
+        key = (room, scale)
         if self.clearance != key:
             self.clearance = key
             self.max_extension = 1.
-            if self.sample(1.)[2].y() > room:
+            def reaches_floor(progress):
+                _, hands, soles = self.back.cell(progress)
+                return (soles.y()-hands.y())*scale > room
+            if reaches_floor(1.):
                 lo, hi = 0., 1.
                 for _ in range(7):
                     mid = (lo+hi)/2
-                    if self.sample(mid)[2].y() <= room:
+                    if not reaches_floor(mid):
                         lo = mid
                     else:
                         hi = mid
                 self.max_extension = lo
-        self.image, self.hand_in_image, self.feet_offset = self.sample(self.extension*self.max_extension)
+        progress = self.extension*self.max_extension
+        cell, hands, feet = self.back.cell(progress)
+        self.feet_offset = (feet-hands)*scale
+        self.target = QRectF(-hands.x()*scale, -hands.y()*scale, cell.width()*scale, cell.height()*scale)
+        self.image, self.source = self.back.texture(progress, cell, scale*pet.devicePixelRatioF())
 
     def advance(self, pet, dt):
         self.time += dt
@@ -101,6 +102,5 @@ class WindowDescent:
             if rear < 1.:
                 painter.setCompositionMode(QPainter.CompositionMode_Plus)
             painter.setOpacity(rear)
-            painter.drawImage(QRectF(-self.hand_in_image.x(), -self.hand_in_image.y(),
-                                     self.image.width()/self.density, self.image.height()/self.density), self.image)
+            painter.drawImage(self.target, self.image, self.source)
         painter.restore()

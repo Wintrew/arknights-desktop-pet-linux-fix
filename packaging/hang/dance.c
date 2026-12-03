@@ -43,8 +43,21 @@ void dance_hips(Model *m, float shiftX, float shiftY, float leftX, float leftY,
         if (distance < .001f || upper < .001f || lower < .001f) continue;
         float reach=fmaxf(fabsf(upper-lower)+.01f,fminf(upper+lower,distance));
         float along=(upper*upper-lower*lower+reach*reach)/(2.f*reach);
-        // Keep the bend on the side of the knee in this character's authored pose.
-        float bend=copysignf(sqrtf(fmaxf(0.f,upper*upper-along*along)),(ux+vx)*uy-(uy+vy)*ux);
+        float bendSide=(ux+vx)*uy-(uy+vy)*ux;
+        // A straight authored leg has no measurable knee side. In Talulah's
+        // rear idle, roundoff alone used to flip the IK branch between frames.
+        if (fabsf(bendSide) < 1e-4f*upper*lower) {
+            for (int j=0; j<m->s->ikConstraintsCount; ++j) {
+                spIkConstraint *ik=m->s->ikConstraints[j];
+                if (ik->bonesCount == 2 && ik->bones[0] == h && ik->bones[1] == k) {
+                    spBone *parent=h->parent;
+                    float determinant=parent->a*parent->d-parent->b*parent->c;
+                    bendSide=-ik->bendDirection*determinant;
+                    break;
+                }
+            }
+        }
+        float bend=copysignf(sqrtf(fmaxf(0.f,upper*upper-along*along)),bendSide);
         float kneeX=(x*along-y*bend)/distance, kneeY=(y*along+x*bend)/distance;
         rotate_leg(m,i,turn_toward(ux,uy,kneeX,kneeY),
                    turn_toward(vx,vy,x*reach/distance-kneeX,y*reach/distance-kneeY),0.f);

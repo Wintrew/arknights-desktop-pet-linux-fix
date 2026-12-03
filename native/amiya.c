@@ -965,6 +965,32 @@ static float wrist_offset(Model *m, int i, float palmX, float palmY) {
     return atan2f(wy-elbow->worldY,wx-elbow->worldX)-atan2f(palmY,palmX);
 }
 
+// Keep the forward elbow bent and turn the palm up to support a small parcel.
+// The walking animation still drives the shoulder and the rest of the body.
+void model_carry(Model *m, int i, float mix) {
+    // Muelsyse's authored walk carries an open clipboard in these same hands.
+    // model_step restores its animated slots when the parcel is put down.
+    if (m->clipboard && mix > .08f)
+        for (int j = m->weaponCount; j < m->propCount; ++j)
+            spSlot_setAttachment(m->danceProps[j], NULL);
+    spBone *arm = m->arm[i], *elbow = m->forearm[i];
+    for (int k=0; k<m->s->ikConstraintsCount; ++k) {
+        spIkConstraint *ik = m->s->ikConstraints[k];
+        for (int j=0; j<ik->bonesCount; ++j) {
+            if (ik->bones[j] == arm || ik->bones[j] == elbow) {
+                ik->mix *= 1.f-mix;
+                break;
+            }
+        }
+    }
+    spSkeleton_updateWorldTransform(m->s);
+    aim_segment(m, arm, elbow, .65f, -.85f, mix);
+    float palm[2];
+    model_palm(m, i, palm);
+    float angle = .28f + wrist_offset(m, i, palm[0]-elbow->worldX, palm[1]-elbow->worldY);
+    aim_segment(m, elbow, use_cuff(m,i) ? NULL : m->hand[i], cosf(angle), sinf(angle), mix);
+}
+
 static void cheer_arm(Model *m, int i, int rear, float extend,
                       float *upperX, float *upperY, float *foreX, float *foreY) {
     spBone *shoulder=m->arm[i], *elbow=m->forearm[i];

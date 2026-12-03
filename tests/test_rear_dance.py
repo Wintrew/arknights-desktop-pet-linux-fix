@@ -52,6 +52,23 @@ class RearDanceTest(unittest.TestCase):
             self.assertEqual(pets[0].rig.rear_pose, pets[1].rig.rear_pose)
         self.assertIsNone(pets[1].music)
 
+    def test_talulahs_rear_knee_stays_on_the_same_side(self):
+        for move in REAR_MOVES:
+            with self.subTest(move=move):
+                view = BackView("塔露拉（友方）", move)
+                edges = []
+                for tile in range(view.columns * view.rows):
+                    image = view.frame((tile + .5) / (view.columns * view.rows))
+                    # At this height the right edge of her left shin faces
+                    # the clear space between the legs in both loops.
+                    y = round(.87 * image.height())
+                    edge = max(x for x in range(image.width() // 2)
+                               if image.pixelColor(x, y).alpha() > 200)
+                    edges.append(edge)
+                # Include the transition from the last tile to the first.
+                self.assertLess(max(abs(x - edges[i-1]) for i, x in enumerate(edges)),
+                                .025 * image.height())
+
     def test_auto_selects_the_two_figures_in_different_sections(self):
         def moves(**kwargs):
             state = Rhythm(locked=True, energy=.8, **kwargs)

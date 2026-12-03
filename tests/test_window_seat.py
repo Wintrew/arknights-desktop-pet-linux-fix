@@ -75,8 +75,7 @@ class WindowSeatTest(unittest.TestCase):
     def menu(self, pet, choose):
         class Menu(QMenu):
             def exec(self, pos):
-                commands = next(a.menu() for a in self.actions() if a.text() == "动作")
-                return choose({a.text(): a for a in commands.actions()})
+                return choose({a.text(): a for a in self.actions()})
         with patch("pet.QMenu", Menu):
             pet.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
 

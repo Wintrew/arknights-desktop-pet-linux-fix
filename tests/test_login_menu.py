@@ -46,18 +46,31 @@ class LoginMenuTest(unittest.TestCase):
         home = self.pet()
         self.assertEqual(home.rig.name, "阿米娅")
         def choose(actions):
-            roles = self.items(actions["设置"])["切换角色"].menu().actions()
-            next(action for action in roles if action.text() == "万顷").trigger()
+            settings = self.items(actions["设置"])
+            roles = self.items(settings["切换角色"])
+            roles["万顷"].trigger()
         self.with_menu(home, choose)
         self.assertEqual(home.windowTitle(), "万顷")
         self.assertEqual(self.pet().rig.name, "万顷")
         visitor = self.pet(role="塞雷娅", owner="访客")
         self.assertEqual(visitor.rig.name, "塞雷娅")
         def check_guest(actions):
-            self.assertEqual(set(actions), {"动作"})
-            self.assertEqual(set(self.items(actions["动作"])), {"坐下休息", "后空翻", "送回主人身边"})
+            self.assertEqual(set(actions), {"坐下休息", "后空翻", "送回主人身边"})
+            self.assertFalse(any(action.menu() for action in actions.values()))
         self.with_menu(visitor, check_guest)
         self.assertEqual(self.settings.value("role"), "万顷")
+
+    def test_dance_choice_can_be_set_before_playback(self):
+        home = self.pet()
+        def choose(actions):
+            settings = self.items(actions["设置"])
+            moves = self.items(settings["舞步"])
+            self.assertTrue(moves["自动编舞"].isChecked())
+            moves["背身踏拍"].trigger()
+            self.assertFalse(moves["自动编舞"].isChecked())
+        self.with_menu(home, choose)
+        self.assertEqual(home.dance_choice, "背身踏拍")
+        self.assertIsNone(home.music)
 
     def test_each_menu_reads_registration_and_toggles_it(self):
         home = self.pet()
@@ -79,11 +92,10 @@ class LoginMenuTest(unittest.TestCase):
         visitor.desktop = host
         self.assertTrue(home.window_seating_enabled)
         def toggle(actions):
-            self.assertEqual(set(actions), {"设置", "动作"})
+            self.assertEqual({label for label, action in actions.items() if action.menu()}, {"设置"})
             settings = self.items(actions["设置"])
-            commands = self.items(actions["动作"])
-            self.assertNotIn("允许坐上窗沿", commands)
-            self.assertTrue({"坐下休息", "后空翻", "随音乐起舞"} <= commands.keys())
+            self.assertNotIn("允许坐上窗沿", actions)
+            self.assertTrue({"坐下休息", "后空翻", "随音乐起舞", "退出桌宠"} <= actions.keys())
             action = settings["允许坐上窗沿"]
             self.assertTrue(action.isChecked())
             action.trigger()

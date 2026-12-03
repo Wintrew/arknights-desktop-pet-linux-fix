@@ -11,7 +11,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = "ArknightsDesktopPet"
-VERSION = "1.18.0"
+VERSION = (ROOT / "packaging/VERSION").read_text(encoding="ascii").strip()
 MACHINES = {"x86_64": "2.35", "aarch64": "2.39"}
 
 

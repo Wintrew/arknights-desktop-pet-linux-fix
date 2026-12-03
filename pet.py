@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidge
 
 import autostart
 from displays import display_neighbor
+from file_portal import FilePortal
+from file_hand import draw_packet, packet_rect
 from media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
 from music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
 from rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
@@ -46,13 +48,30 @@ def configure_linux_display(env, check_assets=False):
         raise SystemExit("未找到图形桌面。请在 X11 或启用了 XWayland 的 Wayland 桌面启动明日方舟桌宠。")
 
 
-def visible_region(image):
-    # XCB applies a window mask to both drawing and pointer input. Include
-    # every nontransparent pixel, even translucent hair and antialiased edges.
-    mask = image.createMaskFromColor(0, Qt.MaskOutColor)
-    mask.setColorTable([0xffffffff, 0xff000000])
-    mask.setDevicePixelRatio(1.)
-    return QRegion(QBitmap.fromImage(mask))
+# QBitmap treats black as covered and white as transparent.
+ALPHA_MASK_COLORS = [0xffffffff] + [0xff000000] * 255
+COVERAGE_COLORS = [0xff000000] + [0xffffffff] * 255
+
+
+def visible_region(image, logical_size=None):
+    alpha = image.convertToFormat(QImage.Format_Alpha8)
+    alpha.setDevicePixelRatio(1.)
+    alpha.reinterpretAsFormat(QImage.Format_Indexed8)
+    if logical_size is not None and image.size() != logical_size:
+        # Average coverage, not alpha, so a single faint Retina hair pixel
+        # preserves its logical cell. Extract only one byte per physical pixel.
+        alpha.setColorTable(COVERAGE_COLORS)
+        alpha = alpha.convertToFormat(QImage.Format_Grayscale8).scaled(
+            logical_size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        alpha.reinterpretAsFormat(QImage.Format_Indexed8)
+    alpha.setColorTable(ALPHA_MASK_COLORS)
+    return QRegion(QBitmap.fromImage(alpha, Qt.ThresholdDither))
+
+
+def set_visible_shape(widget, pixels):
+    # An empty mask resets a QWidget to its full rectangle. Park the mask
+    # outside the surface when a pet is completely behind a portal or edge.
+    widget.setMask(pixels if not pixels.isEmpty() else QRegion(-1, -1, 1, 1))
 
 
 def pet_window_flags():
@@ -169,9 +188,10 @@ class EdgeView(QWidget):
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.origin = QPointF()
+        self.frame = QImage()
 
     def paintEvent(self, event):
-        self.pet.paint_edge(self, self.origin)
+        self.pet.blit_frame(self)
 
 
 class Amiya(QWidget):
@@ -193,6 +213,9 @@ class Amiya(QWidget):
         self.setWindowTitle(role)
         self.owner = owner
         self.desktop = None
+        self.file_press = None
+        self.file_drag_over = False
+        self.setAcceptDrops(True)
         self.music = None
         self.dance_blend = self.dance_steps = self.dance_accent = 0.
         self.dance_phrase = None
@@ -214,7 +237,7 @@ class Amiya(QWidget):
         self.next_rest = time.monotonic()+random.uniform(120, 240)
         self.rest_until = None
         self.name_rect = QRect()
-        self.x11_shape = sys.platform.startswith("linux") and QApplication.platformName() == "xcb"
+        self.native_shape = QApplication.platformName() == "cocoa" or sys.platform not in ("darwin", "win32")
         self.setAttribute(Qt.WA_TranslucentBackground)
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
@@ -253,6 +276,8 @@ class Amiya(QWidget):
         self.velocity = QPointF()
         self.last_cursor = self.grip_offset = QPointF()
         self.edge_view = None
+        self.portal = None
+        self.return_portal_x = None
         self.cross_target = None
         self.wall_attempt = 0
         self.frame = QImage()
@@ -266,6 +291,7 @@ class Amiya(QWidget):
     def enter_screen(self, direction, phase=0., distance=None):
         self.clear_window_highlight()
         self.clear_crossing()
+        self.return_portal_x = None
         self.window_seat = None
         self.descent = None
         self.waiting_for_duet = False
@@ -407,11 +433,22 @@ class Amiya(QWidget):
                     self.spin = 0.
         self.root = anchor - self.held_offset()
 
+    @staticmethod
+    def clear_frame(widget):
+        ratio = widget.devicePixelRatioF()
+        physical_size = widget.size() * ratio
+        if widget.frame.size() != physical_size or widget.frame.devicePixelRatio() != ratio:
+            widget.frame = QImage(physical_size, QImage.Format_ARGB32_Premultiplied)
+            widget.frame.setDevicePixelRatio(ratio)
+        widget.frame.fill(Qt.transparent)
+
     def redraw(self, refresh_hover_area=False):
         if self.mode in ("cross", "enter", "exit"):
             self.draw_crossing()
             return
         corner = self.root - self.window_anchor
+        if self.portal:
+            corner = QPointF(self.portal.corner(self))
         if self.mode in ("held", "fall", "land") or (self.mode == "perch" and self.perch_progress < 1.):
             center = self.rig.flip_center()
             corner += self.basis().map(center) - QPointF(self.facing*center.x(), center.y())
@@ -425,13 +462,9 @@ class Amiya(QWidget):
         self.move(corner)
         self.origin = self.root - QPointF(corner)
         ratio = self.devicePixelRatioF()
-        physical_size = self.size() * ratio
-        if self.frame.size() != physical_size or self.frame.devicePixelRatio() != ratio:
-            self.frame = QImage(physical_size, QImage.Format_ARGB32_Premultiplied)
-            self.frame.setDevicePixelRatio(ratio)
+        self.clear_frame(self)
         if self.rig.set_render_density(ratio):
             self.rig.draw()
-        self.frame.fill(Qt.transparent)
         painter = QPainter(self.frame)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         if self.bench and next(iter(self.bench.occupants.values())) is self:
@@ -439,32 +472,26 @@ class Amiya(QWidget):
             painter.setOpacity(smooth(min(1., opacity*2.5)))
             painter.drawImage(self.bench_rect.translated(-QPointF(corner)), bench_image())
             painter.setOpacity(1.)
-        if self.descent is None:
+        if self.portal:
+            painter.save()
+            painter.setClipRect(self.portal.clip(self))
+            self.paint_front(painter)
+            painter.restore()
+        elif self.descent is None:
             self.paint_front(painter)
         else:
             self.descent.paint(painter, self, corner)
-        # Keep expanded grips hittable on per-pixel transparent windows.
-        handles = QRegion()
-        if self.descent is None and self.mode not in ("held", "flip", "rest", "rise", "perch"):
-            painter.resetTransform()
-            painter.setCompositionMode(QPainter.CompositionMode_DestinationOver)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(0, 0, 0, 2))
-            for _, _, point, r in self.grip_targets():
-                center = point.toPoint()
-                rect = QRect(center.x()-r, center.y()-r, 2*r+1, 2*r+1)
-                handles |= QRegion(rect, QRegion.Ellipse)
-                painter.drawEllipse(rect)
         painter.end()
         # Classify hover and grip areas in logical coordinates.
         if ratio != 1.:
-            sampling = Qt.SmoothTransformation if self.x11_shape else Qt.FastTransformation
-            hit_image = self.frame.scaled(self.size(), Qt.IgnoreAspectRatio, sampling)
+            hit_image = self.frame.scaled(self.size(), Qt.IgnoreAspectRatio, Qt.FastTransformation)
         else:
             hit_image = self.frame
         mask = hit_image.createAlphaMask(Qt.ThresholdDither)
         mask.setDevicePixelRatio(1.)
-        self.body_region = QRegion(QBitmap.fromImage(mask)) | handles
+        # Grip radii choose a nearby joint inside the sprite. Painting those
+        # radii into blank pixels would also intercept other applications.
+        self.body_region = QRegion(QBitmap.fromImage(mask))
         if refresh_hover_area and self.mode == "hover":
             self.hover_area = self.body_region
         area = self.display.availableGeometry().translated(-self.pos()).intersected(self.rect())
@@ -473,15 +500,21 @@ class Amiya(QWidget):
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
             cx = clamp(self.origin.x(), area.left()+width/2, area.right()-width/2)
             anchor = self.media_hover_bridge.top() if not self.media_hover_bridge.isEmpty() else self.body_region.boundingRect().top()
+            if self.portal:
+                anchor = round(area.bottom()-6-self.rig.standing_height)
             top = max(1, area.top()+1, anchor-25)
             self.name_rect = QRect(round(cx-width/2), top, width, 22)
         self.input_region = self.body_region | QRegion(self.name_rect) | media_region
-        # Layered Windows windows and transparent Cocoa windows use per-pixel
-        # alpha. A native 1-bit window mask would also clip visible pixels.
-        if self.x11_shape:
-            self.setMask(self.input_region | visible_region(hit_image))
-        elif sys.platform not in ("darwin", "win32"):
-            self.setMask(self.input_region)
+        if self.owner or self.portal:
+            painter = QPainter(self.frame)
+            self.paint_overlays(painter)
+            painter.end()
+        if self.portal:
+            self.input_region = QRegion()
+        # Windows layered windows already pass through zero-alpha pixels.
+        # Cocoa and X11 need an explicit shape for native pointer routing.
+        if self.native_shape:
+            set_visible_shape(self, visible_region(self.frame, self.size()) | media_region)
         self.update()
 
     def paint_front(self, painter):
@@ -490,7 +523,57 @@ class Amiya(QWidget):
         painter.setTransform(self.basis(), True)
         painter.drawImage(QRectF(-self.rig.base.x()/DENSITY, -self.rig.base.y()/DENSITY,
                                  self.rig.size/DENSITY, self.rig.size/DENSITY), self.rig.frame)
+        if self.rig.carrying:
+            draw_packet(painter, self)
         painter.restore()
+
+    def carry_files(self, carrying):
+        if self.rig.carrying == carrying:
+            return
+        self.rig.carrying = carrying
+        if carrying:
+            self.rig.carry_side = max(ROSTER[self.rig.name].hand_sides, key=lambda i: self.rig.palm(i).x())
+            if self.desktop:
+                self.desktop.drop_duet(self)
+            if self.mode in ("dance", "hover"):
+                self.mode = "walk"
+                self.rig.walk(True)
+            self.waiting_for_duet = False
+        self.file_press = None
+        self.redraw()
+
+    @staticmethod
+    def dropped_paths(mime):
+        if mime.hasFormat("application/x-ark-desktop-pet-file-shelf") or not mime.hasUrls():
+            return []
+        urls = mime.urls()
+        return [url.toLocalFile() for url in urls] if all(url.isLocalFile() for url in urls) else []
+
+    def dragEnterEvent(self, event):
+        if self.desktop and not self.portal and self.dropped_paths(event.mimeData()):
+            self.file_drag_over = self.input_region.contains(event.position().toPoint())
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+
+    def dragMoveEvent(self, event):
+        self.file_drag_over = not self.portal and self.input_region.contains(event.position().toPoint())
+        if self.file_drag_over and self.desktop and self.dropped_paths(event.mimeData()):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self.file_drag_over = False
+        event.accept()
+
+    def dropEvent(self, event):
+        self.file_drag_over = False
+        paths = self.dropped_paths(event.mimeData())
+        if (self.desktop and not self.portal and self.input_region.contains(event.position().toPoint())
+                and paths and self.desktop.files.drop(self, paths)):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
 
     def activate_media(self, index):
         message = send_media(index, self)
@@ -500,7 +583,7 @@ class Amiya(QWidget):
     def layout_media(self, area):
         region = QRegion()
         self.media_hover_bridge = QRect()
-        if self.mode != "hover" or self.menu_open:
+        if self.mode != "hover" or self.menu_open or self.rig.carrying:
             for button in self.buttons:
                 button.hide()
             return region
@@ -531,16 +614,29 @@ class Amiya(QWidget):
         return region
 
     def paintEvent(self, event):
-        if self.mode in ("cross", "enter", "exit"):
-            self.paint_edge(self, self.origin)
-            return
-        painter = QPainter(self)
+        self.blit_frame(self)
+
+    @staticmethod
+    def blit_frame(widget):
+        painter = QPainter(widget)
         # Replace the previous frame, including pixels that became transparent.
         painter.setCompositionMode(QPainter.CompositionMode_Source)
-        painter.drawImage(0, 0, self.frame)
-        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        self.paint_badge(painter, self.name_rect)
+        painter.drawImage(0, 0, widget.frame)
         painter.end()
+
+    def paint_overlays(self, painter):
+        if self.portal:
+            painter.save()
+            painter.setClipRect(self.portal.clip(self))
+            # Reveal the sender's whole name after the visitor crosses the plane.
+            edge = self.name_rect.left() if self.portal.visible_side > 0 else self.name_rect.right()
+            clearance = self.portal.visible_side*(self.x()+edge-self.portal.x)
+            painter.setOpacity(smooth(clearance/12.))
+            self.paint_badge(painter, self.name_rect)
+            painter.restore()
+            self.portal.paint(painter, self)
+        else:
+            self.paint_badge(painter, self.name_rect)
 
     def paint_badge(self, painter, rect):
         if self.owner:
@@ -553,6 +649,11 @@ class Amiya(QWidget):
             painter.drawText(rect, Qt.AlignCenter | Qt.TextSingleLine, name)
 
     def mouseMoveEvent(self, event):
+        if self.file_press is not None:
+            if (event.globalPosition()-self.file_press).manhattanLength() >= QApplication.startDragDistance():
+                self.file_press = None
+                self.desktop.files.take_from_hand(self)
+            return
         if self.mode in ("rest", "perch"):
             if self.rest_press is not None and self.is_rest_drag(event.globalPosition()):
                 self.rest_press = None
@@ -562,7 +663,13 @@ class Amiya(QWidget):
             self.setCursor(Qt.OpenHandCursor if close else Qt.ArrowCursor)
 
     def mousePressEvent(self, event):
-        if event.button() != Qt.LeftButton or self.descent or self.mode in ("flip", "cross", "exit", "enter"):
+        if event.button() == Qt.LeftButton and not self.portal and self.rig.carrying and self.desktop:
+            hit = self.basis().mapRect(packet_rect(self).adjusted(-6, -6, 6, 6)).translated(self.origin)
+            if hit.contains(event.position()):
+                self.file_press = event.globalPosition()
+                event.accept()
+                return
+        if event.button() != Qt.LeftButton or self.descent or self.portal or self.mode in ("flip", "cross", "exit", "enter"):
             return
         if self.mode in ("rest", "perch"):
             self.rest_press = event.globalPosition()
@@ -597,6 +704,10 @@ class Amiya(QWidget):
         return (position-self.rest_press).manhattanLength() >= QApplication.startDragDistance()
 
     def mouseReleaseEvent(self, event):
+        if self.file_press is not None:
+            self.file_press = None
+            event.accept()
+            return
         if self.mode in ("rest", "perch") and event.button() == Qt.LeftButton:
             if self.rest_press is not None and not self.is_rest_drag(event.globalPosition()):
                 if self.mode == "perch":
@@ -637,6 +748,9 @@ class Amiya(QWidget):
             replacement.step(.30 if self.mode in ("rest", "perch") else 0., self.side, self.weight, self.angle*self.facing,
                              self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip)
             previous, self.rig = self.rig, replacement
+            if previous.carrying:
+                self.rig.carrying = True
+                self.rig.carry_side = max(ROSTER[name].hand_sides, key=lambda i: self.rig.palm(i).x())
             previous.close()
             if self.mode == "held":
                 self.root = QPointF(QCursor.pos()) + self.grip_offset - self.held_offset()
@@ -648,6 +762,9 @@ class Amiya(QWidget):
                 self.refit_solo_bench()
                 self.place_on_bench(self.rest_area())
             self.setWindowTitle(name)
+            if self.desktop and self is self.desktop.home:
+                self.desktop.net.role = name
+                self.desktop.net.refresh_profile()
             self.hands = self.hover_time = 0.
             self.redraw(refresh_hover_area=True)
         self.leave_time = 0.
@@ -662,6 +779,8 @@ class Amiya(QWidget):
             return
         local = self.mapFromGlobal(cursor.toPoint())
         over_body = self.input_region.contains(local)
+        if self.rig.carrying and self.desktop:
+            over_body |= self.desktop.files.over_shelf(self, cursor.toPoint())
         if self.mode == "walk":
             if self.skip_hover:
                 if over_body and not self.menu_open:
@@ -686,7 +805,7 @@ class Amiya(QWidget):
                 self.rig.walk(True)
 
     def contextMenuEvent(self, event):
-        if self.mode in ("cross", "exit", "enter"):
+        if self.portal or self.mode in ("cross", "exit", "enter"):
             return
         self.interactionStarted.emit()
         if self.mode == "dance":
@@ -694,22 +813,20 @@ class Amiya(QWidget):
             self.dance_blend = 0.
         self.menu_open = True
         menu = QMenu(self)
-        if not self.owner:
-            self.add_pet_settings(menu.addMenu("设置"))
-        actions = menu.addMenu("动作")
-        rest = actions.addAction("坐下休息")
-        flip = actions.addAction("后空翻")
+        rest = menu.addAction("坐下休息")
+        flip = menu.addAction("后空翻")
         for action in (rest, flip):
             action.setEnabled(self.mode in ("walk", "hover"))
         send_home = None
         if self.owner:
-            send_home = actions.addAction("送回主人身边")
+            send_home = menu.addAction("送回主人身边")
         else:
-            self.add_dance_actions(actions)
+            self.add_dance_actions(menu)
             if self.desktop:
-                self.desktop.add_recall_action(actions)
-            actions.addSeparator()
-            actions.addAction("退出桌宠", QApplication.quit)
+                self.desktop.add_recall_action(menu)
+            menu.addSeparator()
+            self.add_pet_settings(menu.addMenu("设置"))
+            menu.addAction("退出桌宠", QApplication.quit)
         selected = menu.exec(event.globalPos())
         self.menu_open = False
         if selected == rest:
@@ -733,14 +850,6 @@ class Amiya(QWidget):
                 if recent:
                     label += f" · {state.mood} · {state.section}"
                 menu.addAction(label).setEnabled(False)
-                moves = menu.addMenu("舞步")
-                group = QActionGroup(moves)
-                for name in ("自动编舞", *REFERENCE_MOVES, *SOFT_MOVES, *REAR_MOVES, *STAGE_MOVES, *FOOTWORK_MOVES, "应援跳", "交替挥手", "轻轻摇头", "点步摆臂", "乐句转身"):
-                    action = moves.addAction(name)
-                    group.addAction(action)
-                    action.setCheckable(True)
-                    action.setChecked(self.dance_choice == name)
-                    action.triggered.connect(lambda checked, move=name: setattr(self, "dance_choice", move))
 
     def add_pet_settings(self, menu):
         roles = menu.addMenu("切换角色")
@@ -765,6 +874,14 @@ class Amiya(QWidget):
             action.setCheckable(True)
             action.setChecked(self.face_override == value)
             action.triggered.connect(lambda checked, face=value: setattr(self, "face_override", face))
+        moves = menu.addMenu("舞步")
+        group = QActionGroup(moves)
+        for name in ("自动编舞", *REFERENCE_MOVES, *SOFT_MOVES, *REAR_MOVES, *STAGE_MOVES, *FOOTWORK_MOVES, "应援跳", "交替挥手", "轻轻摇头", "点步摆臂", "乐句转身"):
+            action = moves.addAction(name)
+            group.addAction(action)
+            action.setCheckable(True)
+            action.setChecked(self.dance_choice == name)
+            action.triggered.connect(lambda checked, move=name: setattr(self, "dance_choice", move))
         self.add_window_seating_action(menu)
         if self.desktop:
             self.desktop.add_network_settings(menu.addMenu("局域网穿屏"))
@@ -871,6 +988,8 @@ class Amiya(QWidget):
         return arrived
 
     def dance_tick(self, dt, now, floor, *, state=None, beat=None, choice=None):
+        if self.rig.carrying or self.file_drag_over:
+            return False
         external = state is not None
         if not external and self.music is None and self.mode != "dance":
             return False
@@ -1376,11 +1495,99 @@ class Amiya(QWidget):
         return max(100., 165.*self.size_percent/100)
 
     def clear_crossing(self):
+        self.portal = None
         if self.edge_view:
             self.edge_view.hide()
             self.edge_view.deleteLater()
             self.edge_view = None
         self.cross_target = None
+
+    def portal_direction(self):
+        """Prefer facing forward, with space for a door inside this screen."""
+        area = self.display.availableGeometry()
+        room = area.right()-self.root.x() if self.facing > 0 else self.root.x()-area.left()
+        return self.facing if room > self.portal_span()+20. else -self.facing
+
+    def portal_span(self):
+        return 150.*self.size_percent/100
+
+    def start_portal_exit(self, direction=None):
+        direction = direction or self.portal_direction()
+        self.start_portal(direction, self.root.x()+direction*self.portal_span(), False)
+        self.return_portal_x = self.portal.x
+
+    def start_portal_entry(self, direction=1, phase=0., screen=None):
+        screen = screen or (self.display if self.return_portal_x is not None else
+                            QApplication.screenAt(QCursor.pos())) or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        door = self.return_portal_x if screen == self.display else None
+        self.return_portal_x = None
+        self.display = screen
+        if door is None:
+            door = area.center().x()-direction*min(area.width()*.15, self.portal_span())
+        # Place the end of the stride inside even when returning to a door
+        # the pet opened close to a screen boundary.
+        margin = min(area.width()*.4, self.portal_span()+20.)
+        door = max(area.left()+margin, min(area.right()-margin, door))
+        self.start_portal(direction, door, True, phase)
+
+    def start_portal(self, direction, door, entering, phase=None):
+        if self.mode == "held":
+            self.releaseMouse()
+        self.clear_crossing()
+        self.clear_window_highlight()
+        self.leave_bench()
+        self.window_seat = self.descent = None
+        self.rest_press = None
+        self.rest_progress = 0.
+        self.waiting_for_duet = False
+        self.weight = self.angle = self.spin = self.air = self.hands = self.hover_time = 0.
+        self.wall_attempt = 0
+        self.facing = direction
+        self.mode = "portal-enter" if entering else "portal-exit"
+        area = self.display.availableGeometry()
+        self.portal = FilePortal(area, door, direction, self.rig.standing_height, entering)
+        self.rig.walk(True)
+        if phase is not None:
+            self.rig.set_walk_phase(phase)
+        self.rig.step(0., self.side, 0., 0.)
+        if entering:
+            self.root = QPointF(self.portal.x-direction*self.portal_span(), area.bottom()-6+self.ground_offset())
+        self.portal_floor_delta = self.root.y()-(area.bottom()-6+self.ground_offset())
+        self.last_time = time.monotonic()
+        self.timer.start(16)
+        self.unsetCursor()
+        self.redraw()
+        self.show()
+
+    def advance_portal(self, dt):
+        portal = self.portal
+        # Use the same stride multiplier for the feet and root translation.
+        stride_time = dt*1.45
+        self.rig.step(stride_time, self.side, 0., 0., face=self.face_override or 0)
+        speed = self.rig.walk_speed
+        target = portal.x+self.facing*self.portal_span()
+        remaining = max(0., self.facing*(target-self.root.x()))
+        travel = min(remaining, speed*stride_time)
+        self.root.setX(self.root.x()+self.facing*travel)
+        portal.elapsed += dt
+        portal.remaining = (remaining-travel)/max(1., speed*1.45)
+        floor = self.display.availableGeometry().bottom()-6
+        self.root.setY(floor+self.ground_offset() + self.portal_floor_delta*(1.-smooth(portal.elapsed/.4)))
+        if travel < remaining:
+            self.redraw()
+            return
+        self.portal = None
+        if portal.entering:
+            self.mode = "walk"
+            self.skip_hover = True
+            self.next_rest = time.monotonic()+random.uniform(120, 240)
+            self.redraw()
+        else:
+            self.mode = "exit"
+            self.timer.stop()
+            self.hide()
+            self.walkedOut.emit()
 
     def start_exit(self, direction):
         self.clear_window_highlight()
@@ -1394,11 +1601,9 @@ class Amiya(QWidget):
         self.timer.start(16)
         self.redraw()
 
-    def paint_edge(self, widget, origin):
-        painter = QPainter(widget)
-        painter.setCompositionMode(QPainter.CompositionMode_Source)
-        painter.fillRect(widget.rect(), Qt.transparent)
-        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+    def draw_edge_frame(self, widget, origin):
+        self.clear_frame(widget)
+        painter = QPainter(widget.frame)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.save()
         painter.translate(origin)
@@ -1406,10 +1611,15 @@ class Amiya(QWidget):
         rig = self.rig
         painter.drawImage(QRectF(-rig.base.x()/DENSITY, -rig.base.y()/DENSITY,
                                  rig.size/DENSITY, rig.size/DENSITY), rig.frame)
+        if rig.carrying:
+            draw_packet(painter, self)
         painter.restore()
         if self.owner:
             self.paint_badge(painter, self.edge_badge.translated(origin.toPoint()))
         painter.end()
+        if self.native_shape:
+            set_visible_shape(widget, visible_region(widget.frame, widget.size()))
+        widget.update()
 
     @staticmethod
     def place_view(widget, area, root, edge):
@@ -1427,28 +1637,18 @@ class Amiya(QWidget):
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
             self.edge_badge = QRect(-width//2, self.silhouette().boundingRect().top()-25, width, 22)
             self.name_rect = self.edge_badge.translated(self.origin.toPoint())
-        if self.x11_shape:
-            rig = self.rig
-            size = rig.size // DENSITY
-            pixels = visible_region(rig.frame.scaled(size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
-            pixels.translate(round(-rig.base.x()/DENSITY), round(-rig.base.y()/DENSITY))
-            pixels = QTransform().scale(self.facing, 1).map(pixels)
-            if self.owner:
-                pixels |= QRegion(self.edge_badge)
-            self.setMask(pixels.translated(self.origin.toPoint()))
+        self.input_region = QRegion()
+        self.draw_edge_frame(self, self.origin)
         for button in self.buttons:
             button.hide()
-        self.update()
         if self.cross_target:
             target = self.cross_target.availableGeometry()
             if not self.edge_view:
                 self.edge_view = EdgeView(self)
             root = self.project_root(area, target)
             self.edge_view.origin = self.place_view(self.edge_view, target, root, -side)
-            if self.x11_shape:
-                self.edge_view.setMask(pixels.translated(self.edge_view.origin.toPoint()))
+            self.draw_edge_frame(self.edge_view, self.edge_view.origin)
             self.edge_view.show()
-            self.edge_view.update()
 
     def project_root(self, area, target):
         exit_x = area.right()+1 if self.facing > 0 else area.left()
@@ -1490,6 +1690,15 @@ class Amiya(QWidget):
         if self.display == removed:
             replacement = next((s for s in QApplication.screens() if s != removed), None)
             if replacement:
+                if self.portal:
+                    self.display = replacement
+                    self.return_portal_x = None
+                    self.root.setX(replacement.availableGeometry().center().x())
+                    if self.portal.entering:
+                        self.start_portal_entry(self.facing, self.rig.walk_phase(), replacement)
+                    else:
+                        self.start_portal_exit(self.facing)
+                    return
                 self.clear_crossing()
                 if self.mode in ("cross", "enter"):
                     self.mode = "walk"
@@ -1528,6 +1737,9 @@ class Amiya(QWidget):
         now = time.monotonic()
         dt = clamp(now - self.last_time, .001, .04)
         self.last_time = now
+        if self.portal:
+            self.advance_portal(dt)
+            return
         if self.music and self.music.stop_event.is_set() and not self.music.thread.is_alive():
             self.music = None
         if self.music and self.music.error:
@@ -1586,7 +1798,7 @@ class Amiya(QWidget):
         old_center = self.basis().map(self.rig.flip_center()) if recovering else QPointF()
         self.advance_swing(dt, held)
         impact, face = self.reaction(dt)
-        greeting = self.mode == "hover" and not self.menu_open and self.hover_time < .66
+        greeting = self.mode == "hover" and not self.menu_open and not self.rig.carrying and self.hover_time < .66
         speed = dt / (.24 if greeting else .30)
         self.hands = clamp(self.hands + (speed if greeting else -speed), 0., 1.)
         reach = self.hands*self.hands*(3. - 2.*self.hands)
@@ -1623,9 +1835,10 @@ class Amiya(QWidget):
         else:
             self.root.setY(ground_y)
             stride = self.rig.walk_speed * dt
-            if not self.menu_open and self.walk_to_rest(now, area, stride):
-                return
-            self.walk_across_displays(area, stride)
+            if not self.file_drag_over and self.file_press is None:
+                if not self.menu_open and self.walk_to_rest(now, area, stride):
+                    return
+                self.walk_across_displays(area, stride)
         if self.descent and not self.descent.airborne(self, dt):
             self.descent = None
         self.redraw()

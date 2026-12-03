@@ -1,6 +1,10 @@
 import unittest
+from types import SimpleNamespace
+
+from PySide6.QtCore import QPointF, QRect
 
 from roster import ROSTER
+from window_descent import WindowDescent
 from window_hang import WindowHang
 
 
@@ -23,3 +27,23 @@ class WindowHangFramesTest(unittest.TestCase):
                 self.assertIs(rear.frame(1, 200), rear.frame(1, 200))
                 larger = rear.frame(1, 400)
                 self.assertAlmostEqual(larger[2].y()/2, feet.y(), delta=1)
+
+    def test_draws_native_cell_and_keeps_anchors_while_crossing_dpi_levels(self):
+        rear = WindowHang("阿米娅")
+        cell, hands, feet = rear.cell(.5)
+        descent = WindowDescent.__new__(WindowDescent)
+        descent.back, descent.extension, descent.clearance = rear, .5, None
+        pet = SimpleNamespace(rig=SimpleNamespace(standing_height=rear.standing*.40),
+                              window_seat=SimpleNamespace(point=QPointF(220., 200.)),
+                              display=SimpleNamespace(availableGeometry=lambda: QRect(0, 0, 1200, 1000)))
+        for dpr in (1., 1.5, 2., 3.):
+            pet.devicePixelRatioF = lambda: dpr
+            descent.update_frame(pet)
+            self.assertEqual(descent.feet_offset, (feet-hands)*.40)
+            self.assertEqual(descent.target.topLeft(), hands*-.40)
+            if dpr == 1.:
+                self.assertEqual(descent.source, descent.image.rect())
+                self.assertAlmostEqual(descent.source.height(), cell.height()/2, delta=.5)
+            else:
+                self.assertIs(descent.image, rear.sheet)
+                self.assertEqual(descent.source, cell)

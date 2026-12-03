@@ -1,9 +1,9 @@
 """Rear-view window descent frames anchored at the hands and the bottom of the boots."""
 import json
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtGui import QImage
 
 from roster import ROSTER
@@ -28,28 +28,47 @@ def _sheet(asset):
 class WindowHang:
     def __init__(self, name):
         self.asset = ROSTER[name].asset
-        self.sheet = None
+        self.layout = _layout()[self.asset]
+        self.standing = self.layout["standing"]
         self.last_key = None
         self.last_frame = None
 
-    def frame(self, progress, standing_height_px):
-        """Return the facing-right-source image and its grip and sole anchors in pixels."""
-        layout = _layout()[self.asset]
-        anchors = layout["anchors"]
+    @cached_property
+    def sheet(self):
+        return _sheet(self.asset)
+
+    def cell(self, progress):
+        """Sheet rectangle and hand/sole positions measured from its top left."""
+        anchors = self.layout["anchors"]
         index = round(max(0., min(1., progress)) * (len(anchors) - 1))
-        width, height = layout["cell"]
-        cols = layout["columns"]
-        scaled_height = max(1, round(height * standing_height_px / layout["standing"]))
-        key = (index, scaled_height)
+        width, height = self.layout["cell"]
+        cols = self.layout["columns"]
+        gx, gy, fx, fy = anchors[index]
+        return (QRect(index % cols * width, index // cols * height, width, height),
+                QPointF(gx, gy), QPointF(fx, fy))
+
+    def texture(self, progress, cell, device_scale):
+        """Keep native texels until the final projection. Prefilter large reductions."""
+        if device_scale >= .5:
+            return self.sheet, cell
+        divisor = 2
+        while device_scale * divisor < .5:
+            divisor *= 2
+        image, _, _ = self.frame(progress, self.standing/divisor)
+        return image, image.rect()
+
+    def frame(self, progress, standing_height_px):
+        """Return a standalone image and its grip and sole anchors in image pixels."""
+        cell, grip, feet = self.cell(progress)
+        scaled_height = max(1, round(cell.height() * standing_height_px / self.standing))
+        key = (cell, scaled_height)
         if key == self.last_key:
             return self.last_frame
-        if self.sheet is None:
-            self.sheet = _sheet(self.asset)
-        frame = self.sheet.copy(index % cols * width, index // cols * height, width, height)
-        if scaled_height != height:
+        frame = self.sheet.copy(cell)
+        if scaled_height != cell.height():
             frame = frame.scaledToHeight(scaled_height, Qt.TransformationMode.SmoothTransformation)
-        sx, sy = frame.width() / width, frame.height() / height
-        gx, gy, fx, fy = anchors[index]
+        sx, sy = frame.width() / cell.width(), frame.height() / cell.height()
         self.last_key = key
-        self.last_frame = frame, QPointF(gx * sx, gy * sy), QPointF(fx * sx, fy * sy)
+        self.last_frame = (frame, QPointF(grip.x()*sx, grip.y()*sy),
+                           QPointF(feet.x()*sx, feet.y()*sy))
         return self.last_frame

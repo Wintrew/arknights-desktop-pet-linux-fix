@@ -2,7 +2,7 @@
 
 根目录的项目非商业许可证适用于项目贡献者原创的程序、动画控制逻辑、构建脚本、测试和文档文字，仅允许非商业使用。发行包在 `Licenses/LICENSE` 中附有相同文本。
 
-这是免费的非官方同人桌宠。《明日方舟》的角色名称、美术、纹理、骨骼和预制动作归上海鹰角网络有限公司及相应权利人。基建模型来源 Ark-Models 注明仅限非商业用途。战斗背面模型来源 ArknightsResource 将其项目用途说明为学习和研究。使用角色内容渲染出的 `assets/back`、`assets/back-dance`、`assets/hang` 图像、应用图标（含 `packaging/Amiya.ico`）、教程截图和演示中的角色画面同样涉及原素材权利。[基建素材版权声明](https://github.com/isHarryh/Ark-Models#版权声明) · [战斗素材来源声明](https://github.com/fexli/ArknightsResource/blob/53d2ac251329a54d714dec3b0b6fbdbedef1df17/README.md#0x00-legal-notice)
+这是免费的非官方同人桌宠。《明日方舟》的角色名称、美术、纹理、骨骼和预制动作归上海鹰角网络有限公司及相应权利人。基建模型来源 Ark-Models 注明仅限非商业用途。战斗背面模型来源 ArknightsResource 将其项目用途说明为学习和研究。使用角色内容渲染出的 `assets/back`、`assets/back-dance`、`assets/hang` 图像、设备列表头像（`assets/portraits`）、应用图标（含 `packaging/Amiya.ico`）、教程截图和演示中的角色画面同样涉及原素材权利。[基建素材版权声明](https://github.com/isHarryh/Ark-Models#版权声明) · [战斗素材来源声明](https://github.com/fexli/ArknightsResource/blob/53d2ac251329a54d714dec3b0b6fbdbedef1df17/README.md#0x00-legal-notice)
 
 Spine C Runtime 3.8 版权所有 Esoteric Software LLC。集成和分发适用随附的 2019 年版 Spine Runtimes License Agreement。如未按 Spine Editor License Agreement 第 2 节取得集成授权，则每位产品用户须取得自己的 Spine Editor 许可证。完整条款在仓库的 `vendor/spine-c/LICENSE` 及发行包的 Licenses/Spine 目录中。[Spine 运行时许可证](https://github.com/EsotericSoftware/spine-runtimes/blob/3.8/LICENSE)
 
@@ -11,6 +11,8 @@ macOS、Windows 和 Linux 包动态加载 Qt、PySide6 和 Shiboken6（6.8.3）�
 发行包随附 CPython 3.12.10 和 PyInstaller 6.22.3 引导程序。Python 许可和 PyInstaller 引导程序例外条款位于 macOS 应用的 `Contents/Resources/Licenses` 或 Windows、Linux 文件夹的 `_internal/Licenses`。[CPython 源码](https://github.com/python/cpython/tree/v3.12.10) · [PyInstaller 源码](https://github.com/pyinstaller/pyinstaller)
 
 Linux 的声音采集使用桌面系统提供的 `libpulse.so.0`。随 Linux 包分发的 Ubuntu 共享库版权声明位于 `_internal/Licenses/Ubuntu`。
+
+Windows 与 Linux 安装包使用 cryptography 生成局域网文件传输的临时设备证书。cryptography、cffi 及 pycparser 的许可随包附于 Licenses 目录。macOS 使用系统自带的 LibreSSL 生成证书。
 
 Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库和依赖 six 的许可随 Linux 包分发。[python-xlib 源码](https://github.com/python-xlib/python-xlib) · [six 源码](https://github.com/benjaminp/six)
 
@@ -24,4 +26,4 @@ Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库�
 
 背身舞步和扒窗下落使用同一批默认服装的背面骨骼制作。`assets/back-dance` 收录「背身踏拍」和「背身回望」，`assets/hang` 收录每位干员抓住窗沿、屈膝以及放直身体的连续姿态和抓点。
 
-`assets/back` 中的透明帧图使用阿米娅、淬羽赫默、新约能天使、塞雷娅、缪尔赛思、霍尔海雅、万顷、塔露拉（友方）和复奏默认服装的战斗背面骨骼与原版 Idle 动作渲染。渲染时隐藏了战斗武器及其特效。新约能天使使用随基建模型提供的同名高分辨率背面纹理。角色美术、纹理和动作的权利归原权利人所有。[战斗背面素材来源](https://github.com/fexli/ArknightsResource/tree/53d2ac251329a54d714dec3b0b6fbdbedef1df17/spine) · [基建素材来源](https://github.com/isHarryh/Ark-Models)
+`assets/back` 中的透明帧图使用阿米娅、淬羽赫默、新约能天使、塞雷娅、缪尔赛思、霍尔海雅、万顷、塔露拉（友方）和复奏默认服装的战斗背面骨骼与原版 Idle 动作渲染。渲染时隐藏了战斗武器及其特效。新约能天使和塔露拉（友方）的基建图集还收录了同一服装的高分辨率背面部件，转身、背身舞步和扒窗动作均使用这些部件。角色美术、纹理和动作的权利归原权利人所有。[战斗背面素材来源](https://github.com/fexli/ArknightsResource/tree/53d2ac251329a54d714dec3b0b6fbdbedef1df17/spine) · [基建素材来源](https://github.com/isHarryh/Ark-Models)

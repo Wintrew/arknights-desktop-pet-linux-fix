@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from bake import MODELS, library, load_model
+from bake import HD_REAR_ATLASES, MODELS, SCALE, library, load_model
 from roster import ROSTER
 
 
@@ -42,7 +42,7 @@ def render_figure(api, model, reset, draw, key, sway, move):
     idle(0.)
     bounds = draw().getchannel("A").point(lambda a: 255*(a >= 20)).getbbox()
     body_height = bounds[3]-bounds[1]
-    unit = body_height/380.
+    unit = body_height/(380.*SCALE)
     sole = draw(feet=True).getbbox()
     cx, base = round((sole[0]+sole[2])/2), sole[3]
     frames = []
@@ -73,7 +73,8 @@ def render_figure(api, model, reset, draw, key, sway, move):
     bounds = [im.getchannel("A").point(lambda a: 255*(a>=12)).getbbox() for im in frames]
     radius = max(max(cx-b[0], b[2]-cx) for b in bounds)+2
     height = max(body_height+3, base-min(b[1] for b in bounds)+2)
-    w, h = round(2*radius*340/height), 340
+    h = 440 if key in HD_REAR_ATLASES else 340
+    w = round(2*radius*h/height)
     sheet = Image.new("RGBA", (6*w, 4*h))
     for i, frame in enumerate(frames):
         cell = frame.crop((cx-radius, base-height, cx+radius, base)).resize((w, h), Image.Resampling.LANCZOS)
@@ -95,7 +96,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     for profile in ROSTER.values():
         key = profile.asset.removeprefix("build_char_")
-        model, reset, draw = load_model(api, args.source, key, dim=1000, scale=1.)
+        model, reset, draw = load_model(api, args.source, key)
         try:
             names = (ct.c_char_p*6)(*(part.encode() for chain in MODELS[key][1] for part in chain))
             if not api.dance_bind_legs(model, names):
@@ -103,7 +104,8 @@ def main():
             for move in ("step", "glance"):
                 sheet = render_figure(api, model, reset, draw, key, profile.dance.sway, move)
                 path = args.output / f"char_{key}-{move}.webp"
-                sheet.save(path, "WEBP", quality=94, method=4, alpha_quality=100)
+                # Preserve color edges on hair ornaments and translucent fabric.
+                sheet.save(path, "WEBP", lossless=True, quality=65, method=4)
                 print(path, flush=True)
         finally:
             api.model_close(model)

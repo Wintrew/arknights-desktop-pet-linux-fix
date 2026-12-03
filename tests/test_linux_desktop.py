@@ -63,7 +63,7 @@ class LinuxDesktopTest(unittest.TestCase):
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)
         pet.timer.stop()
-        pet.x11_shape = True
+        pet.native_shape = True
         pet.mode, pet.facing = "enter", 1
         pet.root.setX(pet.display.availableGeometry().left() + 30)
         pet.draw_crossing()
@@ -71,7 +71,13 @@ class LinuxDesktopTest(unittest.TestCase):
         self.assertFalse(first.isEmpty())
         pet.root.setX(pet.root.x() + 60)
         pet.draw_crossing()
-        self.assertEqual(pet.mask(), first.translated(60, 0))
+        # Extra parts of the sprite become visible as it enters the viewport.
+        self.assertEqual(pet.mask().translated(-60, 0).intersected(pet.rect()), first)
+        self.assertEqual(pet.mask(), visible_region(pet.frame, pet.size()))
+        pet.root.setX(pet.display.availableGeometry().left() - pet.width())
+        pet.draw_crossing()
+        self.assertFalse(pet.mask().isEmpty())
+        self.assertTrue(pet.mask().intersected(pet.rect()).isEmpty())
 
     def test_recall_without_tray_and_when_tray_disappears(self):
         with tempfile.TemporaryDirectory() as tmp:

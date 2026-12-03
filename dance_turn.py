@@ -27,9 +27,9 @@ class DanceTurn:
             if self.rear_move != move:
                 self.rear_move = move
                 self.rear_view = BackView(self.name, move)
-            back = self.rear_view.frame(loop_phase, self.height)
+            back = self.rear_view.frame(loop_phase)
         else:
-            back = self.back.frame(phase, self.height)
+            back = self.back.frame(phase)
         rear = back is not None and not back.isNull()
         # Accelerate out of the wind-up and slow through the finish. Rigs
         # without a reverse view pivot to three-quarter profile and return.

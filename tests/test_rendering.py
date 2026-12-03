@@ -7,11 +7,11 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
-from pet import Amiya
+from pet import Amiya, visible_region
 from rig import Rig, ROOT
 from roster import ROSTER
 
@@ -50,6 +50,50 @@ class RenderingTest(unittest.TestCase):
         rig.api.model_prepare_atlas(rgba, 3)
         self.assertEqual(list(rgba), [8, 4, 1, 8, 32, 19, 32, 32, 0, 0, 0, 0])
 
+    def test_grip_tolerance_does_not_paint_or_capture_empty_desktop(self):
+        for size in (60, 80, 100):
+            with self.subTest(size=size):
+                pet = Amiya("阿米娅", size=size)
+                self.addCleanup(pet.rig.close)
+                self.addCleanup(pet.close)
+                pet.timer.stop()
+                pet.native_shape = True
+                pet.redraw()
+                # Render the unadorned model independently of the input path.
+                clean = QImage(pet.frame.size(), pet.frame.format())
+                clean.setDevicePixelRatio(pet.frame.devicePixelRatio())
+                clean.fill(Qt.transparent)
+                painter = QPainter(clean)
+                painter.setRenderHint(QPainter.SmoothPixmapTransform)
+                pet.paint_front(painter)
+                painter.end()
+                painted = visible_region(clean, pet.size())
+                self.assertEqual(pet.mask(), painted)
+                self.assertTrue((pet.input_region - painted).isEmpty())
+                for kind, side, center, _ in pet.grip_targets():
+                    self.assertTrue(pet.input_region.contains(center.toPoint()))
+                    self.assertEqual(pet.pick_grip(center), (kind, side))
+
+    def test_retina_mask_includes_faint_subpixels_without_adding_neighbours(self):
+        image = QImage(6, 4, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        image.setDevicePixelRatio(2.)
+        image.setPixel(3, 3, 1 << 24)
+        region = visible_region(image, QSize(3, 2))
+        self.assertEqual([(x, y) for x in range(3) for y in range(2)
+                          if region.contains(QPoint(x, y))], [(1, 1)])
+
+    def test_fully_hidden_portal_frame_never_resets_to_rectangular_input(self):
+        pet = Amiya("阿米娅", size=80, owner="访客")
+        self.addCleanup(pet.rig.close)
+        self.addCleanup(pet.close)
+        pet.native_shape = True
+        pet.start_portal_entry(1, 0., pet.display)
+        pet.timer.stop()
+        self.assertFalse(pet.mask().isEmpty())
+        self.assertTrue(pet.mask().intersected(pet.rect()).isEmpty())
+        self.assertTrue(pet.input_region.isEmpty())
+
     @unittest.skipUnless(sys.platform in ("win32", "darwin"), "per-pixel native desktop window")
     def test_window_preserves_soft_alpha_separately_from_input(self):
         pet = Amiya(size=100)
@@ -57,7 +101,7 @@ class RenderingTest(unittest.TestCase):
         self.addCleanup(pet.close)
         pet.timer.stop()
         pet.show()
-        self.assertTrue(pet.mask().isEmpty())
+        self.assertEqual(pet.mask().isEmpty(), not pet.native_shape)
         self.assertFalse(pet.input_region.isEmpty())
         for direction in (1, -1):
             pet.facing = direction

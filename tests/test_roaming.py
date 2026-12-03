@@ -97,9 +97,10 @@ class RoamingTest(unittest.TestCase):
 
     def test_tray_window_seating_switch_applies_to_arriving_guests(self):
         self.host.tray_actions()
-        groups = {a.text(): a.menu() for a in self.host.tray_menu.actions()}
-        self.assertEqual(set(groups), {"设置", "动作"})
-        toggle = next(a for a in groups["设置"].actions() if a.text() == "允许坐上窗沿")
+        groups = {a.text(): a for a in self.host.tray_menu.actions()}
+        self.assertEqual(set(groups), {"召回我的桌宠", "设置", "退出桌宠"})
+        self.assertEqual({text for text, action in groups.items() if action.menu()}, {"设置"})
+        toggle = next(a for a in groups["设置"].menu().actions() if a.text() == "允许坐上窗沿")
         self.assertTrue(toggle.isChecked())
         toggle.trigger()
         self.discover_mesh()
@@ -107,7 +108,7 @@ class RoamingTest(unittest.TestCase):
         self.assertFalse(visitor.window_seating_enabled)
         self.assertTrue(self.owner.home.window_seating_enabled)
         self.host.tray_actions()
-        toggle = next(a for a in groups["设置"].actions() if a.text() == "允许坐上窗沿")
+        toggle = next(a for a in groups["设置"].menu().actions() if a.text() == "允许坐上窗沿")
         self.assertFalse(toggle.isChecked())
         toggle.trigger()
         self.assertTrue(visitor.window_seating_enabled)
@@ -180,8 +181,7 @@ class RoamingTest(unittest.TestCase):
             self.walk_to_wall(visitor)
             self.until(lambda: self.third.guests and not self.host.guests)
         self.owner.tray_actions()
-        commands = next(a.menu() for a in self.owner.tray_menu.actions() if a.text() == "动作")
-        recall = next(a for a in commands.actions() if a.text() == "召回我的桌宠")
+        recall = next(a for a in self.owner.tray_menu.actions() if a.text() == "召回我的桌宠")
         self.assertTrue(recall.isEnabled())
         recall.trigger()
         self.until(lambda: self.owner.home.isVisible() and not self.third.guests)

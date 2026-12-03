@@ -1,4 +1,4 @@
-"""Bake the nine rear Spine models into hand-anchored window animations.
+"""Bake unarmed turn and hand-anchored window animations from rear Spine models.
 
 Pass a directory containing the unpacked battle Back char_*.{skel,atlas,png}
 triplets, and the compiled pose.c helper (--library). Run from the repo root.
@@ -14,7 +14,7 @@ import json
 import math
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 from PySide6.QtGui import QImage
 
 
@@ -50,6 +50,9 @@ MODELS = {
                  ("F_Weapon", "B_Weapon", "F_Light", "B_Hand_R_Open"), 1),
 }
 DIM, SCALE, COUNT, COLS = 1000, 1.3, 25, 5
+# These base atlases contain all regions referenced by the battle Back skeleton
+# at twice the battle atlas's texel density, including the trimmed offsets.
+HD_REAR_ATLASES = {"1041_angel2", "4247_oxi"}
 
 
 def library(path):
@@ -67,10 +70,54 @@ def library(path):
     return api
 
 
+def prepare_bake_atlas(texture, lines):
+    """Reconstruct each packed sprite separately before warping it through the mesh."""
+    width, height = texture.width(), texture.height()
+    source = Image.frombytes("RGBa", (width, height), bytes(texture.constBits()))
+    factor = 3
+    atlas = list(lines)
+    sprites = []
+    out_x = out_y = row_height = 0
+    for i, line in enumerate(lines):
+        field, sep, value = line.strip().partition(":")
+        if not sep:
+            continue
+        if field == "rotate":
+            # Spine 3.8 accepts true/false and explicit quarter turns.
+            rotated = value.strip() in {"true", "90", "270"}
+        elif field == "xy":
+            x, y = map(int, value.split(","))
+            coord_line = i
+        elif field in {"size", "orig", "offset"} and i > 1:
+            a, b = map(int, value.split(","))
+            atlas[i] = f"  {field}: {a*factor},{b*factor}"
+            if field != "size":
+                continue
+            w, h = (b, a) if rotated else (a, b)
+            # Mesh attachments in polygon-packed atlases can have overlapping
+            # rectangles. Repack the bake copy so each tile gets its own border.
+            if out_x + w > width:
+                out_y += row_height
+                out_x = row_height = 0
+            atlas[coord_line] = f"  xy: {out_x*factor},{out_y*factor}"
+            sprites.append((x, y, w, h, out_x, out_y))
+            out_x += w
+            row_height = max(row_height, h)
+    output = Image.new("RGBa", (width*factor, (out_y+row_height)*factor))
+    atlas[1] = f"size: {output.width},{output.height}"
+    for x, y, w, h, out_x, out_y in sprites:
+        # Interpolate premultiplied color against transparent padding.
+        sprite = ImageOps.expand(source.crop((x, y, x+w, y+h)), 2)
+        box = (2, 2, 2+w, 2+h)
+        sprite = sprite.resize((w*factor, h*factor), Image.Resampling.BICUBIC, box)
+        output.paste(sprite, (out_x*factor, out_y*factor))
+    return output, ("\n" + "\n".join(atlas) + "\n").encode()
+
+
 def load_model(api, source, key, dim=DIM, scale=SCALE):
     arms, _, hide, _ = MODELS[key]
     base = source / ("char_" + key)
-    atlas = Path("assets") / ("build_char_" + key) if key.endswith("angel2") else base
+    atlas = Path("assets") / ("build_char_" + key) if key in HD_REAR_ATLASES else base
     texture = QImage(str(atlas.with_suffix(".png"))).convertToFormat(QImage.Format_RGBA8888)
     if texture.isNull():
         raise ValueError(atlas)
@@ -82,17 +129,20 @@ def load_model(api, source, key, dim=DIM, scale=SCALE):
     atlas_lines = atlas.with_suffix(".atlas").read_text().strip().splitlines()
     if "size:" not in atlas_lines[1]:
         atlas_lines.insert(1, f"size: {texture.width()},{texture.height()}")
-    atlas_data = ("\n" + "\n".join(atlas_lines) + "\n").encode()
+    reconstructed, atlas_data = prepare_bake_atlas(texture, atlas_lines)
+    tw, th = reconstructed.size
+    pixels = bytearray(reconstructed.tobytes())
+    buf = (ct.c_ubyte * len(pixels)).from_buffer(pixels)
+    api.model_prepare_atlas(buf, tw*th)
     skeleton = base.with_suffix(".skel").read_bytes()
     model = api.hang_open(atlas_data, len(atlas_data), skeleton, len(skeleton))
     if not model:
         raise ValueError(f"Cannot load {key}")
-    pixels = bytes(texture.constBits())
 
     def draw(feet=False, grasp=False):
         img = QImage(dim, dim, QImage.Format_RGBA8888_Premultiplied)
-        api.hang_draw(model, ct.addressof(ct.c_ubyte.from_buffer(img.bits())), dim, pixels,
-                      texture.width(), texture.height(), scale, int(feet), arms[0][-1].encode() if grasp else None,
+        api.hang_draw(model, ct.addressof(ct.c_ubyte.from_buffer(img.bits())), dim, buf,
+                      tw, th, scale, int(feet), arms[0][-1].encode() if grasp else None,
                       arms[1][-1].encode() if grasp and len(arms)>1 else None,
                       arms[0][1].encode() if grasp else None,
                       arms[1][1].encode() if grasp and len(arms)>1 else None)
@@ -107,10 +157,37 @@ def load_model(api, source, key, dim=DIM, scale=SCALE):
     return model, reset, draw
 
 
-def bake(api, source, key, target):
+def bake_turn(reset, draw, key, target):
+    frames = []
+    for i in range(8):
+        phase = i / 8
+        if key == "4027_heyak":
+            phase = (.085 + .135*math.sin(math.tau*(i+.2)/8)) % 1.
+        elif key == "4119_wanqin":
+            phase = i / 16  # One complete motion of the twice-repeated idle.
+        reset(phase)
+        frame = draw()
+        bounds = frame.getchannel("A").point(lambda a: 255*(a >= 12)).getbbox()
+        feet = draw(feet=True).getchannel("A").point(lambda a: 255*(a >= 16)).getbbox()
+        cx = round((feet[0]+feet[2])/2)
+        if key in {"4119_wanqin", "4031_liesel", "4247_oxi"}:
+            cx = (feet[0]+feet[2])//2
+        frames.append((frame, bounds, cx, feet[3]))
+    height = max(sole-bounds[1] for _, bounds, _, sole in frames) + 2
+    radius = max(max(cx-bounds[0], bounds[2]-cx) for _, bounds, cx, _ in frames) + 2
+    w, h = round(2*radius*440/height), 440
+    sheet = Image.new("RGBA", (4*w, 2*h))
+    for i, (frame, _, cx, sole) in enumerate(frames):
+        cell = frame.crop((cx-radius, sole-height, cx+radius, sole))
+        sheet.paste(cell.resize((w, h), Image.Resampling.LANCZOS), (i%4*w, i//4*h))
+    sheet.save(target / ("build_char_" + key + ".png"), compress_level=7)
+
+
+def bake(api, source, key, target, turn_target):
     arms, legs, _, first_side = MODELS[key]
     model, reset, draw = load_model(api, source, key)
     try:
+        bake_turn(reset, draw, key, turn_target)
         reset()
         base_box = draw().getchannel("A").point(lambda a: 255 if a>=16 else 0).getbbox()
         base_feet = draw(True).getchannel("A").point(lambda a: 255 if a>=16 else 0).getbbox()
@@ -151,7 +228,8 @@ def bake(api, source, key, target):
     boxes = [im.getchannel("A").point(lambda a: 255 if a>=6 else 0).getbbox() for im in frames]
     x, y = min(b[0] for b in boxes)-2, min(b[1] for b in boxes)-2
     r, b = max(b[2] for b in boxes)+2, max(b[3] for b in boxes)+2
-    ratio = min(1., 400 / standing)
+    target_height = 440 if key in HD_REAR_ATLASES else 400
+    ratio = min(1., target_height / standing)
     w, h = round((r-x)*ratio), round((b-y)*ratio)
     sx, sy = w/(r-x), h/(b-y)
     sheet = Image.new("RGBA", (COLS*w, math.ceil(COUNT/COLS)*h))
@@ -170,9 +248,12 @@ if __name__ == "__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--library", required=True, type=Path)
+    parser.add_argument("--output", type=Path, default=Path("assets/hang"))
+    parser.add_argument("--turn-output", type=Path, default=Path("assets/back"))
     args=parser.parse_args()
-    target=Path("assets/hang")
+    target=args.output
     target.mkdir(parents=True,exist_ok=True)
+    args.turn_output.mkdir(parents=True,exist_ok=True)
     api=library(args.library)
-    manifest=dict(bake(api,args.source,key,target) for key in MODELS)
+    manifest=dict(bake(api,args.source,key,target,args.turn_output) for key in MODELS)
     (target/"frames.json").write_text(json.dumps(manifest,separators=(",",":"))+"\n", encoding="utf-8")
