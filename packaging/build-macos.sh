@@ -6,7 +6,7 @@ version=$(cat packaging/VERSION)
 stage="build/release"
 mkdir -p "$stage/Amiya.iconset" dist
 cc -O2 -std=c99 -dynamiclib -arch arm64 -arch x86_64 -mmacosx-version-min=14.4 \
-    -Ivendor/spine-c/include native/amiya.c native/media.m native/audio_mac.m -framework CoreAudio -framework AppKit -framework ApplicationServices vendor/spine-c/src/spine/*.c -o "$stage/libamiya.dylib"
+    -Ivendor/spine-c/include native/amiya.c native/media.m native/audio_mac.m -framework CoreAudio -framework QuartzCore -framework AppKit -framework ApplicationServices vendor/spine-c/src/spine/*.c -o "$stage/libamiya.dylib"
 "$python" - <<'PY'
 from pathlib import Path
 from PySide6.QtCore import Qt, QRectF

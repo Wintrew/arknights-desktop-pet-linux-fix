@@ -1,5 +1,5 @@
 """Default skins and their Spine joint/slot bindings, in menu order."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 
@@ -44,6 +44,8 @@ class Character:
     idle: str = "Relax"
     dance: DanceStyle = DanceStyle()
     foreground_dance_arm: bool = False
+
+    motion_asset: str = ""
 
     @property
     def hand_sides(self):
@@ -138,3 +140,6 @@ ROSTER = {
         dance=DanceStyle(stance=28., sway=.88, dip=1., jump=.94, arm_open=-4., smile=.80),
     ),
 }
+
+# The whale maid wears project-drawn parts on the existing two-arm motion rig.
+ROSTER["大肥鱼"] = replace(ROSTER["塞雷娅"], asset="dafeiyu", motion_asset=ROSTER["塞雷娅"].asset)

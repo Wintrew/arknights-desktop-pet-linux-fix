@@ -74,3 +74,79 @@ int pet_visible_windows(PetWindow *out, int capacity) {
         return count;
     }
 }
+
+// QWidget::winId() is an NSView on Cocoa. Order the existing panel without
+// making it key or changing the relative order of the host application's windows.
+int pet_host_layer(void *view, uint32_t host, int restoreLevel) {
+    @autoreleasepool {
+        NSWindow *window = [(__bridge NSView *)view window];
+        if (!window) return restoreLevel;
+        NSInteger previous = window.level;
+        if (host) {
+            if (window.level != NSNormalWindowLevel) window.level = NSNormalWindowLevel;
+            if (window.visible) [window orderWindow:NSWindowAbove relativeTo:host];
+        } else {
+            window.level = restoreLevel;
+        }
+        return (int)previous;
+    }
+}
+
+int pet_window_exists(uint32_t host) {
+    @autoreleasepool {
+        // IncludingWindow enumerates only on-screen windows. A description
+        // requested by ID survives miniaturization and leaving this Space.
+        const void *value = (const void *)(uintptr_t)host;
+        CFArrayRef ids = CFArrayCreate(NULL, &value, 1, NULL);
+        CFArrayRef descriptions = CGWindowListCreateDescriptionFromArray(ids);
+        CFRelease(ids);
+        if (!descriptions) return 0;
+        BOOL exists = CFArrayGetCount(descriptions) > 0;
+        CFRelease(descriptions);
+        return exists;
+    }
+}
+
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+
+// Only the narrow ring emits extended linear light. AppKit keeps the regular
+// SDR sprite and all desktop UI in their own compositing layers.
+int pet_halo_edr(void *nativeView, double x, double y, double w, double h) {
+    static char key;
+    NSView *view = (__bridge NSView *)nativeView;
+    CALayer *layer = objc_getAssociatedObject(view, &key);
+    NSString *appearance = [view.effectiveAppearance bestMatchFromAppearancesWithNames:
+                             @[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+    if (w <= 0 || !view.layer || ![appearance isEqual:NSAppearanceNameDarkAqua] ||
+        view.window.screen.maximumPotentialExtendedDynamicRangeColorComponentValue <= 1.) {
+        [layer removeFromSuperlayer];
+        objc_setAssociatedObject(view, &key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return 0;
+    }
+    if (!layer) {
+        const int width=96, height=28;
+        float pixels[width*height*4];
+        for (int j=0;j<height;j++) for (int i=0;i<width;i++) {
+            double r=hypot((i+.5-width*.5)/(width*.48),(j+.5-height*.5)/(height*.43));
+            float a=.9*fmax(0.,1.-fabs(r-.89)/.11);
+            float *p=pixels+4*(j*width+i);
+            p[0]=1.16*a; p[1]=1.10*a; p[2]=1.02*a; p[3]=a;
+        }
+        NSData *data=[NSData dataWithBytes:pixels length:sizeof(pixels)];
+        CGDataProviderRef source=CGDataProviderCreateWithCFData((CFDataRef)data);
+        CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+        CGImageRef image=CGImageCreate(width,height,32,128,width*16,space,kCGBitmapFloatComponents |
+                      kCGBitmapByteOrder32Host | kCGImageAlphaPremultipliedLast,source,NULL,true,kCGRenderingIntentDefault);
+        layer=[CALayer layer];
+        layer.wantsExtendedDynamicRangeContent=YES;
+        layer.contents=(id)image;
+        CGImageRelease(image); CGColorSpaceRelease(space); CGDataProviderRelease(source);
+        [view.layer addSublayer:layer];
+        objc_setAssociatedObject(view,&key,layer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    layer.frame=CGRectMake(x,view.layer.geometryFlipped ? y : view.bounds.size.height-y-h,w,h);
+    [CATransaction commit];
+    return 1;
+}

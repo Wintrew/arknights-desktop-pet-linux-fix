@@ -7,7 +7,7 @@ from threading import Condition, Thread
 import time
 from typing import NamedTuple
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QGuiApplication
 
 
@@ -249,3 +249,122 @@ def visible_windows(wait=False, screen=None):
         if not native.isEmpty():
             displays.append((s, native))
     return _on_screen(windows, displays, screen) if displays else []
+
+
+@lru_cache(maxsize=1)
+def _mac_layer_api():
+    from rig import library_path
+    lib = ct.CDLL(str(library_path()))
+    lib.pet_host_layer.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_int]
+    lib.pet_host_layer.restype = ct.c_int
+    lib.pet_window_exists.argtypes = [ct.c_uint32]
+    lib.pet_window_exists.restype = ct.c_int
+    return lib
+
+
+@lru_cache(maxsize=1)
+def _layer_display():
+    # The enumeration worker uses a separate connection.
+    from Xlib.display import Display
+    return Display()
+
+
+def window_exists(host):
+    """A minimized or off-workspace host can still own a sleeping pet."""
+    platform = QGuiApplication.platformName()
+    if platform == "cocoa":
+        return bool(_mac_layer_api().pet_window_exists(host))
+    if platform == "windows":
+        from ctypes import wintypes as wt
+        user = ct.windll.user32
+        user.IsWindow.argtypes = [wt.HWND]
+        return bool(user.IsWindow(host))
+    if platform == "xcb":
+        from Xlib import error
+        try:
+            _layer_display().create_resource_object("window", host).get_attributes()
+            return True
+        except error.BadWindow:
+            return False
+    return False
+
+
+def _win_order(wid, host):
+    from ctypes import wintypes as wt
+    api = ct.windll.user32
+    api.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT]
+    flags = 0x0213  # NOOWNERZORDER | NOACTIVATE | NOMOVE | NOSIZE
+    if not host:
+        api.SetWindowPos(wid, -1, 0, 0, 0, 0, flags)  # HWND_TOPMOST
+        return
+    api.GetWindowLongW.argtypes = [wt.HWND, ct.c_int]
+    api.GetWindow.argtypes = [wt.HWND, wt.UINT]
+    api.GetWindow.restype = wt.HWND
+    topmost = api.GetWindowLongW(host, -20) & 8  # WS_EX_TOPMOST
+    if (api.GetWindowLongW(wid, -20) & 8) != topmost:
+        api.SetWindowPos(wid, -1 if topmost else -2, 0, 0, 0, 0, flags)
+    before = api.GetWindow(host, 3)  # GW_HWNDPREV
+    if before == wid:
+        return
+    if before and (api.GetWindowLongW(before, -20) & 8) and not topmost:
+        before = 0  # Top of the normal band, beneath the topmost band.
+    api.SetWindowPos(wid, before, 0, 0, 0, 0, flags)
+
+
+def _x11_order(wid, host):
+    from Xlib import X, error
+    display = _layer_display()
+    window = display.create_resource_object("window", wid)
+    try:
+        if host:
+            # The pet bypasses the WM while seated. Its stacking sibling is
+            # the WM frame on the root, not the client inside that frame.
+            root = display.screen().root
+            sibling = display.create_resource_object("window", host)
+            tree = sibling.query_tree()
+            while tree.parent and tree.parent != root:
+                sibling = tree.parent
+                tree = sibling.query_tree()
+            window.configure(sibling=sibling, stack_mode=X.Above, onerror=lambda *_: True)
+        else:
+            window.configure(stack_mode=X.Above, onerror=lambda *_: True)
+        display.flush()
+    except error.XError:
+        pass  # Either window can disappear between enumeration and restacking.
+
+
+class HostLayer:
+    """Order a visible desktop overlay above its host, or restore its floating level."""
+    def __init__(self):
+        self.host = 0
+        self.original_level = 0
+        self.added_bypass = False
+
+    def sync(self, widget, host):
+        if not host and not self.host:
+            return
+        if host and not widget.isVisible():
+            return
+        platform = QGuiApplication.platformName()
+        if platform == "cocoa":
+            previous = _mac_layer_api().pet_host_layer(int(widget.winId()), host, self.original_level)
+            if not self.host:
+                self.original_level = previous
+        elif platform == "windows":
+            _win_order(int(widget.winId()), host)
+        elif platform == "xcb":
+            # Managed utility windows can float above ordinary windows even
+            # when the WM acknowledges _NET_RESTACK_WINDOW. Exact sibling
+            # order requires an override-redirect surface on the root.
+            if host and not self.host:
+                self.added_bypass = not bool(widget.windowFlags() & Qt.X11BypassWindowManagerHint)
+            if self.added_bypass and bool(self.host) != bool(host):
+                visible = widget.isVisible()
+                widget.setWindowFlag(Qt.X11BypassWindowManagerHint, bool(host))
+                if visible:
+                    widget.show()
+            if host or not self.added_bypass:
+                _x11_order(int(widget.winId()), host)
+            if not host:
+                self.added_bypass = False
+        self.host = host

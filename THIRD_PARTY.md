@@ -27,3 +27,11 @@ Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库�
 背身舞步和扒窗下落使用同一批默认服装的背面骨骼制作。`assets/back-dance` 收录「背身踏拍」和「背身回望」，`assets/hang` 收录每位干员抓住窗沿、屈膝以及放直身体的连续姿态和抓点。
 
 `assets/back` 中的透明帧图使用阿米娅、淬羽赫默、新约能天使、塞雷娅、缪尔赛思、霍尔海雅、万顷、塔露拉（友方）和复奏默认服装的战斗背面骨骼与原版 Idle 动作渲染。渲染时隐藏了战斗武器及其特效。新约能天使和塔露拉（友方）的基建图集还收录了同一服装的高分辨率背面部件，转身、背身舞步和扒窗动作均使用这些部件。角色美术、纹理和动作的权利归原权利人所有。[战斗背面素材来源](https://github.com/fexli/ArknightsResource/tree/53d2ac251329a54d714dec3b0b6fbdbedef1df17/spine) · [基建素材来源](https://github.com/isHarryh/Ark-Models)
+
+## 大肥鱼与塔露拉火雨
+
+大肥鱼是 DeepSeek 社区的鲸鱼娘。原型「溟月」由上善无形创作，鲸鱼女仆二次设计出自 ZipZipPipe。角色资料参照 YunYueSama 和 xiaoweigen 整理的设定。项目使用内置 ImageGen 参照女仆版六视图重新绘制了十二个透明部件，包括正背头部、后发、鲸尾、正背裙装、上臂、袖口、手、大腿、白袜和鞋，以现有双臂骨架驱动，并自行合成头像、背身舞步和扒窗动作。这组角色美术及其衍生帧采用 CC BY-NC-SA 4.0。[设定与署名记录](https://github.com/xiaoweigen/deepseek-dafeiyu-assets/blob/main/NOTICE.md) · [YunYueSama 角色设定](https://github.com/YunYueSama/codex-deepseek-pet) · [许可全文](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+
+生成要求为浅矢车菊蓝到天蓝色的长卷发、单根弯呆毛、带蓝结的白尖耳鳍、白褶发箍、鲸鱼围裙、金纹裙边、白褶袜与金扣圆头鞋。桌宠采用较宽的四肢轮廓和赛璐璐阴影。[部件目录](assets/dafeiyu)
+
+技能图标使用游戏战斗界面的 `sprite_skill_ready`。火雨取自国服 Android 资源版本 `26-11-27-15-06-12-14016618` 的 `battle/prefabs/effects/oxi.814139.ab`。桌宠将三技能 `oxi_skill_03_trail_01` 中的 `mesh_sphere_054` 三维核心和 `fire_34_6` 粒子图预渲染为透明动画帧，另行编排桌面上的弹道和时序。桌面火雨的横向队列参考 JT8-3 的「不息恶火」。[关卡实战图](https://maito52.hatenablog.com/entry/2025/01/12/000000) 这些游戏美术归鹰角网络及相应权利人。[游戏资源清单](https://ak.hycdn.cn/assetbundle/official/Android/assets/26-11-27-15-06-12-14016618/hot_update_list.json)

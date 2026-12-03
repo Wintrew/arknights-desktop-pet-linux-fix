@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import random
 import select
 import shutil
 import socket
@@ -25,6 +26,7 @@ from PySide6.QtNetwork import QHostAddress
 MAX_FILE_SIZE = 1_000_000_000
 MAX_FILES = 1024
 CHUNK = 128 * 1024
+UPLOAD_BYTES_PER_SECOND = 4 * 1024 * 1024
 MAX_HEADER = 1024 * 1024
 VERSION = "ark-pet/files/2"
 STAGING = ".deskpet-partials"
@@ -137,7 +139,26 @@ def _thread(call, *args):
     threading.Thread(target=call, args=args, daemon=True).start()
 
 
-def _publish(source, target):
+def _secure_client(sock, identity, peer):
+    _send(sock, dict(version=VERSION, src=identity.id, dst=peer, cert=identity.public))
+    public = _recv(sock, 4096).get("cert")
+    try:
+        return identity.secure_socket(sock, public, peer, server=False)
+    except (ValueError, ssl.SSLError) as exc:
+        raise InvalidOffer("对方未通过所选设备的身份验证") from exc
+
+
+def _reply_and_close(sock, message):
+    try:
+        _send(sock, message)
+    except OSError:
+        pass
+    finally:
+        _close(sock)
+
+
+def publish_file(source, target):
+    """Publish a staged local file without replacing an existing destination."""
     try:
         os.link(source, target)
     except OSError as exc:
@@ -189,8 +210,12 @@ class FileTransfer(QObject):
         self.listener = None
         self._dispatch.connect(self._main)
         net.filePull.connect(self.connect_back)
-        net.fileCancel.connect(self._peer_cancelled)
+        net.fileStatusRequested.connect(self._check_pending)
+        self._cancelled_batches = set()
+        self._checking = set()
         self._guard = threading.BoundedSemaphore(16)
+        self._pacing_lock = threading.Lock()
+        self._next_upload = 0.
         self._reverse = set()
         self._handshakes = set()
         self._lock = threading.Lock()
@@ -234,6 +259,8 @@ class FileTransfer(QObject):
                 self.failed.emit(job.key, "局域网穿屏已关闭", False)
         self.jobs.clear()
         self._reverse.clear()
+        self._cancelled_batches.clear()
+        self._checking.clear()
 
     def _listen(self, listener, identity):
         while self.listener is listener:
@@ -310,6 +337,17 @@ class FileTransfer(QObject):
             _close(sock)
             return
         job = self.jobs.get(key)
+        pair = (src, key)
+        # Only _secure_incoming can reach this point, after verifying the
+        # caller's certificate and reading the request inside that TLS stream.
+        if msg.get("type") in ("cancel", "check-cancel"):
+            if msg["type"] == "cancel" and job and job.peer == src:
+                self._cancel(job, "对方已取消传输")
+            _thread(_reply_and_close, sock, {"type": "cancel-status", "cancelled": pair in self._cancelled_batches})
+            return
+        if pair in self._cancelled_batches:
+            _thread(_reply_and_close, sock, {"type": "refuse"})
+            return
         if msg.get("type") == "push":
             if job is None:
                 if self._receive_slots_full():
@@ -390,7 +428,7 @@ class FileTransfer(QObject):
     def connect_back(self, peer_id, key):
         peer = self.net.file_devices().get(peer_id)
         if (not self.listener or not peer or not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key)
-                or key in self._reverse or len(self._reverse) >= 8):
+                or (peer_id, key) in self._cancelled_batches or key in self._reverse or len(self._reverse) >= 8):
             return
         job = self.jobs.get(key)
         if job is None:
@@ -415,12 +453,7 @@ class FileTransfer(QObject):
                 sock.settimeout(5.)
                 # Send only public routing credentials before mutual TLS. The
                 # job ID, filenames, resume offsets and data all stay inside it.
-                _send(sock, dict(version=VERSION, src=identity.id, dst=job.peer, cert=identity.public))
-                public = _recv(sock, 4096).get("cert")
-                try:
-                    channel = identity.secure_socket(sock, public, job.peer, server=False)
-                except (ValueError, ssl.SSLError) as exc:
-                    raise InvalidOffer("对方未通过所选设备的身份验证") from exc
+                channel = _secure_client(sock, identity, job.peer)
                 _send(channel, hello)
                 if _recv(channel, 1024) != {"type": "hello", "src": job.peer}:
                     raise InvalidOffer("设备身份不匹配")
@@ -494,7 +527,8 @@ class FileTransfer(QObject):
             self._fail(job, reason or "连接中断", True)
         else:
             job.state = "retrying"
-            QTimer.singleShot(job.tries*1500, self, lambda: self._connect(job) if job.state == "retrying" else None)
+            delay = round(1500 * 2**(job.tries-1) * random.uniform(.8, 1.2))
+            QTimer.singleShot(delay, self, lambda: self._connect(job) if job.state == "retrying" else None)
 
     def _fail(self, job, reason, retryable):
         if self._is_current(job):
@@ -513,13 +547,52 @@ class FileTransfer(QObject):
     def cancel(self, key):
         job = self.jobs.get(key)
         if job and self._cancel(job, "已取消传输"):
-            self.net.request_file_cancel(job.peer, key)
+            self._control(job, "cancel")
 
-    @Slot(str, str)
-    def _peer_cancelled(self, peer, key):
-        job = self.jobs.get(key)
-        if job and job.peer == peer:
-            self._cancel(job, "对方已取消传输")
+    @Slot(str)
+    def _check_pending(self, peer):
+        # An unverified hint can only request a rate-limited status check.
+        for job in tuple(self.jobs.values()):
+            if job.peer == peer and not job.committed and job.key not in self._checking:
+                self._checking.add(job.key)
+                self._control(job, "check-cancel")
+
+    def _control(self, job, kind):
+        listener = self.listener
+        remote = self.net.file_devices().get(job.peer)
+        if not listener or not remote:
+            self._checking.discard(job.key)
+            return
+        address = (QHostAddress(remote.address.toIPv4Address()).toString(), remote.file_port)
+        identity = self.net.file_identity
+
+        def complete(cancelled):
+            if self.listener is not listener:
+                return
+            if kind == "check-cancel":
+                QTimer.singleShot(1500, self, lambda: self._checking.discard(job.key))
+                if cancelled and self.jobs.get(job.key) is job:
+                    self._cancel(job, "对方已取消传输")
+            elif not cancelled:
+                # The other machine may be able to connect in the opposite direction.
+                def hint():
+                    if self.listener is listener and (job.peer, job.key) in self._cancelled_batches:
+                        self.net.request_file_status(job.peer)
+                hint()
+                QTimer.singleShot(2500, self, hint)
+                QTimer.singleShot(6000, self, hint)
+
+        def exchange():
+            cancelled = False
+            try:
+                with socket.create_connection(address, timeout=3.) as sock:
+                    with _secure_client(sock, identity, job.peer) as channel:
+                        _send(channel, dict(type=kind, version=VERSION, src=identity.id, dst=job.peer, job=job.key))
+                        cancelled = _recv(channel, 1024) == {"type": "cancel-status", "cancelled": True}
+            except (OSError, ValueError):
+                pass
+            self._post(lambda: complete(cancelled))
+        _thread(exchange)
 
     def _cancel(self, job, reason):
         with job.commit_guard:
@@ -533,6 +606,9 @@ class FileTransfer(QObject):
             _thread(self._discard_stage, job.stage)
         self.jobs.pop(job.key, None)
         self._reverse.discard(job.key)
+        pair = (job.peer, job.key)
+        self._cancelled_batches.add(pair)
+        QTimer.singleShot(3600_000, self, lambda: self._cancelled_batches.discard(pair))
         self.failed.emit(job.key, reason, False)
         return True
 
@@ -589,6 +665,14 @@ class FileTransfer(QObject):
                     block = src.read(min(CHUNK, size-offset))
                     if not block:
                         raise InvalidOffer("源文件已变化，请重新投递")
+                    # Reserve from one sender-wide budget, including resumed and
+                    # reverse connections. Do not accrue credit while idle.
+                    with self._pacing_lock:
+                        now = time.monotonic()
+                        slot = max(now, self._next_upload)
+                        self._next_upload = slot + len(block)/UPLOAD_BYTES_PER_SECOND
+                    if job.cancelled.wait(max(0., slot-time.monotonic())):
+                        raise Stopped()
                     sock.sendall(block)
                     offset += len(block)
                     now = time.monotonic()
@@ -662,7 +746,7 @@ class FileTransfer(QObject):
                 suffix = 1
                 while True:
                     try:
-                        _publish(source, target)
+                        publish_file(source, target)
                         break
                     except FileExistsError:
                         # Recover a publication interrupted between linking and

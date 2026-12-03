@@ -5,9 +5,9 @@ import ctypes as ct
 import os
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, Qt
 
-from window_edges import WindowEdge, _on_screen, _WindowCache, _windows_windows
+from window_edges import HostLayer, WindowEdge, _win_order, _on_screen, _WindowCache, _windows_windows
 
 
 class WindowEdgesTest(unittest.TestCase):
@@ -39,6 +39,38 @@ class WindowEdgesTest(unittest.TestCase):
               patch.object(ct, "WINFUNCTYPE", return_value=lambda fn: fn, create=True)):
             self.assertEqual(_windows_windows(), [WindowEdge(normal, QRect(16, 24, 400, 260)),
                                                   WindowEdge(tool, QRect(16, 24, 400, 260), False)])
+
+    def test_win32_orders_below_the_window_covering_the_host_without_focus(self):
+        api = Mock()
+        user = api.user32
+        pet, host, foreground = range(2**32 + 3, 2**32 + 6)
+        user.GetWindowLongW.side_effect = lambda h, unused: 8 if h == pet else 0
+        user.GetWindow.return_value = foreground
+        with patch.object(ct, "windll", api, create=True):
+            _win_order(pet, host)
+            self.assertEqual([args.args[1] for args in user.SetWindowPos.call_args_list],
+                             [-2, foreground])
+            self.assertTrue(all(args.args[-1] & 0x10 for args in user.SetWindowPos.call_args_list))
+            _win_order(pet, 0)
+            self.assertEqual(user.SetWindowPos.call_args.args[1], -1)
+
+    def test_x11_uses_an_unmanaged_sibling_only_while_attached(self):
+        for already_bypass in (False, True):
+            with self.subTest(bypass=already_bypass):
+                widget = Mock()
+                widget.windowFlags.return_value = Qt.X11BypassWindowManagerHint if already_bypass else Qt.Tool
+                widget.isVisible.return_value = True
+                widget.winId.return_value = 72
+                layer = HostLayer()
+                with (patch("window_edges.QGuiApplication.platformName", return_value="xcb"),
+                      patch("window_edges._x11_order") as order):
+                    layer.sync(widget, 18)
+                    layer.sync(widget, 18)
+                    layer.sync(widget, 0)
+                self.assertEqual([c.args[1] for c in widget.setWindowFlag.call_args_list],
+                                 [] if already_bypass else [True, False])
+                self.assertEqual([c.args for c in order.call_args_list],
+                                 [(72, 18), (72, 18)] + ([(72, 0)] if already_bypass else []))
 
     def test_mixed_dpi_keeps_full_coordinates_and_no_false_top_on_lower_screen(self):
         upper, lower = Mock(), Mock()

@@ -1,15 +1,17 @@
 from functools import lru_cache
 import math
 import os
+from pathlib import Path
 import random
 import sys
 import time
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
 import autostart
+from operator_effects import OperatorEffects
 from displays import display_neighbor
 from file_portal import FilePortal
 from file_hand import draw_packet, packet_rect
@@ -17,7 +19,7 @@ from media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_me
 from music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
 from rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
 from roster import ROSTER
-from window_edges import visible_windows
+from window_edges import HostLayer, visible_windows, window_exists
 from window_highlight import WindowHighlight
 from window_descent import WindowDescent
 from window_seat import find_seat
@@ -212,6 +214,7 @@ class Amiya(QWidget):
             role = saved_role if isinstance(saved_role, str) and saved_role in ROSTER else "阿米娅"
         self.setWindowTitle(role)
         self.owner = owner
+        self.effects = OperatorEffects()
         self.desktop = None
         self.file_press = None
         self.file_drag_over = False
@@ -231,6 +234,8 @@ class Amiya(QWidget):
         self.move_weights = [0.]*len(WEIGHTED_MOVES)
         self.bench = None
         self.window_seat = None
+        self.host_layer = HostLayer()
+        self.perch_suspended = False
         self.window_highlight = None
         self.descent = None
         self.join_after = 0.
@@ -292,7 +297,7 @@ class Amiya(QWidget):
         self.clear_window_highlight()
         self.clear_crossing()
         self.return_portal_x = None
-        self.window_seat = None
+        self.detach_window()
         self.descent = None
         self.waiting_for_duet = False
         self.wall_attempt = 0
@@ -444,6 +449,7 @@ class Amiya(QWidget):
 
     def redraw(self, refresh_hover_area=False):
         if self.mode in ("cross", "enter", "exit"):
+            self.effects.clear(self)
             self.draw_crossing()
             return
         corner = self.root - self.window_anchor
@@ -494,17 +500,20 @@ class Amiya(QWidget):
         self.body_region = QRegion(QBitmap.fromImage(mask))
         if refresh_hover_area and self.mode == "hover":
             self.hover_area = self.body_region
+        self.effects.layout(self)
         area = self.display.availableGeometry().translated(-self.pos()).intersected(self.rect())
         media_region = self.layout_media(area)
         if self.owner:
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
             cx = clamp(self.origin.x(), area.left()+width/2, area.right()-width/2)
             anchor = self.media_hover_bridge.top() if not self.media_hover_bridge.isEmpty() else self.body_region.boundingRect().top()
+            if not self.effects.target.isEmpty():
+                anchor = min(anchor, self.effects.target.top())
             if self.portal:
                 anchor = round(area.bottom()-6-self.rig.standing_height)
             top = max(1, area.top()+1, anchor-25)
             self.name_rect = QRect(round(cx-width/2), top, width, 22)
-        self.input_region = self.body_region | QRegion(self.name_rect) | media_region
+        self.input_region = self.body_region | QRegion(self.name_rect) | QRegion(self.effects.target.toAlignedRect()) | media_region
         if self.owner or self.portal:
             painter = QPainter(self.frame)
             self.paint_overlays(painter)
@@ -594,6 +603,8 @@ class Amiya(QWidget):
         width = size*len(self.buttons)
         left = round(clamp(self.origin.x()-width/2, area.left(), area.right()+1-width))
         crown = body.top()+.10*body.height()-4
+        if not self.effects.target.isEmpty():
+            crown = max(crown, self.effects.target.bottom()+size/2+3)
         top = round(clamp(crown-size/2, area.top()+(26 if self.owner else 0), area.bottom()+1-size))
         # This corridor only keeps the row open. Desktop clicks between the
         # character and the buttons still pass through transparent pixels.
@@ -662,14 +673,20 @@ class Amiya(QWidget):
             close = self.pick_grip(event.position()) is not None
             self.setCursor(Qt.OpenHandCursor if close else Qt.ArrowCursor)
 
+    def over_packet(self, position):
+        hit = self.basis().mapRect(packet_rect(self).adjusted(-6, -6, 6, 6)).translated(self.origin)
+        return hit.contains(position)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and not self.portal and self.rig.carrying and self.desktop:
-            hit = self.basis().mapRect(packet_rect(self).adjusted(-6, -6, 6, 6)).translated(self.origin)
-            if hit.contains(event.position()):
+            if self.over_packet(event.position()):
                 self.file_press = event.globalPosition()
                 event.accept()
                 return
         if event.button() != Qt.LeftButton or self.descent or self.portal or self.mode in ("flip", "cross", "exit", "enter"):
+            return
+        if self.effects.click(self, event.position()):
+            event.accept()
             return
         if self.mode in ("rest", "perch"):
             self.rest_press = event.globalPosition()
@@ -747,6 +764,8 @@ class Amiya(QWidget):
                 replacement.walk(False)
             replacement.step(.30 if self.mode in ("rest", "perch") else 0., self.side, self.weight, self.angle*self.facing,
                              self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip)
+            self.effects.clear(self)
+            self.effects = OperatorEffects()
             previous, self.rig = self.rig, replacement
             if previous.carrying:
                 self.rig.carrying = True
@@ -807,6 +826,16 @@ class Amiya(QWidget):
     def contextMenuEvent(self, event):
         if self.portal or self.mode in ("cross", "exit", "enter"):
             return
+        if self.desktop and self.rig.carrying and self.over_packet(QPointF(event.pos())):
+            parcel = self.desktop.files.parcel_in_hand(self)
+            if parcel:
+                menu = QMenu(self)
+                if parcel.shelf.resume_action.isVisible():
+                    menu.addAction(parcel.shelf.resume_action)
+                menu.addAction(parcel.shelf.save_action)
+                menu.exec(event.globalPos())
+                menu.deleteLater()
+                return
         self.interactionStarted.emit()
         if self.mode == "dance":
             self.mode = "hover"
@@ -884,7 +913,7 @@ class Amiya(QWidget):
             action.triggered.connect(lambda checked, move=name: setattr(self, "dance_choice", move))
         self.add_window_seating_action(menu)
         if self.desktop:
-            self.desktop.add_network_settings(menu.addMenu("局域网穿屏"))
+            self.desktop.add_network_settings(menu.addMenu("局域网穿屏"), settings_menu=menu)
         self.add_autostart_action(menu)
 
     @property
@@ -905,7 +934,9 @@ class Amiya(QWidget):
             pets = (self, *self.desktop.guests.values()) if self.desktop else (self,)
             for pet in pets:
                 pet.clear_window_highlight()
-                if pet.mode == "perch":
+                if pet.perch_suspended:
+                    pet.leave_window()
+                elif pet.mode == "perch":
                     pet.start_window_descent()
 
     def add_autostart_action(self, menu):
@@ -1138,6 +1169,7 @@ class Amiya(QWidget):
             self.window_highlight.clear()
 
     def hideEvent(self, event):
+        self.effects.clear(self)
         self.clear_window_highlight()
         super().hideEvent(event)
 
@@ -1156,28 +1188,64 @@ class Amiya(QWidget):
         self.perch_poll = time.monotonic()+.10
         self.rest_press = None
         self.mode = "perch"
+        self.host_layer.sync(self, seat.window_id)
         self.hover_time = self.spin = self.leg_rate = 0.
         self.rig.sit(self.perch_duration)
         self.setCursor(Qt.PointingHandCursor)
         self.redraw()
 
     def refresh_perch(self):
-        # Map the same physical window on each screen at that screen's scale.
-        # Qt's mixed-DPI desktop can have gaps between the logical rectangles.
+        # Other windows matter when choosing a new seat. Once attached, only
+        # the host geometry decides where the pet sits; the OS handles cover.
         window_id = self.window_seat.window_id
+        margins = self.seat_margins()
+        best = None
+        seen = False
+        filled_screen = None
         for screen in (self.display, *(s for s in self.display.virtualSiblings() if s != self.display)):
-            windows = visible_windows(screen=screen)
-            host = next((w for w in windows if w.id == window_id and w.seatable), None)
+            host = next((w for w in visible_windows(screen=screen) if w.id == window_id), None)
             if host is None:
                 continue
+            seen = True
+            area = screen.availableGeometry()
+            # A full-screen or maximized host replaces the perch. Allow a
+            # couple of logical pixels for frame insets and DPI rounding.
+            if filled_screen is None and host.rect.contains(area.adjusted(2, 2, -2, -2)):
+                filled_screen = screen
             x = host.rect.left()+host.rect.width()*self.perch_fraction
-            if not screen.geometry().contains(QPointF(x, host.rect.top()).toPoint()):
-                continue
-            seat = find_seat(windows, screen.availableGeometry(), self.seat_margins(), x, window_id=host.id)
-            if seat and abs(seat.point.x()-x) <= 16:
-                self.window_seat, self.display = seat, screen
-                return
-        self.leave_window()
+            seat = find_seat([host], area, margins, x)
+            if seat:
+                distance = abs(seat.point.x()-x)
+                if best is None or distance < best[0]:
+                    best = distance, seat, screen
+                if distance == 0:
+                    break
+        if best:
+            _, seat, self.display = best
+            self.perch_start += seat.point - self.window_seat.point
+            self.window_seat = seat
+            if self.perch_suspended:
+                self.perch_suspended = False
+                self.place_on_window()
+                self.redraw()
+                self.show()
+            self.host_layer.sync(self, window_id)
+        elif filled_screen is not None:
+            self.display = filled_screen
+            self.leave_window()
+        elif seen or window_exists(window_id):
+            if not self.perch_suspended:
+                self.perch_suspended = True
+                self.hide()
+        else:
+            self.leave_window()
+
+    def detach_window(self):
+        self.window_seat = None
+        self.host_layer.sync(self, 0)
+        if self.perch_suspended:
+            self.perch_suspended = False
+            self.show()
 
     def place_on_window(self):
         p = self.perch_progress
@@ -1201,8 +1269,8 @@ class Amiya(QWidget):
         if now >= self.perch_poll:
             self.perch_poll = now+.10
             self.refresh_perch()
-            if self.mode != "perch":
-                return
+        if self.mode != "perch" or self.perch_suspended:
+            return
         self.perch_progress = min(1., self.perch_progress+dt/self.perch_duration)
         source = self.desktop.home.music if self.owner and self.desktop else self.music
         state = source.state if source and not source.stop_event.is_set() else Rhythm()
@@ -1230,7 +1298,7 @@ class Amiya(QWidget):
     def leave_window(self, jump=False):
         if self.descent:
             self.descent.release(self)
-        self.window_seat = None
+        self.detach_window()
         self.rest_press = None
         self.unsetCursor()
         self.mode, self.grip, self.side = "fall", CHEST, 0
@@ -1255,8 +1323,8 @@ class Amiya(QWidget):
         if now >= self.perch_poll:
             self.perch_poll = now+.10
             self.refresh_perch()
-            if self.mode != "unperch":
-                return
+        if self.mode != "unperch" or self.perch_suspended:
+            return
         self.descent.advance(self, dt)
         if self.descent.time >= self.descent.jump_time:
             self.leave_window(jump=True)
@@ -1516,11 +1584,12 @@ class Amiya(QWidget):
         self.start_portal(direction, self.root.x()+direction*self.portal_span(), False)
         self.return_portal_x = self.portal.x
 
-    def start_portal_entry(self, direction=1, phase=0., screen=None):
+    def start_portal_entry(self, direction=1, phase=0., screen=None, door=None):
         screen = screen or (self.display if self.return_portal_x is not None else
                             QApplication.screenAt(QCursor.pos())) or QApplication.primaryScreen()
         area = screen.availableGeometry()
-        door = self.return_portal_x if screen == self.display else None
+        if door is None and screen == self.display:
+            door = self.return_portal_x
         self.return_portal_x = None
         self.display = screen
         if door is None:
@@ -1537,7 +1606,8 @@ class Amiya(QWidget):
         self.clear_crossing()
         self.clear_window_highlight()
         self.leave_bench()
-        self.window_seat = self.descent = None
+        self.detach_window()
+        self.descent = None
         self.rest_press = None
         self.rest_progress = 0.
         self.waiting_for_duet = False
@@ -1592,7 +1662,7 @@ class Amiya(QWidget):
     def start_exit(self, direction):
         self.clear_window_highlight()
         self.clear_crossing()
-        self.window_seat = None
+        self.detach_window()
         self.descent = None
         self.mode = "exit"
         self.facing = direction
@@ -1614,6 +1684,9 @@ class Amiya(QWidget):
         if rig.carrying:
             draw_packet(painter, self)
         painter.restore()
+        skill = self.effects.skill_rect(self, origin)
+        if not skill.isEmpty():
+            self.effects.paint_skill(painter, skill)
         if self.owner:
             self.paint_badge(painter, self.edge_badge.translated(origin.toPoint()))
         painter.end()
@@ -1635,7 +1708,11 @@ class Amiya(QWidget):
         self.origin = self.place_view(self, area, self.root, side)
         if self.owner:
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
-            self.edge_badge = QRect(-width//2, self.silhouette().boundingRect().top()-25, width, 22)
+            top = self.silhouette().boundingRect().top()
+            skill = self.effects.skill_rect(self, QPointF())
+            if not skill.isEmpty():
+                top = min(top, math.floor(skill.top()))
+            self.edge_badge = QRect(-width//2, top-25, width, 22)
             self.name_rect = self.edge_badge.translated(self.origin.toPoint())
         self.input_region = QRegion()
         self.draw_edge_frame(self, self.origin)
@@ -1705,7 +1782,9 @@ class Amiya(QWidget):
                 self.display = replacement
                 area = replacement.availableGeometry()
                 if self.mode in ("perch", "unperch"):
-                    self.leave_window()
+                    self.refresh_perch()
+                    if self.window_seat:
+                        return
                 self.root.setX(area.center().x())
                 if self.mode == "dance":
                     self.dance_home_x = self.root.x()
@@ -1751,11 +1830,13 @@ class Amiya(QWidget):
             return
         if self.mode == "perch":
             self.advance_perch(dt, now)
-            self.redraw()
+            if not self.perch_suspended:
+                self.redraw()
             return
         if self.mode == "unperch":
             self.advance_window_descent(dt, now)
-            self.redraw()
+            if not self.perch_suspended:
+                self.redraw()
             return
         if self.mode == "rest" and self.rest_until is not None and now >= self.rest_until:
             self.start_rise()
@@ -1770,6 +1851,8 @@ class Amiya(QWidget):
         if self.mode == "flip":
             self.advance_flip(dt, area)
             self.redraw()
+            return
+        if self.mode == "walk" and self.desktop and self.desktop.files.recover_packet(self, dt, area):
             return
         if self.mode == "dance" and self.input_region.contains(self.mapFromGlobal(cursor.toPoint())):
             self.mode = "walk"
@@ -1797,6 +1880,9 @@ class Amiya(QWidget):
         recovering = self.mode in ("fall", "land") and self.grip == LEG
         old_center = self.basis().map(self.rig.flip_center()) if recovering else QPointF()
         self.advance_swing(dt, held)
+        if (held and self.grip == LEG and self.rig.name == "缪尔赛思" and abs(self.angle) >= math.pi/2
+                and self.rig.carrying and self.desktop):
+            self.desktop.files.drop_from_hand(self)
         impact, face = self.reaction(dt)
         greeting = self.mode == "hover" and not self.menu_open and not self.rig.carrying and self.hover_time < .66
         speed = dt / (.24 if greeting else .30)
@@ -1842,6 +1928,29 @@ class Amiya(QWidget):
         if self.descent and not self.descent.airborne(self, dt):
             self.descent = None
         self.redraw()
+
+
+def run_desktop(app, role=None):
+    from single_instance import acquire_instance
+
+    directory = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
+    try:
+        lock = acquire_instance(Path(directory) / "ArknightsDesktopPet")
+    except OSError as error:
+        QMessageBox.critical(None, "桌宠启动失败", f"无法检查桌宠运行状态。\n{error}")
+        return 1
+    if lock is None:
+        print("桌宠已在运行。", file=sys.stderr)
+        return 0
+
+    with lock:
+        from roaming_ui import RoamingDesktop
+        app.setQuitOnLastWindowClosed(False)
+        pet = Amiya(role)
+        desktop = RoamingDesktop(pet)
+        app.aboutToQuit.connect(desktop.close)
+        pet.show()
+        return app.exec()
 
 
 if __name__ == "__main__":
@@ -1909,10 +2018,4 @@ if __name__ == "__main__":
             finally:
                 model.close()
         sys.exit(0)
-    from roaming_ui import RoamingDesktop
-    app.setQuitOnLastWindowClosed(False)
-    pet = Amiya()
-    desktop = RoamingDesktop(pet)
-    app.aboutToQuit.connect(desktop.close)
-    pet.show()
-    sys.exit(app.exec())
+    sys.exit(run_desktop(app))

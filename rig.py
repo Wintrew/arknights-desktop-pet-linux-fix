@@ -6,8 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPointF
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QImage, QPainter
 
 from roster import ROSTER
 
@@ -43,7 +43,7 @@ def library_path():
         temporary = lib.with_name(f"{lib.name}.{os.getpid()}")
         flags = ["-static-libgcc", "-Wl,--export-all-symbols"] if windows else ["-fPIC"]
         if sys.platform == "darwin":
-            flags += ["-framework", "AppKit", "-framework", "ApplicationServices", "-framework", "CoreAudio", "-mmacosx-version-min=14.4"]
+            flags += ["-framework", "AppKit", "-framework", "QuartzCore", "-framework", "ApplicationServices", "-framework", "CoreAudio", "-mmacosx-version-min=14.4"]
         subprocess.run([os.getenv("CC", "gcc" if windows else "cc"), "-O2", "-std=c99", "-shared", *flags,
                         "-I" + str(source / "include"), *inputs, *libraries, "-o", temporary], check=True)
         temporary.replace(lib)
@@ -56,6 +56,10 @@ def load_library():
     for name, result, args in [
         ("model_open", ptr, [ct.c_char_p, i, ct.c_char_p, i, ct.POINTER(ct.c_char_p), ct.POINTER(f), i, i]),
         ("model_prepare_atlas", None, [ptr, i]),
+        ("model_pose_bounds", None, [ptr, ct.POINTER(f)]),
+        ("model_costume_pose", None, [ptr, ct.POINTER(f)]),
+        ("model_head_bounds", None, [ptr, ct.POINTER(f)]),
+        ("model_halo", i, [ptr, i, ct.POINTER(f)]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
         ("model_dance", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f]),
@@ -69,7 +73,7 @@ def load_library():
         ("model_walk_speed", f, [ptr]),
         ("model_motion", None, [ptr, i]),
         ("model_perch", None, [ptr, f]),
-        ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f, i]),
+        ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f, i, i]),
         ("model_seated_height", f, [ptr]),
         ("model_seat_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_seat_swing", None, [ptr, f]),
@@ -83,6 +87,8 @@ def load_library():
         fn = getattr(api, name)
         fn.restype, fn.argtypes = result, args
     if sys.platform == "darwin":
+        api.pet_halo_edr.argtypes = [ptr, *([ct.c_double]*4)]
+        api.pet_halo_edr.restype = i
         api.send_media_key.restype = i
         api.send_media_key.argtypes = [i]
     return api
@@ -92,7 +98,7 @@ class Rig:
     def __init__(self, name="阿米娅", factor=1.):
         self.name = name
         profile = ROSTER[name]
-        asset = ROOT / "assets" / profile.asset
+        asset = ROOT / "assets" / (profile.motion_asset or profile.asset)
         self.api = load_library()
         texture = QImage(str(asset.with_suffix(".png"))).convertToFormat(QImage.Format_RGBA8888)
         if texture.isNull():
@@ -130,19 +136,27 @@ class Rig:
         self.carrying = False
         self.carry_mix = 0.
         self.carry_side = 0
+        self.costume = None
+        if profile.motion_asset:
+            from whale_costume import WhaleCostume
+            self.costume = WhaleCostume(self)
         self.set_scale(factor)
         self.frame = QImage()
-        self.set_render_density(DENSITY)
+        self.set_render_density(1.)
 
     def set_render_density(self, device_ratio):
         # Keep at least two samples per logical pixel even on low-DPI screens.
         pixels = round(self.size * max(DENSITY, device_ratio) / DENSITY)
-        if self.frame.width() == pixels:
+        if self.frame.width() == pixels and getattr(self, "device_ratio", None) == device_ratio:
             return False
+        self.device_ratio = device_ratio
         self.frame = QImage(pixels, pixels, QImage.Format_RGBA8888_Premultiplied)
         if self.turn_view:
             self.turn_view.height = None
-        self.pixels = ct.addressof(ct.c_ubyte.from_buffer(self.frame.bits()))
+        # Retina previously sampled each projected triangle at one point per
+        # physical pixel. Thin polygon edges flickered while the pose moved.
+        self.supersample = device_ratio >= 1.5 and self.costume is None
+        self.samples = QImage()
         return True
 
     def set_scale(self, factor):
@@ -156,7 +170,8 @@ class Rig:
 
     def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
-        self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face, pose, hands, grip)
+        self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face,
+                            pose, hands, grip, self.costume is not None)
         if seat_swing:
             self.api.model_seat_swing(self.handle, seat_swing)
         self.carry_mix += ((1. if self.carrying else 0.) - self.carry_mix) * (1.-math.exp(-15.*dt))
@@ -174,6 +189,21 @@ class Rig:
         self.draw()
         return lift
 
+    def head_bounds(self):
+        points = (ct.c_float * 4)()
+        self.api.model_head_bounds(self.handle, points)
+        x, top, right, bottom = points
+        factor = self.scale/DENSITY
+        return QRectF(x*factor, -top*factor, (right-x)*factor, (top-bottom)*factor)
+
+    def halo_bounds(self, mode):
+        points = (ct.c_float * 4)()
+        if not self.api.model_halo(self.handle, mode, points):
+            return QRectF()
+        x, y, right, top = points
+        factor = self.scale/DENSITY
+        return QRectF(x*factor, -top*factor, (right-x)*factor, (top-y)*factor)
+
     def dance_travel(self, beat):
         """Unmirrored side-step displacement in logical desktop pixels."""
         return self.api.model_dance_travel(self.handle, beat) * self.scale / DENSITY
@@ -187,8 +217,42 @@ class Rig:
     def draw(self):
         pixels = self.frame.width()
         multiplier = pixels / self.size
-        self.api.model_draw(self.handle, self.pixels, pixels, self.texture, self.width, self.height,
-                            self.scale*multiplier, self.base.x()*multiplier, self.base.y()*multiplier)
+        if self.costume:
+            self.costume.draw(self, multiplier)
+        else:
+            x = y = 0
+            sampling = multiplier
+            surface = self.frame
+            if self.supersample:
+                bounds = (ct.c_float * 4)()
+                self.api.model_pose_bounds(self.handle, bounds)
+                left, top, right, bottom = bounds
+                ox, oy = self.base.x()*multiplier, self.base.y()*multiplier
+                scale = self.scale*multiplier
+                x = max(0, min(pixels-1, math.floor(ox+left*scale)))
+                y = max(0, min(pixels-1, math.floor(oy-top*scale)))
+                # Keep the 3:2 sample lattice stationary as the tile follows a limb.
+                x -= x % 2
+                y -= y % 2
+                width = min(pixels, math.ceil(ox+right*scale))-x
+                height = min(pixels, math.ceil(oy-bottom*scale))-y
+                # Reuse a tile until the pose needs a different block size.
+                side = max(32, math.ceil(max(width, height)/32)*32)
+                sample_side = side*3//2
+                if self.samples.width() != sample_side:
+                    self.samples = QImage(sample_side, sample_side, self.frame.format())
+                surface = self.samples
+                sampling *= 1.5
+            address = ct.addressof(ct.c_ubyte.from_buffer(surface.bits()))
+            self.api.model_draw(self.handle, address, surface.width(), self.texture, self.width, self.height,
+                                self.scale*sampling, (self.base.x()-x/multiplier)*sampling,
+                                (self.base.y()-y/multiplier)*sampling)
+            if self.supersample:
+                resolved = surface.scaled(side, side, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+                self.frame.fill(Qt.transparent)
+                painter = QPainter(self.frame)
+                painter.drawImage(x, y, resolved)
+                painter.end()
         self.turn_projection = None
         if self.turn_phase is not None or self.rear_pose is not None:
             if self.turn_view is None:

@@ -107,7 +107,7 @@ class Roaming(QObject):
     stopping = Signal()
     peersChanged = Signal()
     filePull = Signal(str, str)
-    fileCancel = Signal(str, str)
+    fileStatusRequested = Signal(str)
     deliveryFailed = Signal(str)
     courierReturning = Signal(int, float)
     awayChanged = Signal(bool)
@@ -115,9 +115,10 @@ class Roaming(QObject):
     visitorLeft = Signal(object)
     visitorRenamed = Signal(object, str)
 
-    def __init__(self, name, parent=None):
+    def __init__(self, name, parent=None, *, identity_directory=None):
         super().__init__(parent)
         self.name = name
+        self.identity_directory = identity_directory
         self.role = "阿米娅"
         self.file_port = 0
         self.accept_delivery = lambda peer, batch: False
@@ -144,7 +145,7 @@ class Roaming(QObject):
     def start(self, address=QHostAddress.AnyIPv4, discovery_port=DISCOVERY_PORT):
         if self.identity:
             return
-        identity = FileIdentity()
+        identity = FileIdentity(self.identity_directory)
         flags = QUdpSocket.ShareAddress | QUdpSocket.ReuseAddressHint
         if not self.server.listen(address, 0):
             raise OSError(self.server.errorString())
@@ -209,11 +210,12 @@ class Roaming(QObject):
                 if not previous or (previous.name, previous.role, previous.file_port, previous.address) != (
                         current.name, current.role, current.file_port, current.address):
                     self.peersChanged.emit()
-                if "pull" in msg or "cancel" in msg:
-                    command = "pull" if "pull" in msg else "cancel"
-                    if current.file_port and msg.get("dst") == self.identity and node_id(msg[command]):
-                        signal = self.filePull if command == "pull" else self.fileCancel
-                        signal.emit(peer, msg[command])
+                if "pull" in msg or "fileStatus" in msg or "cancel" in msg:
+                    if current.file_port and msg.get("dst") == self.identity:
+                        if node_id(msg.get("pull")):
+                            self.filePull.emit(peer, msg["pull"])
+                        elif msg.get("fileStatus") is True:
+                            self.fileStatusRequested.emit(peer)
                     continue
                 if not msg.get("reply"):
                     self.announce(address, datagram.senderPort(), reply=True)
@@ -299,19 +301,23 @@ class Roaming(QObject):
         return {key: peer for key, peer in routes.items() if peer.file_port and peer.name and peer.role}
 
     def request_file_pull(self, peer_id, batch):
-        self._file_command("pull", peer_id, batch)
-
-    def request_file_cancel(self, peer_id, batch):
-        self._file_command("cancel", peer_id, batch)
-
-    def _file_command(self, command, peer_id, batch):
         for link in self.file_links():
             if link.peer == peer_id:
-                link.send("file-" + command, batch=batch)
+                link.send("file-pull", batch=batch)
                 return
         peer = self.peers.get(peer_id)
         if peer and peer.discovery_port:
-            self.announce(peer.address, peer.discovery_port, reply=True, dst=peer_id, **{command: batch})
+            self.announce(peer.address, peer.discovery_port, reply=True, dst=peer_id, pull=batch)
+
+    def request_file_status(self, peer_id):
+        # Routing hint only. Batch IDs and cancellation decisions stay inside TLS.
+        for link in self.file_links():
+            if link.peer == peer_id:
+                link.send("file-status")
+                return
+        peer = self.peers.get(peer_id)
+        if peer and peer.discovery_port:
+            self.announce(peer.address, peer.discovery_port, reply=True, dst=peer_id, fileStatus=True)
 
     def set_link_profile(self, link, msg):
         if not link.profile:
@@ -368,12 +374,13 @@ class Roaming(QObject):
 
     def receive(self, link, msg):
         kind = msg["type"]
-        if kind in ("file-pull", "file-cancel", "profile") and link.profile and (link.live or link.standby):
+        if kind in ("file-pull", "file-status", "file-cancel", "profile") and link.profile and (link.live or link.standby):
             if kind == "profile":
                 self.set_link_profile(link, msg)
-            elif link.profile.file_port and node_id(msg.get("batch")):
-                signal = self.filePull if kind == "file-pull" else self.fileCancel
-                signal.emit(link.peer, msg["batch"])
+            elif kind == "file-pull" and link.profile.file_port and node_id(msg.get("batch")):
+                self.filePull.emit(link.peer, msg["batch"])
+            elif kind == "file-status" and link.profile.file_port:
+                self.fileStatusRequested.emit(link.peer)
             return
         if link.standby and kind == "ping" and not link.live:
             if link in (self.invited.get(link.peer), self.inviting.get(link.peer)):

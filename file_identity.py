@@ -1,11 +1,14 @@
-"""A self-certifying identity for one LAN session's mutually authenticated TLS connections."""
+"""An account-local identity for mutually authenticated LAN file transfers."""
 import base64
 import hashlib
+import os
 from pathlib import Path
 import ssl
 import subprocess
 import sys
 import tempfile
+
+from PySide6.QtCore import QLockFile
 
 
 def certificate_id(der):
@@ -44,13 +47,42 @@ def generate_certificate(cert, key):
                                           serialization.NoEncryption()))
 
 
+def new_chain():
+    with tempfile.TemporaryDirectory() as directory:
+        cert, key = Path(directory) / "cert.pem", Path(directory) / "key.pem"
+        generate_certificate(cert, key)
+        return cert.read_bytes() + key.read_bytes()
+
+
+def stored_chain(directory):
+    directory = Path(directory)
+    directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    path = directory / "file-identity.pem"
+    lock = QLockFile(str(path) + ".lock")
+    if not lock.tryLock(5000):
+        raise OSError("无法读取本机文件传输身份，请稍后重试")
+    try:
+        if not path.exists():
+            with tempfile.TemporaryDirectory(dir=directory) as staging:
+                pending = Path(staging) / path.name
+                with pending.open("xb") as out:
+                    os.chmod(pending, 0o600)
+                    out.write(new_chain())
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.replace(pending, path)
+        # Reject an incomplete or mismatched stored key before announcing its ID.
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(path)
+        return path.read_bytes()
+    finally:
+        lock.unlock()
+
+
 class FileIdentity:
-    def __init__(self):
-        with tempfile.TemporaryDirectory() as directory:
-            cert, key = Path(directory) / "cert.pem", Path(directory) / "key.pem"
-            generate_certificate(cert, key)
-            der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding="ascii"))
-            self._chain = cert.read_bytes() + key.read_bytes()
+    def __init__(self, directory=None):
+        self._chain = stored_chain(directory) if directory is not None else new_chain()
+        pem, marker, _ = self._chain.partition(b"-----END CERTIFICATE-----")
+        der = ssl.PEM_cert_to_DER_cert((pem + marker).decode("ascii"))
         self.public = base64.b64encode(der).decode("ascii")
         self.id = certificate_id(der)
 

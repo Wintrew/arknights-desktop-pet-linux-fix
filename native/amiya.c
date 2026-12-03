@@ -27,13 +27,16 @@ typedef struct {
     spAnimationState *state;
     spSkeletonClipping *clipper;
     spBone *hand[2], *arm[2], *forearm[2];
-    spSlot *glove[2], *shoe[2], *amiyaMouth, *clipboard, *smileSlot;
+    spSlot *glove[2], *shoe[2], *amiyaMouth, *clipboard, *smileSlot, *napeFace;
     spAttachment *smileMouth;
+    spSlot *halo;
+    int haloMode;
     spBone *waist, *lowerBack, *chest, *head;
     spSlot **greetingOrder;
     unsigned char *greetingLayer;
     spIkConstraint *ankleIK[2], *toeIK[2];
     int liftedSide, armCount;
+    float singleArmOutward;
     float greeting, lift, walkMix, leftSupport;
     spAnimation *walk, *idle, *sit;
     int resting, raiseDanceArm, danceArmInFront;
@@ -46,7 +49,7 @@ typedef struct {
     int blendingFootworkArms;
     spSlot **danceProps;
     int weaponCount, propCount;
-    int danceRightFoot, autoDanceFace, clipboardBehindHead;
+    int danceRightFoot, autoDanceFace, clipboardBehindHead, handsBehindHead;
     float seatBlend;
     float perchStartLegs[2][3], seatedLegs[2][3], perchTime, perchDuration;
     spBone *thigh[2], *shin[2], *ankle[2], *tread[2];
@@ -221,6 +224,7 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
         m->walk = spSkeletonData_findAnimation(m->data, "Move");
         m->idle = spSkeletonData_findAnimation(m->data, "Relax");
     }
+    m->halo = spSkeleton_findSlot(m->s, "F_Halo");
     m->armCount = m->hand[0] == m->hand[1] ? 1 : 2;
     m->sit = spSkeletonData_findAnimation(m->data, "Sit");
     if (!m->vertices || !m->idle || !m->walk || !bind_legs(m, gait)) goto failed;
@@ -241,6 +245,12 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
         }
     }
     m->chest = m->head->parent;
+    if (m->armCount == 1) {
+        // Both roster bindings refer to the same wrist. Use the shoulder's
+        // side of the chest in the authored pose, before any procedural lean.
+        spSkeleton_updateWorldTransform(m->s);
+        m->singleArmOutward = m->arm[0]->worldX >= m->chest->worldX ? 1.f : -1.f;
+    }
     m->danceProps = calloc(m->s->slotsCount, sizeof(*m->danceProps));
     if (!m->danceProps) goto failed;
     for (int group=1; group<=2; ++group) {
@@ -251,6 +261,8 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
         if (group == 1) m->weaponCount = m->propCount;
     }
     m->clipboard = spSkeleton_findSlot(m->s, "B_Board");
+    // This head and sleeve layering is authored for Muelsyse's rig.
+    if (m->clipboard) m->napeFace = spSkeleton_findSlot(m->s, "F_Face");
     m->smileSlot = spSkeleton_findSlot(m->s, "F_S_Mouth");
     if (m->smileSlot) m->smileMouth = spSkeleton_getAttachmentForSlotName(m->s, "F_S_Mouth", "F_S_Mouth");
     m->lowerBack = m->chest->parent;
@@ -316,6 +328,47 @@ static int geometry(spSlot *slot, float *v, const float **uv, const unsigned sho
         return n;
     }
     return 0;
+}
+
+// Head and horn bounds in the current pose. Exclude the sword, coat and
+// hands, all of which can extend well past Talulah's head during a stride.
+void model_head_bounds(Model *m, float *bounds) {
+    float left=FLT_MAX, right=-FLT_MAX, top=-FLT_MAX, bottom=FLT_MAX;
+    for (int i=0; i<m->s->slotsCount; ++i) {
+        spSlot *slot=m->s->slots[i];
+        const char *name=slot->data->name;
+        if (!slot->bone->active || slot->color.a < .05f ||
+            (strcmp(name,"F_Face") && strncmp(name,"F_Horn",6) && strcmp(name,"F_Hair_100"))) continue;
+        const float *uv; const unsigned short *tri; int count;
+        int n=geometry(slot,m->vertices,&uv,&tri,&count);
+        for (int j=0; j<n; j+=2) {
+            left=fminf(left,m->vertices[j]); right=fmaxf(right,m->vertices[j]);
+            top=fmaxf(top,m->vertices[j+1]); bottom=fminf(bottom,m->vertices[j+1]);
+        }
+    }
+    bounds[0]=left==FLT_MAX ? m->head->worldX : left;
+    bounds[1]=top==-FLT_MAX ? m->head->worldY : top;
+    bounds[2]=right==-FLT_MAX ? m->head->worldX : right;
+    bounds[3]=bottom==FLT_MAX ? m->head->worldY : bottom;
+}
+
+// Report the animated attachment bounds in model coordinates, even when unlit.
+int model_halo(Model *m, int mode, float *bounds) {
+    m->haloMode = mode;
+    if (!m->halo || !m->halo->bone->active || !m->halo->attachment) return 0;
+    const float *uv;
+    const unsigned short *tri;
+    int count, n = geometry(m->halo, m->vertices, &uv, &tri, &count);
+    if (!n) return 0;
+    bounds[0] = bounds[2] = m->vertices[0];
+    bounds[1] = bounds[3] = m->vertices[1];
+    for (int i = 2; i < n; i += 2) {
+        bounds[0] = fminf(bounds[0], m->vertices[i]);
+        bounds[1] = fminf(bounds[1], m->vertices[i+1]);
+        bounds[2] = fmaxf(bounds[2], m->vertices[i]);
+        bounds[3] = fmaxf(bounds[3], m->vertices[i+1]);
+    }
+    return 1;
 }
 
 // Measure visible walking and resting poses. Several exports have empty
@@ -820,6 +873,7 @@ void model_dance_style(Model *m, const DanceStyle *style, float unit) {
 }
 
 static float ramp(float x);
+static void pose_hands_behind_head(Model *m, float mix);
 
 // Foot IK targets move into a different coordinate frame in the Sit clip.
 // Interpolating their constraints can turn a shoe through half a circle.
@@ -847,8 +901,14 @@ static void blend_perch_legs(Model *m, float dt) {
     }
 }
 
+static float lift_outward(Model *m, int side) {
+    if (m->armCount == 1) return m->singleArmOutward;
+    return m->arm[side]->worldX > m->arm[1-side]->worldX ? 1.f : -1.f;
+}
+
 void model_step(Model *m, float dt, int side, float weight, float lean,
-                float air, float lag, float impact, int face, const FlipPose *flip, float greeting, int grip) {
+                float air, float lag, float impact, int face, const FlipPose *flip, float greeting,
+                int grip, int costume) {
     spSkeleton_setToSetupPose(m->s);
     spAnimationState_update(m->state, dt);
     spAnimationState_apply(m->state, m->s);
@@ -859,6 +919,9 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     m->face = m->autoDanceFace ? 0 : face;
     m->danceArmInFront = 0;
     m->clipboardBehindHead = 0;
+    float nape = (grip == LEG && m->napeFace && !flip)
+        ? weight*ramp((fabsf(lean)-.95f)/1.05f) : 0.f;
+    m->handsBehindHead = nape > .35f;
     float handLift = grip == HAND ? weight : 0.f;
     if (m->variant) {
         if (weight > .001f || air > .001f || impact > .001f)
@@ -886,7 +949,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     }
     if (greeting > .001f) {
         for (int i = 0; i < m->armCount; i++) {
-            float outward = m->arm[i]->worldX > m->arm[1-i]->worldX ? 1.f : -1.f;
+            float outward = lift_outward(m, i);
             aim_segment(m, m->arm[i], m->forearm[i], outward, outward > 0 ? .48f : .78f, greeting);
             aim_segment(m, m->forearm[i], use_cuff(m, i) ? NULL : m->hand[i], outward > 0 ? .72f : -.22f, 1.f, greeting);
         }
@@ -895,8 +958,8 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     m->lift = handLift;
     if (handLift > .001f) {
         spBone *arm = m->arm[side], *elbow = m->forearm[side];
-        float outward = arm->worldX > m->arm[1-side]->worldX ? 1 : -1;
-        float dx = outward * .56f + lean * .22f;
+        float outward = lift_outward(m, side);
+        float dx = outward * (m->armCount == 1 ? .80f : .56f) + lean * .22f;
         // Unwrap the IK angles as the authored sitting clip moves the shoulder
         // through the suspension line. A change from +180 to -180 during a
         // weighted release would swing the hand across the body in one frame.
@@ -920,18 +983,33 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
         }
     }
     if (flip) pose_trunk(m, flip, NULL);
+    if (nape > .001f) pose_hands_behind_head(m, nape);
     settle_walk_feet(m);
     if (m->seatBlend > 0.f) seat_legs(m, m->seatBlend);
-    if (grip != HAND && weight > .001f) {
+    if ((grip != HAND || costume) && weight > .001f) {
         for (int i = 0; i < 2; i++) {
             float thigh = (i ? 34.f : 22.f) + lag*11.f;
             float shin = (i ? -40.f : -28.f) + lag*14.f;
+            float shoeTurn = .34f*shin;
+            spBone *hip = m->thigh[i], *knee = m->shin[i], *ankle = m->ankle[i];
             if (grip == LEG && i == side) {
-                spBone *hip = m->thigh[i], *knee = m->shin[i], *ankle = m->ankle[i];
                 thigh = turn_toward(knee->worldX-hip->worldX, knee->worldY-hip->worldY, .04f, -1.f);
                 shin = turn_toward(ankle->worldX-knee->worldX, ankle->worldY-knee->worldY, .08f, -1.f);
+                shoeTurn = .34f*shin;
+            } else if (costume) {
+                // The whale's long skirt hides the knee. Let the free feet trail
+                // below the hem instead of inheriting the donor rig's sideways kick.
+                float sway = fmaxf(-1.f, fminf(1.f, lag));
+                float soleX, soleY;
+                spBone_localToWorld(m->tread[i], m->sole[i].x, m->sole[i].y, &soleX, &soleY);
+                thigh = turn_toward(knee->worldX-hip->worldX, knee->worldY-hip->worldY,
+                                    (i ? .22f : .10f) - .14f*sway, -1.f);
+                shin = turn_toward(ankle->worldX-knee->worldX, ankle->worldY-knee->worldY,
+                                   (i ? -.30f : -.08f) - .23f*sway, -1.f);
+                shoeTurn = turn_toward(soleX-ankle->worldX, soleY-ankle->worldY,
+                                       (i ? -.14f : -.05f) - .18f*sway, -1.f);
             }
-            rotate_leg(m, i, thigh*weight, shin*weight, .34f*shin*weight);
+            rotate_leg(m, i, thigh*weight, shin*weight, shoeTurn*weight);
         }
     }
     if (flip) {
@@ -948,12 +1026,12 @@ static float ramp(float x) {
 
 // Aim the visible palm, which can sit off the wrist bone or on a sleeve cuff.
 // Hold the forward arm toward the stage; fold the other elbow around the nape.
-static void reach_palm(float dx, float dy, float upperLength, float foreLength,
+static void reach_palm(float dx, float dy, float upperLength, float foreLength, float bend,
                        float *upperAngle, float *foreAngle) {
     float reach = fminf(upperLength+foreLength, fmaxf(fabsf(upperLength-foreLength)+.001f,hypotf(dx,dy)));
     float target = atan2f(dy,dx);
     float cosine = (upperLength*upperLength+reach*reach-foreLength*foreLength)/fmaxf(.001f,2.f*upperLength*reach);
-    *upperAngle = target+acosf(fmaxf(-1.f,fminf(1.f,cosine)));
+    *upperAngle = target+bend*acosf(fmaxf(-1.f,fminf(1.f,cosine)));
     *foreAngle = atan2f(reach*sinf(target)-upperLength*sinf(*upperAngle),
                         reach*cosf(target)-upperLength*cosf(*upperAngle));
 }
@@ -963,6 +1041,27 @@ static float wrist_offset(Model *m, int i, float palmX, float palmY) {
     float wx=wrist->worldX, wy=wrist->worldY;
     if (use_cuff(m,i)) spBone_localToWorld(elbow,elbow->data->length,0,&wx,&wy);
     return atan2f(wy-elbow->worldY,wx-elbow->worldX)-atan2f(palmY,palmX);
+}
+
+static void pose_hands_behind_head(Model *m, float mix) {
+    float mid = .5f*(m->arm[0]->worldX+m->arm[1]->worldX);
+    for (int i = 0; i < m->armCount; ++i) {
+        spBone *shoulder = m->arm[i], *elbow = m->forearm[i];
+        float side = shoulder->worldX > mid ? 1.f : -1.f;
+        float palm[2], upper, fore;
+        model_palm(m, i, palm);
+        float px = palm[0]-elbow->worldX, py = palm[1]-elbow->worldY;
+        float dx = m->head->worldX - (12.f-29.f*side)*m->danceUnit - shoulder->worldX;
+        float dy = m->head->worldY + 48.f*m->danceUnit - shoulder->worldY;
+        reach_palm(dx, dy, hypotf(elbow->worldX-shoulder->worldX, elbow->worldY-shoulder->worldY),
+                   hypotf(px, py), -side, &upper, &fore);
+        fore += wrist_offset(m, i, px, py);
+        aim_segment(m, shoulder, elbow, cosf(upper), sinf(upper), mix);
+        aim_segment(m, elbow, use_cuff(m, i) ? NULL : m->hand[i], cosf(fore), sinf(fore), mix);
+    }
+    if (m->handsBehindHead)
+        for (int j = m->weaponCount; j < m->propCount; ++j)
+            spSlot_setAttachment(m->danceProps[j], NULL);
 }
 
 // Keep the forward elbow bent and turn the palm up to support a small parcel.
@@ -1003,7 +1102,7 @@ static void cheer_arm(Model *m, int i, int rear, float extend,
         float dx=.50f*(m->head->worldX-shoulder->worldX);
         float dy=.92f*(m->head->worldY-shoulder->worldY);
         float upperLength=hypotf(elbow->worldX-shoulder->worldX,elbow->worldY-shoulder->worldY);
-        reach_palm(dx,dy,upperLength,foreLength,&upperAngle,&foreAngle);
+        reach_palm(dx,dy,upperLength,foreLength,1.f,&upperAngle,&foreAngle);
     }
     foreAngle += wrist_offset(m,i,px,py);
     *upperX=cosf(upperAngle); *upperY=sinf(upperAngle);
@@ -1025,7 +1124,7 @@ static void cheek_arm(Model *m, int i, int near, float bloom, float *upper, floa
         dy = -.40f*(shoulder->worldY-m->waist->worldY);
     }
     reach_palm(dx,dy,hypotf(elbow->worldX-shoulder->worldX,elbow->worldY-shoulder->worldY),
-               hypotf(px,py),upper,fore);
+               hypotf(px,py),1.f,upper,fore);
     *fore += wrist_offset(m,i,px,py);
 }
 
@@ -1359,6 +1458,24 @@ static int lifted_slot(Model *m, spSlot *slot, int side) {
     return 0;
 }
 
+static spSlot **nape_order(Model *m) {
+    spSlot **order = m->s->drawOrder;
+    int slots = m->s->slotsCount, write = 0;
+    for (int i = 0; i < slots; ++i) {
+        spSlot *slot = order[i];
+        // Show the elbows above the coat and back hair, behind the face.
+        if (slot == m->napeFace) {
+            for (int j = 0; j < slots; ++j) {
+                int layer = m->greetingLayer[order[j]->data->index];
+                if (layer == 1 || layer == 2) m->greetingOrder[write++] = order[j];
+            }
+        }
+        int layer = m->greetingLayer[slot->data->index];
+        if (layer != 1 && layer != 2) m->greetingOrder[write++] = slot;
+    }
+    return m->greetingOrder;
+}
+
 static spSlot **greeting_order(Model *m, int farSide) {
     spSlot **order = m->s->drawOrder;
     int slots = m->s->slotsCount, head = 0;
@@ -1513,6 +1630,16 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
                 if (!(tl | tr | bl | br)) continue;
                 unsigned fu=(unsigned)((u-u0)*256.f+.5f), ft=(unsigned)((t-t0)*256.f+.5f);
                 uint32_t color = lerp_rgba(lerp_rgba(tl,tr,fu), lerp_rgba(bl,br,fu), ft);
+                if (slot == m->halo && m->haloMode) {
+                    unsigned a = color >> 24;
+                    unsigned rgb = 0;
+                    for (int k = 0; k < 3; k++) {
+                        unsigned value = (color >> (8*k)) & 255;
+                        value = m->haloMode < 0 ? value*40/100 : value + (a-value)*38/100;
+                        rgb |= value << (8*k);
+                    }
+                    color = rgb | (a << 24);
+                }
                 unsigned char *q = dst + 4*(iy*size+ix);
                 unsigned ca = color >> 24;
                 if (untinted && ca == 255) {
@@ -1539,7 +1666,14 @@ void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex
     // The unmirrored model faces +X. Qt mirrors the final composite as a unit.
     int farSide = m->armCount == 1 || m->arm[1]->worldX > m->arm[0]->worldX ? 1 : 0;
     int greeting = m->greeting > .001f && m->greeting > m->lift;
-    spSlot **order = greeting ? greeting_order(m, farSide) : m->s->drawOrder;
+    spSlot **order = m->s->drawOrder;
+    // Talulah's only shoulder is on the forward side of the three-quarter
+    // figure. Keep that arm and its ribbon on the same layer as it rises.
+    int singleForwardLift = m->armCount == 1 && m->singleArmOutward > 0.f &&
+                            (m->lift > .001f || greeting);
+    if (m->handsBehindHead) order = nape_order(m);
+    else if (singleForwardLift) order = greeting_order(m, 0);
+    else if (greeting) order = greeting_order(m, farSide);
     if (m->clipboardBehindHead && !greeting) {
         // Muelsyse carries the board up to eye level. Keep her notes in hand
         // but place them below the first head layer, outside the eye clips.
@@ -1569,6 +1703,7 @@ void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex
         order = m->greetingOrder;
     }
     float front = fminf(1, fmaxf(0, (fmaxf(m->lift, m->greeting)-.30f)/.65f));
+    if (m->handsBehindHead || singleForwardLift) front = 0.f;
     EyeLine eyes = eye_line(m);
     for (int pass = 0; pass < (front > 0.f ? 2 : 1); ++pass) {
         for (int i = 0; i < slots; ++i) {
@@ -1577,9 +1712,12 @@ void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex
             if (slot->bone->active && a) {
                 if (a->type == SP_ATTACHMENT_CLIPPING) {
                     spSkeletonClipping_clipStart(m->clipper, slot, (spClippingAttachment*)a);
-                } else if (!pass || (greeting ? m->greetingLayer[slot->data->index] == 2-farSide
-                                              : lifted_slot(m, slot, m->liftedSide))) {
-                    draw_slot(m, slot, &eyes, pass ? front : 1.f, dst, size, tex, tw, th, scale, ox, oy);
+                } else {
+                    int raised = front > 0.f && (greeting ? m->greetingLayer[slot->data->index] == 2-farSide
+                                                          : lifted_slot(m, slot, m->liftedSide));
+                    float opacity = pass ? (raised ? front : 0.f) : (raised && front >= 1.f ? 0.f : 1.f);
+                    if (opacity > 0.f)
+                        draw_slot(m, slot, &eyes, opacity, dst, size, tex, tw, th, scale, ox, oy);
                 }
             }
             // An invisible or empty end slot still terminates the clipping interval.
@@ -1587,4 +1725,47 @@ void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex
         }
         spSkeletonClipping_clipEnd2(m->clipper);
     }
+}
+
+// World-space animation landmarks for an independently illustrated paper doll.
+void model_costume_pose(Model *m, float *points) {
+    spBone *bones[] = {m->head, m->chest, m->waist, m->arm[0], m->forearm[0], m->hand[0],
+                       m->arm[1], m->forearm[1], m->hand[1], m->thigh[0], m->shin[0], m->ankle[0],
+                       m->thigh[1], m->shin[1], m->ankle[1]};
+    for (int i = 0; i < 15; ++i) {
+        points[2*i] = bones[i]->worldX;
+        points[2*i+1] = -bones[i]->worldY;
+    }
+    for (int side = 0; side < 2; ++side) {
+        float palm[2];
+        model_palm(m, side, palm);
+        points[10+6*side] = palm[0];
+        points[11+6*side] = -palm[1];
+        spBone_localToWorld(m->tread[side], m->sole[side].x, m->sole[side].y,
+                            &points[30+2*side], &points[31+2*side]);
+        points[31+2*side] *= -1;
+    }
+    points[34] = atan2f(-m->head->c, m->head->a)*57.29578f;
+    points[35] = m->danceSmile;
+}
+
+// Visible pose bounds let supersampling skip the large transparent margins of
+// the animation canvas. Include expression warps around mouths and eyebrows.
+void model_pose_bounds(Model *m, float *bounds) {
+    float left=FLT_MAX, bottom=FLT_MAX, right=-FLT_MAX, top=-FLT_MAX;
+    for (int i=0; i<m->s->slotsCount; ++i) {
+        spSlot *slot=m->s->slots[i];
+        if (!slot->bone->active || slot->color.a<=0.f) continue;
+        const float *uv; const unsigned short *tri; int count;
+        int n=geometry(slot,m->vertices,&uv,&tri,&count);
+        for (int j=0; j<n; j+=2) {
+            float x=m->vertices[j], y=m->vertices[j+1];
+            left=fminf(left,x); right=fmaxf(right,x);
+            bottom=fminf(bottom,y); top=fmaxf(top,y);
+        }
+    }
+    bounds[0]=left==FLT_MAX ? 0.f : left-12.f;
+    bounds[1]=top==-FLT_MAX ? 0.f : top+12.f;
+    bounds[2]=right==-FLT_MAX ? 0.f : right+12.f;
+    bounds[3]=bottom==FLT_MAX ? 0.f : bottom-12.f;
 }

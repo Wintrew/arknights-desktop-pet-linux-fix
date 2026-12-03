@@ -125,6 +125,77 @@ class WindowSeatTest(unittest.TestCase):
         self.assertTrue({"fall", "land", "walk"} <= modes)
         self.assertIsNone(pet.descent)
 
+    def test_overlap_and_resizing_preserve_the_relative_seat(self):
+        pet = self.open_pet()
+        area = pet.display.availableGeometry()
+        seat = find_seat([self.host], area, pet.seat_margins(), area.center().x())
+        pet.start_perch(seat)
+        foreground = window(QRect(area), 2)
+        self.query.return_value = [foreground, self.host]
+        self.host.rect.setWidth(self.host.rect.width() - 84)
+        self.host.rect.translate(19, 12)
+        pet.refresh_perch()
+        self.assertEqual(pet.window_seat.window_id, self.host.id)
+        self.assertAlmostEqual(pet.window_seat.point.x(),
+                               self.host.rect.left() + self.host.rect.width()*pet.perch_fraction)
+        self.assertEqual(pet.window_seat.point.y(), self.host.rect.top())
+        self.assertFalse(pet.perch_suspended)
+
+    def test_small_or_minimized_host_hides_then_restores_the_same_pet(self):
+        pet = self.open_pet()
+        rect = QRect(self.host.rect)
+        pet.show()
+        pet.start_perch(find_seat([self.host], pet.display.availableGeometry(), pet.seat_margins(), rect.center().x()))
+        self.host.rect.setWidth(12)
+        pet.refresh_perch()
+        self.assertTrue(pet.isHidden() and pet.perch_suspended)
+        # A short tiled window can touch the top without filling the screen.
+        self.host.rect = QRect(rect)
+        self.host.rect.moveTop(pet.display.geometry().top())
+        pet.refresh_perch()
+        self.assertTrue(pet.perch_suspended)
+        self.query.return_value = []
+        with patch("pet.window_exists", return_value=True):
+            pet.refresh_perch()
+        self.assertEqual(pet.mode, "perch")
+        self.host.rect = rect.translated(0, 10)
+        self.query.return_value = [self.host]
+        pet.refresh_perch()
+        self.assertTrue(pet.isVisible())
+        self.assertFalse(pet.perch_suspended)
+        self.assertEqual(pet.window_seat.point.y(), rect.top()+10)
+        self.assertEqual(pet.host_layer.host, self.host.id)
+        pet.enter_screen(0)
+        self.assertEqual(pet.host_layer.host, 0)
+        self.assertIsNone(pet.window_seat)
+
+    def test_expanding_host_to_fill_the_screen_releases_the_seat(self):
+        pet = self.open_pet()
+        area = pet.display.availableGeometry()
+        pet.show()
+        pet.start_perch(find_seat([self.host], area, pet.seat_margins(), area.center().x()))
+        # The transition to full screen may briefly take the window offscreen.
+        self.query.return_value = []
+        with patch("pet.window_exists", return_value=True):
+            pet.refresh_perch()
+        self.assertTrue(pet.perch_suspended)
+
+        original = self.host.rect
+        self.host.rect = area.adjusted(1, 1, -1, -1)
+        self.query.return_value = [self.host]
+        pet.refresh_perch()
+        self.assertEqual((pet.mode, pet.grip), ("fall", CHEST))
+        self.assertIsNone(pet.window_seat)
+        self.assertEqual(pet.host_layer.host, 0)
+        self.assertTrue(pet.isVisible())
+        self.assertFalse(pet.perch_suspended)
+
+        self.host.rect = original
+        for _ in range(100):
+            pet.last_time -= .03
+            pet.tick()
+        self.assertEqual(pet.mode, "walk")
+
     def test_release_at_window_and_missing_host(self):
         pet = self.open_pet()
         hip = pet.rig.hip()

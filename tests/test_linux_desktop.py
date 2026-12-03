@@ -72,7 +72,9 @@ class LinuxDesktopTest(unittest.TestCase):
         pet.root.setX(pet.root.x() + 60)
         pet.draw_crossing()
         # Extra parts of the sprite become visible as it enters the viewport.
-        self.assertEqual(pet.mask().translated(-60, 0).intersected(pet.rect()), first)
+        # Qt can split identical coverage into different rectangle runs.
+        overlap = pet.mask().translated(-60, 0).intersected(pet.rect())
+        self.assertTrue(overlap.xored(first).isEmpty())
         self.assertEqual(pet.mask(), visible_region(pet.frame, pet.size()))
         pet.root.setX(pet.display.availableGeometry().left() - pet.width())
         pet.draw_crossing()

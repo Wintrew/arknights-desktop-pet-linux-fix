@@ -22,7 +22,7 @@ from lan import Roaming
 
 class Network(QObject):
     filePull = Signal(str, str)
-    fileCancel = Signal(str, str)
+    fileStatusRequested = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -39,8 +39,8 @@ class Network(QObject):
     def request_file_pull(self, peer, key):
         self.other.filePull.emit(self.identity, key)
 
-    def request_file_cancel(self, peer, key):
-        self.other.fileCancel.emit(self.identity, key)
+    def request_file_status(self, peer):
+        self.other.fileStatusRequested.emit(self.identity)
 
 
 class FileTransferTest(unittest.TestCase):
@@ -252,14 +252,65 @@ class FileTransferTest(unittest.TestCase):
         p.write_text("test", encoding="utf-8")
         key = self.tx.send(self.right.identity, [p])
         self.until(lambda: self.offers)
-        self.right.fileCancel.emit("0"*32, key)
+        # Even a hint naming the actual sender only queries its authenticated
+        # status. At this point neither party has cancelled this offer.
+        self.right.fileStatusRequested.emit(self.left.identity)
+        self.until(lambda: key not in self.rx._checking)
         self.assertIn(key, self.rx.jobs)
         self.tx.cancel(key)
         self.until(lambda: not self.tx.jobs and not self.rx.jobs)
+        self.right.filePull.emit(self.left.identity, key)
+        self.assertNotIn(key, self.rx.jobs)
         self.assertFalse(self.shelf.exists())
         self.assertFalse(self.sent)
 
-    def test_roaming_cancellation_can_travel_over_udp_or_an_existing_visit_link(self):
+    def test_status_check_without_verified_connection_preserves_offer(self):
+        path = self.folder / "待确认.txt"
+        path.touch()
+        key = self.tx.send(self.right.identity, [path])
+        self.until(lambda: self.offers)
+        with patch("file_transfer._secure_client", side_effect=ft.InvalidOffer("无法验证设备")) as handshake:
+            self.right.fileStatusRequested.emit(self.left.identity)
+            self.until(lambda: key not in self.rx._checking)
+            handshake.assert_called_once()
+        self.assertIn(key, self.rx.jobs)
+        self.assertFalse(self.rx.jobs[key].decision.is_set())
+        self.rx.reject(key)
+
+    def test_reverse_cancel_checks_status_over_tls_before_closing_offer(self):
+        self.left.peers[self.right.identity].file_port = 1
+        p = self.folder / "reverse-cancel"
+        p.touch()
+        key = self.tx.send(self.right.identity, [p])
+        self.until(lambda: self.offers)
+        with patch.object(self.left, "request_file_status", wraps=self.left.request_file_status) as hint:
+            self.tx.cancel(key)
+            self.until(lambda: key not in self.rx.jobs)
+            hint.assert_called_with(self.right.identity)
+        self.assertFalse(self.shelf.exists())
+
+    def test_cancel_after_consent_removes_receivers_staged_files(self):
+        p = self.folder / "途中.bin"
+        p.write_bytes(os.urandom(ft.CHUNK))
+        staged, resume = threading.Event(), threading.Event()
+        real_send = ft._send
+        def pause_at_first_part(sock, msg):
+            if msg.get("type") == "next":
+                staged.set()
+                resume.wait(8)
+            real_send(sock, msg)
+        with patch("file_transfer._send", side_effect=pause_at_first_part):
+            key = self.send([p])
+            try:
+                self.until(staged.is_set)
+                self.tx.cancel(key)
+                self.until(lambda: key not in self.rx.jobs)
+            finally:
+                resume.set()
+            self.until(lambda: not any((self.shelf / ft.STAGING).iterdir()))
+        self.assertFalse((self.shelf / p.name).exists())
+
+    def test_status_hint_can_travel_over_udp_or_an_existing_visit_link(self):
         peers = [Roaming("甲"), Roaming("乙")]
         for peer in peers:
             peer.local_networks = lambda: []
@@ -270,15 +321,15 @@ class FileTransferTest(unittest.TestCase):
         sender.announce(QHostAddress.LocalHost, receiver.udp.localPort())
         self.until(lambda: all(p.file_devices() for p in peers))
         observed = []
-        receiver.fileCancel.connect(lambda who, job: observed.append((who, job)))
-        sender.request_file_cancel(receiver.identity, "a"*32)
+        receiver.fileStatusRequested.connect(observed.append)
+        sender.request_file_status(receiver.identity)
         self.until(lambda: observed)
         sender.pulse()
         self.until(lambda: sender.file_links() and receiver.file_links())
         with patch.object(sender, "announce", side_effect=AssertionError("expected the open control socket")):
-            sender.request_file_cancel(receiver.identity, "b"*32)
+            sender.request_file_status(receiver.identity)
             self.until(lambda: len(observed) == 2)
-        self.assertEqual(observed, [(sender.identity, "a"*32), (sender.identity, "b"*32)])
+        self.assertEqual(observed, [sender.identity, sender.identity])
 
     def test_new_batch_after_restart_uses_partial_only_after_consent(self):
         p = self.folder / "resume"

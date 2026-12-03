@@ -3,7 +3,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QStandardPaths, QTimer
 from PySide6.QtGui import QCursor, QIcon
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox, QPushButton, QSystemTrayIcon
 
@@ -28,7 +28,7 @@ class RecallButton(QPushButton):
 
 
 class RoamingDesktop:
-    def __init__(self, home):
+    def __init__(self, home, *, identity_directory=None):
         self.home = home
         self.settings = home.settings
         try:
@@ -36,7 +36,10 @@ class RoamingDesktop:
         except (KeyError, OSError, ImportError):
             account = ""
         name = clean_name(self.settings.value("lan/name", "")) or account or "桌宠主人"
-        self.net = Roaming(name, home)
+        if identity_directory is None:
+            data = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
+            identity_directory = Path(data) / "ArknightsDesktopPet"
+        self.net = Roaming(name, home, identity_directory=identity_directory)
         self.net.role = home.rig.name
         self.guests = {}
         self.duet = None
@@ -77,7 +80,7 @@ class RoamingDesktop:
         if self.settings.value("lan/enabled", False, type=bool):
             self.set_enabled(True)
 
-    def add_network_settings(self, menu):
+    def add_network_settings(self, menu, *, settings_menu=None):
         toggle = menu.addAction("开启局域网穿屏")
         toggle.setCheckable(True)
         toggle.setChecked(bool(self.net.identity))
@@ -86,6 +89,7 @@ class RoamingDesktop:
         rename.triggered.connect(self.edit_name)
         if self.net.identity:
             menu.addAction(f"已发现 {len(self.net.destinations())} 台电脑").setEnabled(False)
+        self.files.add_trust_menu(settings_menu if settings_menu is not None else menu)
 
     def add_recall_action(self, menu):
         recall = menu.addAction("召回我的桌宠")
@@ -144,6 +148,7 @@ class RoamingDesktop:
     @staticmethod
     def available_for_duet(pet):
         return (pet.mode in ("walk", "dance") and not pet.rig.carrying and not pet.file_drag_over
+                and not (pet.desktop and pet in pet.desktop.files.fallen_packets)
                 and not pet.isHidden() and not pet.menu_open)
 
     def duet_tick(self, pet, dt, now, area):
@@ -277,8 +282,10 @@ class RoamingDesktop:
         guest.wallHit.connect(visit_wall)
         guest.sendHome.connect(link.close)
         guest.interactionStarted.connect(lambda: self.drop_duet(guest))
-        if data.get("delivery") and self.files.arrival(data["delivery"], link, guest):
-            guest.start_portal_entry(data["direction"], phase=data.get("phase", 0.))
+        screen = self.files.arrival(data["delivery"], link, guest) if data.get("delivery") else None
+        if screen is not None:
+            guest.start_portal_entry(data["direction"], phase=data.get("phase", 0.), screen=screen,
+                                     door=screen.availableGeometry().center().x())
         else:
             guest.enter_screen(data["direction"], **self.net.pose(data))
 

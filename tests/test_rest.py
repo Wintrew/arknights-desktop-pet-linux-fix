@@ -98,6 +98,27 @@ class RestTest(unittest.TestCase):
         self.assertEqual(p.mode, "enter")
         self.assertEqual(p.rest_progress, 0.)
 
+    def test_talulah_raises_and_lowers_her_hand_on_the_authored_side(self):
+        pet = self.pet
+        pet.switch_role("塔露拉（友方）")
+        rig = pet.rig
+        rig.walk(False)
+        rig.step(.45, 0, 0., 0.)
+        for facing in (-1, 1):
+            pet.facing = facing
+            def palm_offset():
+                return pet.basis().map(rig.palm(0))-pet.basis().map(rig.grip_point(CHEST, 0))
+            relaxed = palm_offset()
+            self.assertGreater(relaxed.x()*facing, 0.)
+            for greeting in (True, False):
+                for frame in range(41):
+                    mix = 1.-abs(frame-20)/20.
+                    rig.step(1/60, 0, 0. if greeting else mix, 0., hands=mix if greeting else 0.)
+                    hand = palm_offset()
+                    self.assertGreater(hand.x()*relaxed.x(), 0.)
+                    if frame == 20:
+                        self.assertLess(hand.y(), relaxed.y()-35.)
+
     def test_single_armed_talulah_has_one_hand_and_two_independent_boots_to_grab(self):
         p = self.pet
         p.switch_role("塔露拉（友方）")

@@ -129,6 +129,24 @@ class FileWidgetTest(unittest.TestCase):
         QTest.mouseClick(shelf.cancel_button, Qt.LeftButton)
         self.assertEqual(cancelled, [True])
 
+    def test_send_hint_is_above_shelf_and_a_state_change_cannot_reverse_a_click(self):
+        shelf = self.window(FileShelf())
+        shelf.move(200, 200)
+        shelf.set_content(["demo.txt"], action_hint="点击发送")
+        shelf.show()
+        shelf.setAttribute(Qt.WA_UnderMouse, True)
+        shelf.update_hint()
+        self.assertTrue(shelf.send_hint.isVisible())
+        self.assertLess(shelf.send_hint.geometry().bottom(), shelf.geometry().top())
+        clicked = []
+        shelf.clicked.connect(lambda: clicked.append(True))
+        QTest.mousePress(shelf, Qt.LeftButton)
+        shelf.set_content(["demo.txt"], action_hint="点击取消发送")
+        QTest.mouseRelease(shelf, Qt.LeftButton)
+        self.assertFalse(clicked)
+        shelf.set_content(["demo.txt"])
+        self.assertFalse(shelf.send_hint.isVisible())
+
     def test_shelf_follows_travel_without_wobbling_with_pose(self):
         from pet import Amiya
 

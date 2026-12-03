@@ -1,14 +1,21 @@
 """Coordinate the pet's file shelf, local peer selection and courier visits."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+import shutil
 import stat
+import time
+from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QObject, QStandardPaths, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QToolTip
 
-from file_transfer import FileTransfer, MAX_FILES, MAX_FILE_SIZE
-from file_widgets import DevicePicker, FileShelf, ReceiveOffer
+from displays import display_distance
+from file_hand import FallenPacket
+from file_transfer import FileTransfer, MAX_FILES, MAX_FILE_SIZE, publish_file
+from file_trust import TrustedSenders
+from window_edges import HostLayer
+from file_widgets import DevicePicker, FileShelf, ReceiveOffer, TrustList
 
 
 @dataclass(eq=False)
@@ -24,13 +31,28 @@ class Parcel:
     fraction: float = 0.
     picker: object = None
     courier: object = None
+    landing_screen: object = None
+    layer: HostLayer = field(default_factory=HostLayer)
+    next_layer_check: float = 0.
+    saving: bool = False
+    saved: dict = field(default_factory=dict)
 
 
-class FileCourier:
+class FileCourier(QObject):
+    saveFinished = Signal(object, object, str)
+
     def __init__(self, desk):
+        super().__init__(desk.home)
         self.desk, self.net = desk, desk.net
+        self.save_pool = QThreadPool(self)
+        self.save_pool.setMaxThreadCount(1)
+        self.saveFinished.connect(self.saved)
         self.transport = FileTransfer(self.net, desk.home)
+        self.trust = TrustedSenders(desk.settings)
+        self.trust_dialog = None
         self.parcels = []
+        self.fallen_packets = {}
+        self.last_position = time.monotonic()
         self.offers = {}
         self.jobs = {}
         self.position_timer = QTimer(desk.home)
@@ -49,9 +71,13 @@ class FileCourier:
         self.transport.failed.connect(self.failed)
 
     @property
-    def directory(self):
+    def downloads(self):
         downloads = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
-        return Path(downloads or Path.home() / "Downloads") / "明日方舟桌宠"
+        return Path(downloads or Path.home() / "Downloads")
+
+    @property
+    def directory(self):
+        return self.downloads / "明日方舟桌宠"
 
     def start(self, address):
         try:
@@ -70,6 +96,9 @@ class FileCourier:
         item.shelf.discarded.connect(lambda: self.take(item))
         item.shelf.exported.connect(lambda: self.take(item))
         item.shelf.cancelled.connect(lambda: self.cancel(item))
+        item.shelf.dragActiveChanged.connect(lambda: self.update_hand(item.pet))
+        item.shelf.saveRequested.connect(lambda: self.save_to_downloads(item))
+        item.shelf.resumeRequested.connect(lambda: self.resume(item))
         if not self.position_timer.isActive():
             self.position_timer.start()
         return item
@@ -97,13 +126,74 @@ class FileCourier:
         return True
 
     def update_hand(self, pet):
-        pet.carry_files(any(item.pet is pet and item.paths for item in self.parcels))
+        attached = [item for item in self.parcels if item.pet is pet and item.landing_screen is None and item.paths]
+        if not attached:
+            self.clear_fallen_packet(pet)
+        pet.carry_files(pet not in self.fallen_packets and any(not item.shelf.dragging for item in attached))
+
+    def drop_from_hand(self, pet):
+        if pet in self.fallen_packets or not self.parcel_in_hand(pet):
+            return
+        packet = self.fallen_packets[pet] = FallenPacket(pet)
+        packet.advance(0.)
+        packet.show()
+        pet.rig.carry_mix = 0.
+        self.update_hand(pet)
+
+    def clear_fallen_packet(self, pet):
+        packet = self.fallen_packets.pop(pet, None)
+        if packet is not None:
+            packet.close()
+            packet.deleteLater()
+
+    def recover_packet(self, pet, dt, area):
+        packet = self.fallen_packets.get(pet)
+        if packet is None:
+            return False
+        if pet.menu_open or pet.file_drag_over:
+            return False
+        if any(item.pet is pet and item.shelf.dragging for item in self.parcels):
+            return True
+        if packet.display != pet.display:
+            hops = display_distance(pet.display, packet.display)
+            if hops is None or hops == 0:
+                self.clear_fallen_packet(pet)
+                self.update_hand(pet)
+                return False
+            pet.facing = 1 if hops > 0 else -1
+            pet.walk_across_displays(area, pet.rig.walk_speed*dt)
+        else:
+            distance = packet.anchor.x() - pet.root.x()
+            if abs(distance) > 16.:
+                packet.reach_time = 0.
+                pet.facing = 1 if distance > 0 else -1
+                pet.root.setX(pet.root.x() + pet.facing*min(abs(distance)-16., pet.rig.walk_speed*dt))
+            elif packet.on_floor:
+                packet.reach_time += dt
+                if packet.reach_time >= .44:
+                    self.clear_fallen_packet(pet)
+                    self.update_hand(pet)
+        bending = packet.reach_time > 0. and pet in self.fallen_packets
+        dip = min(1., packet.reach_time/.16, max(0., (.44-packet.reach_time)/.15)) if bending else 0.
+        pet.rig.walk(not bending)
+        face = pet.face_override if pet.face_override is not None else 0
+        pet.rig.step(dt, pet.side, 0., 0., face=face,
+                     flip=(38.*dip, 25.*dip, -27.*dip, 27., 18., .85*dip) if bending else None)
+        pet.root.setY(area.bottom()-6+pet.ground_offset())
+        if bending:
+            blend = max(0., (packet.reach_time-.20)/.24)
+            packet.lift_to(pet, pet.rig.carry_side, blend*blend*(3.-2.*blend))
+        pet.redraw()
+        return True
 
     def refresh(self, item):
         state = item.state
-        caption, fraction, cancellable = "", None, False
+        caption, hint, fraction, cancellable = "", "", None, False
+        can_resume = False
         if state == "draft":
             devices = self.net.file_devices()
+            if devices and not item.saving:
+                hint = "点击发送"
             if len(devices) == 1:
                 caption = "发送给 " + next(iter(devices.values())).name
             elif devices:
@@ -113,24 +203,68 @@ class FileCourier:
         elif state in ("sending", "receiving"):
             caption = ("发送给 " if state == "sending" else "接收自 ") + item.name
             fraction, cancellable = min(.99, item.fraction), True
+            hint = "点击取消发送" if state == "sending" else "点击取消接收"
         elif state == "retry":
-            caption = "继续发送给 " + item.name
+            caption = "已暂停发送给 " + item.name
+            hint, cancellable = "点击取消发送", True
+            can_resume = not item.saving and item.peer in self.net.file_devices()
         elif state == "waiting":
-            caption, cancellable = "等待对方续传", True
+            caption, hint, cancellable = "等待对方续传", "点击取消接收", True
         elif state == "dispatch":
             caption, fraction = "已送达 " + item.name, 1.
         elif state == "received":
             caption = "来自 " + item.name + " · 拖出取走"
-        item.shelf.set_content(item.paths, caption, progress=fraction, cancellable=cancellable, offered_names=item.offered_names)
+        item.shelf.set_content(item.paths, caption, progress=fraction, cancellable=cancellable,
+                               offered_names=item.offered_names, action_hint=hint, saving=item.saving, can_resume=can_resume)
         self.update_hand(item.pet)
 
     def position(self):
         if any(item.state == "dispatch" for item in self.parcels):
             self.dispatch_pending()
         above = {}
+        now = time.monotonic()
+        dt = min(.04, now-self.last_position)
+        self.last_position = now
+        for pet, packet in tuple(self.fallen_packets.items()):
+            if packet.display not in QApplication.screens() or pet.isHidden():
+                self.clear_fallen_packet(pet)
+                self.update_hand(pet)
+            else:
+                if packet.reach_time and pet.mode != "walk":
+                    packet.reach_time = packet.angle = 0.
+                    packet.place(packet.anchor)
+                packet.advance(dt)
         for item in self.parcels:
             pet, shelf = item.pet, item.shelf
-            if ((not pet.isVisible() and item.state == "dispatch")
+            if shelf.dragging:
+                continue
+            packet = self.fallen_packets.get(pet)
+            if packet is not None and item.landing_screen is None and item.paths:
+                if not packet.on_floor:
+                    shelf.hide()
+                    continue
+                offset = above.get(packet, 0)
+                area = packet.display.availableGeometry()
+                x = max(area.left(), min(round(packet.anchor.x()-shelf.width()/2), area.right()+1-shelf.width()))
+                y = max(area.top(), round(packet.anchor.y()-packet.packet_size.height()/2)-shelf.height()-4-offset)
+                shelf.move(x, y)
+                above[packet] = offset + shelf.height()+4
+                if not shelf.isVisible():
+                    shelf.show()
+                item.layer.sync(shelf, 0)
+                continue
+            if item.landing_screen is not None:
+                screen = self.delivery_screen(item)
+                area = screen.availableGeometry()
+                offset = above.get(screen, 0)
+                x = max(area.left(), min(area.center().x()-shelf.width()//2, area.right()+1-shelf.width()))
+                y = max(area.top(), area.bottom()-75-shelf.height()-offset)
+                shelf.move(x, y)
+                above[screen] = offset + shelf.height()+4
+                if not shelf.isVisible():
+                    shelf.show()
+                continue
+            if (pet.perch_suspended or (not pet.isVisible() and item.state == "dispatch")
                     or (pet.portal and pet.body_region.isEmpty())):
                 shelf.hide()
                 continue
@@ -145,12 +279,22 @@ class FileCourier:
             above[anchor] = shift + shelf.height()+4
             if not shelf.isVisible():
                 shelf.show()
+            host = anchor.window_seat.window_id if anchor and anchor.window_seat else 0
+            if host != item.layer.host or (host and now >= item.next_layer_check):
+                item.layer.sync(shelf, host)
+                item.next_layer_check = now + .12
+
+    @staticmethod
+    def delivery_screen(item):
+        if item.landing_screen not in QApplication.screens():
+            item.landing_screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        return item.landing_screen
 
     def devices_changed(self):
         for item in tuple(self.parcels):
             if item.picker is not None:
                 item.picker.set_devices(self.devices())
-            if item.state == "draft":
+            if item.state in ("draft", "retry"):
                 self.refresh(item)
 
     def devices(self):
@@ -158,14 +302,24 @@ class FileCourier:
                        for key, p in self.net.file_devices().items()), key=lambda d: (d[1].casefold(), d[3], d[0]))
 
     def activate(self, item):
-        if item.state == "draft":
+        if item not in self.parcels:
+            return
+        if item.state == "draft" and not item.saving:
             self.choose(item)
-        elif item.state == "retry":
-            item.state = "sending"
-            self.refresh(item)
-            self.transport.retry(item.job)
+        elif item.state in ("sending", "receiving", "retry", "waiting"):
+            self.cancel(item)
         elif item.state == "received":
             self.tip("按住手中的文件或头顶文件图标，拖到要保存的位置")
+
+    def resume(self, item):
+        if item not in self.parcels or item.state != "retry" or item.saving:
+            return
+        if item.peer not in self.net.file_devices():
+            self.refresh(item)
+            return
+        item.state = "sending"
+        self.refresh(item)
+        self.transport.retry(item.job)
 
     def choose(self, item):
         devices = self.devices()
@@ -178,7 +332,7 @@ class FileCourier:
         self.show_picker(item)
 
     def show_picker(self, item):
-        if item not in self.parcels or item.state != "draft":
+        if item not in self.parcels or item.state != "draft" or item.saving:
             return
         if item.picker is None:
             devices = self.devices()
@@ -218,6 +372,7 @@ class FileCourier:
             self.tip(str(exc))
             return
         item.state, item.peer, item.name, item.job = "sending", key, peer.name, job
+        item.fraction = 0.
         # The selected recipient always sees this computer's operator as the sender.
         if self.net.active and not self.net.active.offer.get("delivery"):
             self.net.recall()
@@ -232,24 +387,47 @@ class FileCourier:
         if not peer:
             self.transport.reject(job)
             return
-        dialog = ReceiveOffer(peer.name, peer.role, files)
+        # FileTransfer emits offered only after mutual TLS and manifest checks.
+        if self.trust.get(peer_id):
+            self.receive(job, peer_id, peer.name, files)
+            return
+        dialog = ReceiveOffer(peer.name, peer.role, files, peer_id=peer_id)
         self.offers[job] = dialog
         def decided(accepted):
             if self.offers.pop(job, None) is not dialog:
                 return
             if accepted:
-                item = self.new_parcel(self.desk.home)
-                item.state, item.job, item.peer, item.name = "receiving", job, peer_id, peer.name
-                item.offered_names = tuple(name for name, _ in files)
-                self.jobs[job] = item
-                self.refresh(item)
-                self.transport.accept(job, self.directory)
+                if dialog.trust_requested:
+                    self.trust.grant(peer_id, peer.name)
+                self.receive(job, peer_id, peer.name, files)
             else:
                 self.transport.reject(job)
             dialog.deleteLater()
         dialog.accepted.connect(lambda: decided(True))
         dialog.rejected.connect(lambda: decided(False))
         self.show_dialog(dialog, self.desk.home)
+
+    def receive(self, job, peer_id, name, files):
+        item = self.new_parcel(self.desk.home)
+        item.landing_screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        item.state, item.job, item.peer, item.name = "receiving", job, peer_id, name
+        item.offered_names = tuple(filename for filename, _ in files)
+        self.jobs[job] = item
+        self.refresh(item)
+        self.transport.accept(job, self.directory)
+
+    def add_trust_menu(self, menu):
+        menu.addAction("文件接收信任列表…", self.show_trust_list)
+
+    def show_trust_list(self):
+        if self.trust_dialog is None:
+            dialog = TrustList(self.trust, local_id=self.net.identity)
+            self.trust_dialog = dialog
+            def closed():
+                self.trust_dialog = None
+                dialog.deleteLater()
+            dialog.finished.connect(closed)
+        self.show_dialog(self.trust_dialog, self.desk.home)
 
     def started(self, job, peer, outgoing):
         item = self.jobs.get(job)
@@ -289,11 +467,13 @@ class FileCourier:
         item = self.jobs.get(job)
         if not item:
             return
+        self.trust.completed(item.peer)
         if paths:
             item.state, item.paths = "received", tuple(paths)
             for link, guest in self.desk.guests.items():
-                if link.peer == item.peer and guest.mode not in ("exit", "portal-exit"):
+                if link.peer == item.peer and guest.isVisible() and guest.mode not in ("exit", "portal-exit"):
                     old_pet, item.pet = item.pet, guest
+                    item.landing_screen = None
                     item.courier = link if link.offer.get("delivery") else None
                     self.update_hand(old_pet)
                     break
@@ -307,7 +487,8 @@ class FileCourier:
         # A pet can deliver several bundles on one visit and queue another destination.
         home = self.desk.home
         for item in tuple(self.parcels):
-            if item.state != "dispatch" or item.job == self.desk.outbound_delivery:
+            if (item.state != "dispatch" or item.job == self.desk.outbound_delivery or item.shelf.dragging
+                    or item.saving or item.pet in self.fallen_packets):
                 continue
             if not self.net.identity or item.peer not in self.net.destinations():
                 self.visit_failed(item.job)
@@ -336,14 +517,15 @@ class FileCourier:
 
     def arrival(self, job, link, guest):
         if not self.accept_delivery(link.peer, job):
-            return False
+            return None
+        screen = self.delivery_screen(self.jobs[job])
         for item in self.parcels:
-            if item.peer == link.peer and item.state in ("receiving", "received"):
+            if item.peer == link.peer and item.state == "received":
                 old_pet = item.pet
-                item.pet, item.courier = guest, link
+                item.pet, item.courier, item.landing_screen = guest, link, None
                 self.update_hand(old_pet)
                 self.refresh(item)
-        return True
+        return screen
 
     def sender_left(self, job):
         item = self.jobs.get(job)
@@ -354,13 +536,79 @@ class FileCourier:
         for item in self.parcels:
             if item.pet is guest:
                 item.pet, item.courier = self.desk.home, None
+                if item.state == "received":
+                    item.landing_screen = guest.display
                 self.refresh(item)
         self.update_hand(guest)
 
+    def parcel_in_hand(self, pet):
+        if pet in self.fallen_packets:
+            return None
+        return next((p for p in self.parcels if p.pet is pet and p.landing_screen is None and p.paths and not p.shelf.dragging), None)
+
     def take_from_hand(self, pet):
-        item = next((p for p in self.parcels if p.pet is pet and p.paths), None)
+        item = self.parcel_in_hand(pet)
         if item:
             item.shelf.start_drag()
+
+    def save_to_downloads(self, item):
+        if item not in self.parcels or not item.paths or item.saving:
+            return
+        # Completed incoming files are already in Downloads/明日方舟桌宠.
+        if item.state == "received":
+            if all(path.is_file() for path in item.paths):
+                self.take(item)
+                self.tip(f"文件已保存在 {item.paths[0].parent}")
+            else:
+                self.tip("找不到已接收的文件，请检查下载目录")
+            return
+        item.saving = True
+        if item.picker:
+            item.picker.reject()
+        directory, paths, saved = self.downloads, item.paths, item.saved.copy()
+        self.refresh(item)
+
+        def copy():
+            error = ""
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+                with TemporaryDirectory(prefix=".deskpet-save-", dir=directory) as temp:
+                    for path in paths:
+                        if path in saved and saved[path].is_file():
+                            continue
+                        if path.is_file() and path.parent.samefile(directory):
+                            saved[path] = path
+                            continue
+                        staged = Path(temp) / "file"
+                        shutil.copy2(path, staged)
+                        filename = Path(path.name)
+                        target = directory / filename
+                        suffix = 1
+                        while True:
+                            try:
+                                publish_file(staged, target)
+                                break
+                            except FileExistsError:
+                                target = directory / f"{filename.stem} ({suffix}){filename.suffix}"
+                                suffix += 1
+                        saved[path] = target
+                        staged.unlink(missing_ok=True)
+            except OSError as exc:
+                error = str(exc)
+            self.saveFinished.emit(item, saved, error)
+
+        self.save_pool.start(copy)
+
+    @Slot(object, object, str)
+    def saved(self, item, saved, error):
+        item.saving, item.saved = False, saved
+        if error:
+            if item in self.parcels:
+                self.refresh(item)
+            self.tip("保存到下载失败：" + error)
+        else:
+            self.take(item)
+            self.tip(f"文件已保存在 {self.downloads}")
 
     def over_shelf(self, pet, point):
         return any(item.pet is pet and item.shelf.isVisible() and item.shelf.mask().contains(item.shelf.mapFromGlobal(point))
@@ -397,6 +645,8 @@ class FileCourier:
                 item.picker.reject()
 
     def close(self):
+        if self.trust_dialog:
+            self.trust_dialog.close()
         self.stop_network()
         for item in tuple(self.parcels):
             self.remove(item)

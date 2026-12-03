@@ -1,5 +1,6 @@
 """Qt controls for handing off a desktop pet's batch of files."""
 from html import escape
+from datetime import datetime
 import os
 from pathlib import Path
 import sys
@@ -149,7 +150,7 @@ class DevicePicker(QDialog):
             item = QListWidgetItem(name)
             item.setData(Qt.UserRole, (identity, name, role, detail))
             item.setData(Qt.DecorationRole, portrait(role))
-            item.setToolTip(f"{name} · {role} · {detail}")
+            item.setToolTip(f"<p>{escape(name)} · {escape(role)} · {escape(address)}<br>设备身份 {identity[:12]}</p>")
             item.setData(Qt.AccessibleTextRole, f"{name}，{role}，{detail}")
             self.devices.addItem(item)
             if identity == previous:
@@ -179,8 +180,9 @@ def byte_size(size):
 
 
 class ReceiveOffer(QDialog):
-    def __init__(self, sender, role, files, parent=None):
+    def __init__(self, sender, role, files, parent=None, *, peer_id=""):
         super().__init__(parent)
+        self.trust_requested = False
         files = tuple(files)
         layout = dialog_layout(self)
         header = QHBoxLayout()
@@ -199,6 +201,8 @@ class ReceiveOffer(QDialog):
         title.setWordWrap(True)
         copy.addWidget(title)
         copy.addWidget(label(f"{len(files)} 个文件  ·  {byte_size(sum(size for _, size in files))}", self, 13))
+        if peer_id:
+            copy.addWidget(label(f"设备身份 {peer_id[:12]}", self, 12))
         header.addLayout(copy, 1)
         layout.addLayout(header)
         self.files = QListWidget(self)
@@ -212,11 +216,19 @@ class ReceiveOffer(QDialog):
             item.setToolTip(f"{name} · {byte_size(size)}")
         self.files.setFixedHeight(min(5, len(files))*26+4)
         layout.addWidget(self.files)
+        warning = label("本软件对接收文件的安全性不做保证，请确保你信任发送方。", self, 13, True)
+        layout.addWidget(warning)
+        policy = label("信任后自动接收该设备的文件，连续 7 天无文件传输后需重新确认。", self, 12)
+        layout.addWidget(policy)
         buttons = QHBoxLayout()
         buttons.addStretch()
         reject = QPushButton("拒绝", self)
         reject.clicked.connect(self.reject)
         buttons.addWidget(reject)
+        self.trust_button = QPushButton("信任该用户并接收", self)
+        self.trust_button.setAutoDefault(False)
+        self.trust_button.clicked.connect(self.accept_and_trust)
+        buttons.addWidget(self.trust_button)
         accept = QPushButton("接收", self)
         accept.setObjectName("accept")
         accept.setAutoDefault(False)
@@ -224,7 +236,76 @@ class ReceiveOffer(QDialog):
         buttons.addWidget(accept)
         reject.setDefault(True)
         layout.addLayout(buttons)
-        self.resize(350, self.sizeHint().height())
+        self.adjustSize()
+
+    def accept_and_trust(self):
+        self.trust_requested = True
+        self.accept()
+
+
+class TrustList(QDialog):
+    def __init__(self, trust, parent=None, *, local_id=""):
+        super().__init__(parent)
+        self.trust = trust
+        self.rows = None
+        layout = dialog_layout(self)
+        self.setWindowTitle("文件接收信任列表")
+        layout.addWidget(label("文件接收信任列表", self, 19, True))
+        if local_id:
+            identity = label(f"本机设备身份　{local_id[:12]}", self, 13)
+            identity.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            layout.addWidget(identity)
+        detail = label("以下设备可以直接发送文件。连续 7 天无文件传输，信任会自动到期。", self, 13)
+        detail.setWordWrap(True)
+        layout.addWidget(detail)
+        self.devices = QListWidget(self)
+        self.devices.setAccessibleName("已信任的发送设备")
+        layout.addWidget(self.devices)
+        self.empty = label("目前没有已信任的设备", self, 14)
+        layout.addWidget(self.empty)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        self.revoke = QPushButton("撤回信任", self)
+        self.revoke.clicked.connect(self.forget_selected)
+        self.devices.currentRowChanged.connect(lambda row: self.revoke.setEnabled(row >= 0))
+        self.revoke.setEnabled(False)
+        buttons.addWidget(self.revoke)
+        close = QPushButton("关闭", self)
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        self.refresh()
+        self.refresh_timer = self.startTimer(1000)
+
+    def timerEvent(self, event):
+        if event.timerId() == self.refresh_timer:
+            self.refresh()
+        else:
+            super().timerEvent(event)
+
+    def refresh(self):
+        rows = self.trust.entries()
+        if rows == self.rows:
+            return
+        self.rows = rows
+        selected = self.devices.currentItem()
+        previous = selected.data(Qt.UserRole) if selected else None
+        self.devices.clear()
+        for peer, name, expires in rows:
+            deadline = datetime.fromtimestamp(expires).strftime("%Y-%m-%d %H:%M")
+            item = QListWidgetItem(f"{name}  ·  {peer[:12]}\n有效至 {deadline}", self.devices)
+            item.setData(Qt.UserRole, peer)
+            if peer == previous:
+                self.devices.setCurrentItem(item)
+        self.empty.setVisible(not rows)
+        self.devices.setVisible(bool(rows))
+        self.revoke.setEnabled(self.devices.currentRow() >= 0)
+
+    def forget_selected(self):
+        item = self.devices.currentItem()
+        if item is not None:
+            self.trust.revoke(item.data(Qt.UserRole))
+            self.refresh()
 
 
 def overlay_flags():
@@ -329,6 +410,9 @@ class FileShelf(QWidget):
     discarded = Signal()
     cancelled = Signal()
     exported = Signal()
+    dragActiveChanged = Signal()
+    saveRequested = Signal()
+    resumeRequested = Signal()
 
     def __init__(self):
         super().__init__(None, overlay_flags() | Qt.NoDropShadowWindowHint)
@@ -338,8 +422,23 @@ class FileShelf(QWidget):
         self.progress = None
         self.cancellable = False
         self._press = None
+        self._pressed_hint = ""
         self.dragging = False
         self._retired = False
+        self.resume_action = self.addAction("继续发送")
+        self.resume_action.triggered.connect(self.resumeRequested)
+        self.resume_action.setVisible(False)
+        self.resume_action.setEnabled(False)
+        self.save_action = self.addAction("保存到下载")
+        self.save_action.triggered.connect(self.saveRequested)
+        self.save_action.setEnabled(False)
+        self.setContextMenuPolicy(Qt.ActionsContextMenu)
+        self.send_hint = QLabel("", self, Qt.ToolTip | Qt.FramelessWindowHint |
+                                Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
+        self.send_hint.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.send_hint.setStyleSheet("background: #24363b; color: #eff6f8; border-radius: 5px; padding: 3px 8px;")
+        self.send_hint.adjustSize()
+        self.send_hint.hide()
         self.setCursor(Qt.PointingHandCursor)
         self.cancel_button = QPushButton("×", self)
         self.cancel_button.setAccessibleName("取消传输")
@@ -350,10 +449,17 @@ class FileShelf(QWidget):
         self.cancel_button.hide()
         self.resize(80, 30)
 
-    def set_content(self, paths, description="", progress=None, cancellable=False, offered_names=()):
+    def set_content(self, paths, description="", progress=None, cancellable=False, offered_names=(), *,
+                    action_hint="", saving=False, can_resume=False):
         self.paths = tuple(Path(p) for p in paths)
         self.progress = None if progress is None else min(1., max(0., progress))
         self.cancellable = cancellable
+        if self.send_hint.text() != action_hint:
+            self.send_hint.setText(action_hint)
+            self.send_hint.adjustSize()
+        self.save_action.setEnabled(bool(self.paths) and not saving)
+        self.resume_action.setEnabled(can_resume)
+        self.resume_action.setVisible(can_resume)
         # Offered names describe an incoming batch before any file is ready to drag.
         first = self.paths[0].name if self.paths else next(iter(offered_names), "")
         count = len(self.paths) or len(offered_names)
@@ -364,13 +470,44 @@ class FileShelf(QWidget):
         shortened = metrics.elidedText(name, Qt.ElideMiddle, 164-suffix_width)
         self.summary = shortened + extra
         self.setAccessibleName(name + extra)
-        self.setAccessibleDescription(description)
+        self.setAccessibleDescription("。".join(x for x in
+            (description, action_hint, "右键可继续发送" if can_resume else "") if x))
         self.setToolTip(f"<p>{escape(name + extra)}</p>" if name != shortened else "")
 
         self.resize(33 + metrics.horizontalAdvance(self.summary) + (28 if cancellable else 10), 30)
         self.cancel_button.move(self.width()-25, 5)
         self.cancel_button.setVisible(cancellable)
+        self.update_hint()
         self.update()
+
+    def update_hint(self):
+        hint = self.send_hint
+        if not hint.text() or self.dragging or not self.isVisible() or not self.underMouse():
+            hint.hide()
+            return
+        bounds = self.screen().availableGeometry()
+        x = self.x() + (self.width() - hint.width()) // 2
+        y = self.y() - hint.height() - 3
+        if y < bounds.top():
+            y = self.geometry().bottom() + 3
+        hint.move(max(bounds.left(), min(x, bounds.right() + 1 - hint.width())), y)
+        hint.show()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update_hint()
+
+    def leaveEvent(self, event):
+        self.send_hint.hide()
+        super().leaveEvent(event)
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self.update_hint()
+
+    def hideEvent(self, event):
+        self.send_hint.hide()
+        super().hideEvent(event)
 
     def place(self, pet, stack_offset=0):
         area = pet.display.availableGeometry()
@@ -425,6 +562,7 @@ class FileShelf(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._press = event.globalPosition().toPoint()
+            self._pressed_hint = self.send_hint.text()
             event.accept()
 
     def mouseMoveEvent(self, event):
@@ -436,7 +574,7 @@ class FileShelf(QWidget):
     def mouseReleaseEvent(self, event):
         if self._press is not None and event.button() == Qt.LeftButton:
             self._press = None
-            if self.rect().contains(event.position().toPoint()):
+            if self.rect().contains(event.position().toPoint()) and self._pressed_hint == self.send_hint.text():
                 self.clicked.emit()
             event.accept()
 
@@ -447,7 +585,7 @@ class FileShelf(QWidget):
             self.deleteLater()
 
     def start_drag(self):
-        if self.dragging or self._retired or not self.paths:
+        if self.dragging or self._retired or not self.save_action.isEnabled():
             return
         payload = self.paths
         token = uuid.uuid4().hex.encode("ascii")
@@ -463,21 +601,28 @@ class FileShelf(QWidget):
         corners = [DiscardCorner(s, token) for s in QGuiApplication.screens()]
         self.dragging = True
         try:
+            self.send_hint.hide()
+            self.setWindowOpacity(0.)
+            self.dragActiveChanged.emit()
             for corner in corners:
                 corner.show()
                 corner.raise_()
             action = drag.exec(Qt.CopyAction, Qt.CopyAction)
             discarded = any(corner.discarded for corner in corners)
+            if not self._retired and self.paths == payload:
+                if discarded:
+                    self.discarded.emit()
+                elif available and action == Qt.CopyAction:
+                    self.exported.emit()
         finally:
             self.dragging = False
             for corner in corners:
                 corner.hide()
                 corner.deleteLater()
             drag.deleteLater()
-        if self._retired:
-            self.deleteLater()
-        elif self.paths == payload:
-            if discarded:
-                self.discarded.emit()
-            elif available and action == Qt.CopyAction:
-                self.exported.emit()
+            if self._retired:
+                self.deleteLater()
+            else:
+                self.setWindowOpacity(1.)
+                self.dragActiveChanged.emit()
+                self.update_hint()

@@ -34,7 +34,7 @@ class RoamingTest(unittest.TestCase):
             settings = QSettings(str(Path(tmp.name) / f"{i}.ini"), QSettings.IniFormat)
             with patch("pet.QSettings", return_value=settings):
                 home = Amiya()
-                desk = RoamingDesktop(home)
+                desk = RoamingDesktop(home, identity_directory=Path(tmp.name) / f"identity-{i}")
             self.addCleanup(desk.close)
             self.desks.append(desk)
             home.show()
