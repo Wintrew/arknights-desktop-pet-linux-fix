@@ -30,7 +30,7 @@ Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库�
 
 ## 大肥鱼与塔露拉火雨
 
-大肥鱼是 DeepSeek 社区的鲸鱼娘。原型「溟月」由上善无形创作，鲸鱼女仆二次设计出自 ZipZipPipe。角色资料参照 YunYueSama 和 xiaoweigen 整理的设定。项目使用内置 ImageGen 参照女仆版六视图重新绘制了十二个透明部件，包括正背头部、后发、鲸尾、正背裙装、上臂、袖口、手、大腿、白袜和鞋，以现有双臂骨架驱动，并自行合成头像、背身舞步和扒窗动作。这组角色美术及其衍生帧采用 CC BY-NC-SA 4.0。[设定与署名记录](https://github.com/xiaoweigen/deepseek-dafeiyu-assets/blob/main/NOTICE.md) · [YunYueSama 角色设定](https://github.com/YunYueSama/codex-deepseek-pet) · [许可全文](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+大肥鱼是 DeepSeek 社区的鲸鱼娘。原型「溟月」由上善无形创作，鲸鱼女仆二次设计出自 ZipZipPipe。角色资料参照 YunYueSama 和 xiaoweigen 整理的设定。项目使用内置 ImageGen 参照女仆版六视图绘制了透明部件，包括正背头部、后发、鲸尾、正背裙装、上臂、袖口、手、大腿、白袜和鞋。背身动作另用一体绘制的背面长发和带白袜的后跟，以现有双臂骨架驱动，并自行合成头像、背身舞步和扒窗动作。这组角色美术及其衍生帧采用 CC BY-NC-SA 4.0。[设定与署名记录](https://github.com/xiaoweigen/deepseek-dafeiyu-assets/blob/main/NOTICE.md) · [YunYueSama 角色设定](https://github.com/YunYueSama/codex-deepseek-pet) · [许可全文](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 
 生成要求为浅矢车菊蓝到天蓝色的长卷发、单根弯呆毛、带蓝结的白尖耳鳍、白褶发箍、鲸鱼围裙、金纹裙边、白褶袜与金扣圆头鞋。桌宠采用较宽的四肢轮廓和赛璐璐阴影。[部件目录](assets/dafeiyu)
 

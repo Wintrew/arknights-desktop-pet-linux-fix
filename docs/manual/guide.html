@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>明日方舟桌宠使用指南 · v2.0.0-preview.2</title><style>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>明日方舟桌宠使用指南 · 设备互信版</title><style>
 @page{size:A4;margin:0}
 *{box-sizing:border-box}
 html,body{padding:0;margin:0}
@@ -114,20 +114,20 @@ body{font-size:11.5pt;line-height:1.62}
 
 .cmd{font-size:8.8pt}
 
-</style>
+.pairing{display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:5mm;margin:4mm 0 6mm}.pairing img{display:block;width:100%;border-radius:2mm}.pairing figcaption{margin-top:2mm;font-size:10pt;line-height:1.55}</style>
 <!-- 在 Chrome 打开此页，选择“打印 → 另存为 PDF”，选 A4、100% 缩放、开启背景图形并关闭页眉页脚。 -->
 <body>
-<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>v2.0.0-preview.2</span></header>
+<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>设备互信版</span></header>
 
 <div class="hero"><div><p class="eyebrow">安装与启动</p><h1>明日方舟桌宠</h1><p class="lead">和干员一起听歌、串门，也可以请她把文件送到朋友的电脑。</p></div><figure><img src="images/cover.webp" alt="缪尔赛思、阿米娅和塞雷娅"></figure></div>
-<div class="sectionhead"><h3>按系统和文件名后缀选安装包</h3><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.2">打开预览版下载页 ↗</a></div>
+<div class="sectionhead"><h3>按系统和文件名后缀选安装包</h3><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases">打开预览版下载页 ↗</a></div>
 <div class="rows">
 <div class="row"><div class="os">macOS<span class="sub">14.4 或更高</span></div><p>下载 <b>macOS-universal.dmg</b>，打开后把 <b>Arknights Desktop Pet</b> 拖进「应用程序」，再从那里启动。Intel 和 Apple 芯片使用同一份。</p></div>
 
 <div class="row"><div class="os">Windows<span class="sub">Intel / AMD 64 位</span></div><p>下载 <b>Windows-x64.zip</b>，选择「全部解压缩」。打开解压出的 <b>ArknightsDesktopPet</b> 文件夹，双击 <b>ArknightsDesktopPet.exe</b>。</p></div>
 
 <div class="row"><div class="os">Linux<span class="sub">X11 / XWayland</span></div><p>在终端运行 <code>uname -m</code> 查看架构，再选对应的 <b>.tar.gz</b>。<br><b>x86_64</b> 对应 Intel / AMD（glibc 2.35 起）。<br><b>aarch64</b> 对应 ARM64（glibc 2.39 起）。</p></div></div>
-<div class="tagline"><h3>在 Linux 上启动</h3><p>在压缩包所在的文件夹打开终端，依次执行这两行。</p><div class="cmd">tar -xzf "Arknights-Desktop-Pet-2.0.0-preview.2-Linux-$(uname -m).tar.gz"
+<div class="tagline"><h3>在 Linux 上启动</h3><p>将对应架构的安装包放在单独的文件夹中，在该处打开终端并执行这两行。</p><div class="cmd">tar -xzf Arknights-Desktop-Pet-*-Linux-"$(uname -m)".tar.gz
 ./ArknightsDesktopPet/ArknightsDesktopPet</div><p class="small">也可以在文件管理器里双击同名程序。Linux 和 Windows 用户移动桌宠时，请保留解压后的整个文件夹，包括里面的 <code>_internal</code>。</p></div>
 <div class="startup"><h3>首次启动</h3><p><b>Mac</b>　此版尚未经过 Apple 公证。如果确认下载自本项目，遇到拦截时，可按苹果说明在「隐私与安全性」中选择「仍要打开」。<a href="https://support.apple.com/zh-cn/102445">苹果操作说明 ↗</a></p><p><b>Linux</b>　如果提示需要 X11，在 Wayland 桌面启用 XWayland，或在登录界面选用 X11 会话后再启动。</p></div><nav class="toc"><a href="#interact">02　鼠标与设置</a><a href="#perch">03　坐上窗沿</a><a href="#music">04　音乐与舞步</a><a href="#visit">05　跨屏与串门</a><a href="#delivery">06　暂存与发送</a><a href="#receive">07　接收与续传</a></nav>
 
@@ -201,25 +201,20 @@ body{font-size:11.5pt;line-height:1.62}
 <section class="sheet" id="delivery">
 <header><span>明日方舟桌宠　/　使用指南</span><span>暂存与发送</span></header>
 
-<div class="title"><p class="eyebrow">文件投递</p><h2>把一个文件交给桌宠</h2><p class="lead">从访达或文件管理器选好文件，一起拖到角色身上。她会托起文件夹，头顶出现第一个文件名。</p></div>
-
-<figure class="plate"><img src="images/delivery.webp" alt="三台可选设备的头像和昵称，以及阿米娅手中的文件夹和头顶的文件名"></figure>
-<div class="panel"><h3>先暂放，或送到另一台电脑</h3><p>文件名太长会用省略号缩短。显示「+1件」表示还有一个文件。每批最多 1,024 个普通文件，每个文件最大 <b>1 GB（1,000,000,000 字节）</b>。要发送文件夹，可先压缩成一个文件。</p></div>
-
+<div class="title"><p class="eyebrow">文件投递</p><h2>先信任电脑，再交给桌宠</h2><p class="lead">双方都需要支持「文件传输信任」的版本。两台电脑都开启局域网穿屏，由其中一台发起申请。</p></div>
+<div class="pairing"><figure><img src="images/device-trust.webp" alt="申请方设置中的在线电脑和申请互信按钮"><figcaption><b>申请方</b>　右键打开「设置 → 文件传输信任」，选中在线电脑，点击「申请互信」。</figcaption></figure><figure><img src="images/trust-request.webp" alt="对方桌宠收到申请，显示双方名称和设备 ID，提供拒绝与同意互信按钮"><figcaption><b>接收方</b>　申请窗口会显示双方的名称和设备 ID。确认是预期的申请后点「同意互信」。两端都会保存这段关系。</figcaption></figure></div>
+<h3>拖入文件后，选择投递方式</h3>
 <div class="data">
-<div><b>没有其他设备</b><span>文件可以留在头顶。需要时按住文件名或她手里的文件夹，拖到目标文件夹或能接收文件的应用。</span></div>
-<div><b>只有一台设备</b><span>两端更新到预览版 2 并开启局域网穿屏。悬停查看提示，点击文件名发送；传完前再点一次可取消。</span></div>
-<div><b>有多台设备</b><span>拖入后会弹出「选择接收设备」。核对头像、昵称和地址，点击接收人。如果列表里有人离线，仍须点选。</span></div>
-</div>
-<p class="note">想清空暂存，从文件名或手中拖起文件，移到任一显示器右上角出现的红色三角区松手。磁盘上的原文件会保留。</p>
-
-
-<footer><span>下一页　确认接收、取走与续传</span><span class="pg">06 / 07</span></footer></section>
+<div><b>本机暂存</b><span>没有互信设备也可以把文件拖到桌宠身上，之后从头顶或手中拖出。拖入右上角红色区域可清空暂存标记，原文件仍在。</span></div>
+<div><b>一台收件电脑</b><span>双方完成互信后，悬停头顶文件名可见「点击发送」。点击即可发送，传完前再点可取消。</span></div>
+<div><b>多台收件电脑</b><span>从已信任的在线设备中按头像和名字点选。单边授权时无法传送，对方也不会收到文件清单。</span></div></div>
+<p class="note"><b>信任的范围</b>　这台电脑以后可以直接发文件给你。软件不会扫描文件是否安全，打开前请核实来源和用途。每批最多 1,024 个普通文件，每个不超过 1 GB。</p>
+<footer><span>下一页　自动接收、取走与续传</span><span class="pg">06 / 07</span></footer></section>
 
 <section class="sheet" id="receive">
 <header><span>明日方舟桌宠　/　使用指南</span><span>接收与续传</span></header>
 
-<div class="title"><p class="eyebrow">文件投递</p><h2>从她手里接过文件</h2><p class="lead">对方点击发送后，你会看到发件人、文件名和大小。只接收信任来源的文件。选「信任该用户并接收」可自动接收该设备后续发送的文件。</p></div>
+<div class="title"><p class="eyebrow">文件投递</p><h2>从她手里接过文件</h2><p class="lead">已互信的电脑发送文件时，桌宠会自动保存。接收进度显示在传送门即将出现的位置，点击文件名可以取消。</p></div>
 
 <figure class="plate"><img src="images/portal.webp" alt="发送方角色走入发光的竖门，接收方桌面同时打开传送门"><figcaption class="caption">整批文件到达并通过校验后，桌宠经竖向光门来到接收方桌面。</figcaption></figure>
 <div class="steps">
@@ -230,8 +225,8 @@ body{font-size:11.5pt;line-height:1.62}
 
 <div class="step"><span class="index">03</span><div><b>在下载目录找回文件。</b><p>接收的文件可在「下载／明日方舟桌宠」找到。暂存文件也可右键选「保存到下载」。</p></div></div>
 </div>
-<div class="panel soft recovery"><h3>传到一半断线了？</h3><p>网络恢复后会尝试续传。如果停在等待状态，发送方可轻点头顶文件名重试。重启程序后，重新投递同一批未改动的文件，对方再次接收即可复用已传的部分。</p><p>连续 7 天没有文件传输，信任会自动到期。要提前撤回，可在「设置 → 文件接收信任列表」中操作。</p></div>
+<div class="panel soft recovery"><h3>传到一半断线了？</h3><p>网络恢复后会尝试续传。如果停在等待状态，发送方可右键头顶文件名，选「继续发送」。重启程序后，重新投递同一批未改动的文件，双方信任仍有效时可复用已传的部分。</p><p>连续 7 天没有成功收发文件，信任会自动到期。要提前撤回，可在「设置 → 文件传输信任」中操作。</p></div>
 
 
-<footer><span><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.2">预览版下载与更新 ↗</a></span><span class="pg">07 / 07</span></footer></section>
+<footer><span><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases">预览版下载与更新 ↗</a></span><span class="pg">07 / 07</span></footer></section>
 </body></html>

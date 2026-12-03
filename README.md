@@ -2,13 +2,13 @@
 
 **源码公开，仅限非商业使用。** 可以自用、学习、修改和免费分享。禁止出售、收费代装、广告变现，以及将本项目代码用于商业产品、服务或经营活动。[项目非商业许可证](LICENSE)
 
-九位干员和新伙伴大肥鱼会沿桌面下沿行走。右键可以直接选择「坐下休息」「后空翻」或「随音乐起舞」。切换角色、人物大小和舞步等选项都在「设置」里。按住手掌、胸口或任意一条小腿，可以用不同的姿势拎起角色。
+九位干员和新伙伴大肥鱼会沿桌面下沿行走。右键可以直接选择「坐下休息」「后空翻」或「随音乐起舞」。切换角色、人物大小和舞步等选项都在「设置」里。按住手掌、头部、胸口或任意一条小腿，可以用不同的姿势拎起角色。
 
-**2.0 预览版 2** 的中文图文手册涵盖 macOS、Windows 和 Linux 的安装方法，以及抓取、窗沿休息、随音乐起舞和局域网送文件的操作。局域网传文件需要收发两端都更新到此预览版。[预览版下载](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.2) · [在线阅读手册](output/pdf/桌宠使用说明.pdf) · [下载中文 PDF](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/download/v2.0.0-preview.2/Arknights-Desktop-Pet-2.0.0-preview.2-User-Guide-zh-CN.pdf)
+**2.0 预览版 3** 的中文图文手册涵盖 macOS、Windows 和 Linux 的安装方法，以及抓取、窗沿休息、随音乐起舞和局域网送文件的操作。收发双方都更新后，可在「文件传输信任」设置里向对方申请互信。[预览版下载](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.3) · [仓库内新版手册](output/pdf/桌宠使用说明.pdf) · [预览版 3 随包 PDF](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/download/v2.0.0-preview.3/Arknights-Desktop-Pet-2.0.0-preview.3-User-Guide-zh-CN.pdf)
 
 ## 安装 Linux 版
 
-从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.2) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
+从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.3) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
 
 | 架构 | 下载文件后缀 | 构建环境 |
 | --- | --- | --- |
@@ -18,7 +18,7 @@
 在下载目录执行以下命令，将示例版本号换成你下载的版本。解压后也可以在文件管理器里打开 `ArknightsDesktopPet` 目录，双击同名程序。程序自带 Python、Qt 和角色资源，移动时请保留整个目录。
 
 ```sh
-tar -xzf "Arknights-Desktop-Pet-2.0.0-preview.2-Linux-$(uname -m).tar.gz"
+tar -xzf "Arknights-Desktop-Pet-2.0.0-preview.3-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet
 ```
 
@@ -28,11 +28,11 @@ tar -xzf "Arknights-Desktop-Pet-2.0.0-preview.2-Linux-$(uname -m).tar.gz"
 
 ## 安装 Windows 版
 
-从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.2) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。应用内置角色模型和运行环境，可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
+从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.3) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。应用内置角色模型和运行环境，可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
 
 ## 安装 macOS 版
 
-从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.2) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。应用自带角色模型、Python、Qt 和 Spine 运行时，安装后可离线使用。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
+从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.3) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。应用自带角色模型、Python、Qt 和 Spine 运行时，安装后可离线使用。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
 
 ## 开机启动
 
@@ -98,8 +98,8 @@ macOS 首次开启需要允许录制系统音频，可在系统设置的「隐�
 
 把一个或多个文件从文件管理器拖到角色身上，她会接住文件夹，头顶的文件架显示第一个文件名，长文件名会用省略号缩短。一次拖入三个文件时，名字后会显示「+2件」。即使身边没有其他设备，也可以把文件暂放在这里，再从她手里或头顶拖到文件夹或支持接收文件的应用。拖动时，各屏幕右上角会出现红色三角区，放进去会清空这批文件的暂存标记，磁盘上的文件会保留。
 
-1. 两台电脑都开启局域网穿屏。将鼠标放在发送方头顶的文件名上会显示「点击发送」。只有一台可选设备时，点文件名即可发出请求。有多台时，按头像和名字点选收件人。列表中途只剩一台也会等你点选。
-2. 接收窗口会提示文件安全风险。可以拒绝、仅接收本次，或选择「信任该用户并接收」。首次信任前，可请对方打开「设置 → 文件接收信任列表」，核对「本机设备身份」与弹窗显示的身份。此后该设备发来的文件会自动接收。连续 7 天没有成功收发文件，信任自动失效。可随时在同一列表撤回信任。
+1. 双方开启局域网穿屏。在其中一台电脑上右键打开「设置 → 文件传输信任」，选中在线电脑并点「申请互信」。对方会看到申请方和本机的名称、设备 ID，点「同意互信」即可。设备 ID 由各自桌宠证书生成，可用来区分同名电脑；改名或换 IP 后仍可识别。只批准预期的申请。
+2. 双方互信后，悬停文件名可见「点击发送」，有多个候选时点选接收设备。对方会自动保存文件。文件未经病毒扫描，请确认来源后再打开。连续 7 天没有成功收发文件，授权自动到期；随时可在同一设置页撤回。暂存和普通串门可独立使用。
 3. 发送进度显示在发件干员头顶，接收进度独立显示在预计开门的位置。自己的桌宠外出时，也能看见接收进度。传输完成前，任一方都能点击文件名取消这批传输，发送方保留原文件。连接中断会自动尝试续传。暂停后，可在对方重新上线时右键文件名选「继续发送」。
 4. 接收端逐个核对 SHA-256。整批校验完成后，干员经光门送达。将文件从她手里或头顶拖到目的地即可取走，取消拖动会恢复暂存。也可右键选择「保存到下载」。暂存件会复制到系统下载目录，已接收的文件保留在「下载/明日方舟桌宠」。持件时暂停独舞和合舞。
 

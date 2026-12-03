@@ -63,6 +63,7 @@ def segment(p, image, start, end, width):
 class WhaleCostume:
     def __init__(self, rig):
         self.pose = (ct.c_float * 36)()
+        self.head_bounds = QRectF()
         self.images = parts()
         rig.api.model_costume_pose(rig.handle, self.pose)
         self.head_rest = self.pose[34]
@@ -74,6 +75,7 @@ class WhaleCostume:
         rig.frame.fill(Qt.transparent)
         p = QPainter(rig.frame)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setRenderHint(QPainter.Antialiasing)
         p.translate(rig.base*multiplier)
         p.scale(rig.scale*multiplier, rig.scale*multiplier)
         p.save()
@@ -81,17 +83,24 @@ class WhaleCostume:
         p.rotate(6*math.sin(2*math.pi*rig.walk_phase()))
         p.drawImage(QRectF(-151, 12, 152, 70), self.images["tail"])
         p.restore()
-        p.save()
-        p.translate(head)
-        p.rotate(.45*(self.pose[34]-self.head_rest) + 2*math.sin(2*math.pi*rig.walk_phase()))
-        p.drawImage(QRectF(-118, -130, 208, 263), self.images["hair"])
-        p.restore()
         torso_axis = chest-hip
         torso_length = math.hypot(torso_axis.x(), torso_axis.y())
         waist = hip + torso_axis*(20/max(1., torso_length))
         torso = QTransform()
         torso.translate(waist.x(), waist.y())
         torso.rotate(math.degrees(math.atan2(torso_axis.x(), -torso_axis.y())))
+        # The donor skeleton places the jaw directly on the collar. Lift the
+        # illustrated head along the body's axis, including when held upside down.
+        head += torso_axis*(6/max(1., torso_length))
+        head_angle = self.pose[34]-self.head_rest
+        head_transform = QTransform()
+        head_transform.translate(head.x(), head.y())
+        head_transform.rotate(head_angle)
+        p.save()
+        p.translate(head)
+        p.rotate(.45*head_angle + 2*math.sin(2*math.pi*rig.walk_phase()))
+        p.drawImage(QRectF(-118, -130, 208, 263), self.images["hair"])
+        p.restore()
         local, _ = torso.inverted()
         knees = [local.map(joints[i]) for i in (10, 13)]
         # Gather the skirt over a raised knee, and let the hem follow the
@@ -142,12 +151,26 @@ class WhaleCostume:
             segment(p, self.images["hand"], wrist, hand, 25*depth)
 
         arm(0)
+        neckline = 20-torso_length-40
+        # Attach the upper edge to the jaw and tuck the lower edge behind
+        # the ruff. These anchors follow different bones during a lift.
+        jaw_left = head_transform.map(QPointF(1, -2))
+        jaw_right = head_transform.map(QPointF(21, -2))
+        collar_left = torso.map(QPointF(-3, neckline+8))
+        collar_right = torso.map(QPointF(23, neckline+7))
+        neck = QPainterPath(jaw_left)
+        neck.lineTo(jaw_right)
+        neck.quadTo((jaw_right+collar_right)*.5-QPointF(1, 0), collar_right)
+        neck.lineTo(collar_left)
+        neck.quadTo((jaw_left+collar_left)*.5+QPointF(2, 0), jaw_left)
+        p.fillPath(neck, QColor("#f8d8ca"))
+        shade = QPainterPath(jaw_left)
+        shade.lineTo(jaw_right)
+        shade.lineTo(.58*jaw_right+.42*collar_right)
+        shade.quadTo(.40*jaw_left+.60*collar_left, .22*jaw_left+.78*collar_left)
+        p.fillPath(shade, QColor("#e7bcb3"))
         p.save()
         p.setTransform(torso, True)
-        neckline = 20-torso_length-40
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#ffe4d8"))
-        p.drawRoundedRect(QRectF(-11, neckline-10, 21, 25), 6, 6)
         p.drawImage(QRectF(-73, neckline, 147, 7-neckline), self.images["bodice"])
         p.restore()
         p.save()
@@ -156,9 +179,9 @@ class WhaleCostume:
         p.restore()
         arm(1)
         p.save()
-        p.translate(head)
-        p.rotate(self.pose[34]-self.head_rest)
+        p.setTransform(head_transform, True)
         rect = QRectF(-99, -148, 189, 175)
+        self.head_bounds = head_transform.mapRect(rect)
         p.drawImage(rect, self.images["head"])
         if self.pose[35] > .001:
             p.setOpacity(min(1., self.pose[35]*1.8))

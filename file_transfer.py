@@ -28,7 +28,7 @@ MAX_FILES = 1024
 CHUNK = 128 * 1024
 UPLOAD_BYTES_PER_SECOND = 4 * 1024 * 1024
 MAX_HEADER = 1024 * 1024
-VERSION = "ark-pet/files/2"
+VERSION = "ark-pet/files/4"
 STAGING = ".deskpet-partials"
 RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
     f"{p}{i}" for p in ("COM", "LPT") for i in "123456789¹²³"
@@ -139,9 +139,12 @@ def _thread(call, *args):
     threading.Thread(target=call, args=args, daemon=True).start()
 
 
-def _secure_client(sock, identity, peer):
-    _send(sock, dict(version=VERSION, src=identity.id, dst=peer, cert=identity.public))
-    public = _recv(sock, 4096).get("cert")
+def _secure_client(sock, identity, peer, *, pairing=False):
+    _send(sock, dict(version=VERSION, src=identity.id, dst=peer, cert=identity.public, purpose="pair" if pairing else "files"))
+    reply = _recv(sock, 4096)
+    if reply.get("type") == "untrusted":
+        raise InvalidOffer("请先在双方的设置中互相信任电脑")
+    public = reply.get("cert")
     try:
         return identity.secure_socket(sock, public, peer, server=False)
     except (ValueError, ssl.SSLError) as exc:
@@ -203,9 +206,11 @@ class FileTransfer(QObject):
     failed = Signal(str, str, bool)
     _dispatch = Signal(object)
 
-    def __init__(self, net, parent=None):
+    def __init__(self, net, authorized, parent=None):
         super().__init__(parent)
         self.net = net
+        self.authorized = authorized
+        self.pair_received = None
         self.jobs = {}
         self.listener = None
         self._dispatch.connect(self._main)
@@ -285,12 +290,13 @@ class FileTransfer(QObject):
             if (greeting.get("version") != VERSION or greeting.get("dst") != identity.id
                     or not isinstance(src, str) or not re.fullmatch("[0-9a-f]{32}", src)):
                 raise InvalidOffer("文件连接无效")
-            self._post(lambda: self._authenticate(listener, sock, address, identity, src, greeting.get("cert")))
+            self._post(lambda: self._authenticate(listener, sock, address, identity, src, greeting.get("cert"),
+                                                  greeting.get("purpose") == "pair"))
         except (OSError, ValueError):
             _close(sock)
             self._release_handshake(sock)
 
-    def _authenticate(self, listener, sock, address, identity, src, cert):
+    def _authenticate(self, listener, sock, address, identity, src, cert, pairing):
         # Check current discovery on its owning Qt thread, before TLS work or
         # creating a batch. Keep the pending handshake slot until admission.
         peer = self.net.file_devices().get(src) if self.listener is listener else None
@@ -299,9 +305,17 @@ class FileTransfer(QObject):
             _close(sock)
             self._release_handshake(sock)
             return
-        _thread(self._secure_incoming, listener, sock, address, identity, src, cert)
+        if not pairing and not self.authorized(src):
+            def deny():
+                try:
+                    _reply_and_close(sock, {"type": "untrusted"})
+                finally:
+                    self._release_handshake(sock)
+            _thread(deny)
+            return
+        _thread(self._secure_incoming, listener, sock, address, identity, src, cert, pairing)
 
-    def _secure_incoming(self, listener, sock, address, identity, src, cert):
+    def _secure_incoming(self, listener, sock, address, identity, src, cert, pairing):
         channel = None
         try:
             _send(sock, {"cert": identity.public})
@@ -313,7 +327,13 @@ class FileTransfer(QObject):
                 # Do not shutdown TCP when handing the duplicate to the job.
                 sock.close()
                 self._release_handshake(sock)
-                self._incoming(listener, channel, address, msg)
+                if pairing:
+                    if self.listener is listener and self.pair_received is not None:
+                        self.pair_received(channel, src, msg)
+                    else:
+                        _close(channel)
+                else:
+                    self._incoming(listener, channel, address, msg)
             self._post(admit)
         except (OSError, ValueError):
             _close(channel)
@@ -330,7 +350,7 @@ class FileTransfer(QObject):
         devices = self.net.file_devices() if self.listener is listener else {}
         peer = devices.get(src) if isinstance(src, str) else None
         remote = QHostAddress(address)
-        if (not peer or peer.address.toIPv4Address() != remote.toIPv4Address()
+        if (not peer or not self.authorized(src) or peer.address.toIPv4Address() != remote.toIPv4Address()
                 or not self.net.local(remote) or msg.get("version") != VERSION
                 or msg.get("dst") != self.net.identity or not isinstance(key, str)
                 or not re.fullmatch("[0-9a-f]{32}", key)):
@@ -376,6 +396,8 @@ class FileTransfer(QObject):
     def send(self, peer_id, paths):
         if not self.listener or peer_id not in self.net.file_devices():
             raise ValueError("这台设备已离线")
+        if not self.authorized(peer_id):
+            raise ValueError("请先在设置中信任对方电脑")
         paths = tuple(Path(path).absolute() for path in paths)
         if not 0 < len(paths) <= MAX_FILES:
             raise ValueError(f"每批可以发送 1 至 {MAX_FILES} 个文件")
@@ -414,6 +436,9 @@ class FileTransfer(QObject):
         if peer is None:
             self._disconnected(job, "设备已离线")
             return
+        if not self.authorized(job.peer):
+            self.cancel(job.key)
+            return
         self._dial(job, peer, "push")
 
     def _dial(self, job, peer, kind):
@@ -427,7 +452,7 @@ class FileTransfer(QObject):
     @Slot(str, str)
     def connect_back(self, peer_id, key):
         peer = self.net.file_devices().get(peer_id)
-        if (not self.listener or not peer or not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key)
+        if (not self.listener or not peer or not self.authorized(peer_id) or not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key)
                 or (peer_id, key) in self._cancelled_batches or key in self._reverse or len(self._reverse) >= 8):
             return
         job = self.jobs.get(key)
@@ -552,6 +577,8 @@ class FileTransfer(QObject):
     @Slot(str)
     def _check_pending(self, peer):
         # An unverified hint can only request a rate-limited status check.
+        if not self.authorized(peer):
+            return
         for job in tuple(self.jobs.values()):
             if job.peer == peer and not job.committed and job.key not in self._checking:
                 self._checking.add(job.key)
@@ -624,7 +651,7 @@ class FileTransfer(QObject):
 
     def accept(self, key, directory):
         job = self.jobs.get(key)
-        if job and not job.outgoing and not job.decision.is_set():
+        if job and not job.outgoing and not job.decision.is_set() and self.authorized(job.peer):
             job.directory = Path(directory).absolute()
             job.decision.set()
             self.started.emit(key, job.peer, False)
@@ -724,7 +751,7 @@ class FileTransfer(QObject):
         if base.is_symlink():
             raise InvalidOffer("文件架暂存目录无效")
         base.mkdir(mode=0o700, exist_ok=True)
-        stage = base / hashlib.sha256(_encoded(job.manifest)).hexdigest()
+        stage = base / hashlib.sha256(_encoded([job.peer, job.manifest])).hexdigest()
         if stage.is_symlink():
             raise InvalidOffer("暂存位置无效")
         stage.mkdir(mode=0o700, exist_ok=True)

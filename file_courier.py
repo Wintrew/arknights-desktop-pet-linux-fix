@@ -13,9 +13,10 @@ from PySide6.QtWidgets import QApplication, QToolTip
 from displays import display_distance
 from file_hand import FallenPacket
 from file_transfer import FileTransfer, MAX_FILES, MAX_FILE_SIZE, publish_file
-from file_trust import TrustedSenders
+from device_pairing import DevicePairing
+from file_trust import TrustedDevices
 from window_edges import HostLayer
-from file_widgets import DevicePicker, FileShelf, ReceiveOffer, TrustList
+from file_widgets import DevicePicker, FileShelf, PairInvitation, TrustList
 
 
 @dataclass(eq=False)
@@ -47,13 +48,21 @@ class FileCourier(QObject):
         self.save_pool = QThreadPool(self)
         self.save_pool.setMaxThreadCount(1)
         self.saveFinished.connect(self.saved)
-        self.transport = FileTransfer(self.net, desk.home)
-        self.trust = TrustedSenders(desk.settings)
+        self.trust = TrustedDevices(desk.settings, lambda: self.net.identity or desk.settings.value("lan/lastFileIdentity", ""))
+        self.transport = FileTransfer(self.net, self.trust.get, desk.home)
+        self.pairing = DevicePairing(self.transport, self.trust)
+        self.pairing.changed.connect(self.check_authorizations)
+        self.pairing.invitation.connect(self.show_invitation)
+        self.pairing.dismissed.connect(self.dismiss_invitation)
+        self.invitation = None
+        self.trust_timer = QTimer(self)
+        self.trust_timer.setInterval(1000)
+        self.trust_timer.timeout.connect(self.expire_trust)
+        self.eligible = set()
         self.trust_dialog = None
         self.parcels = []
         self.fallen_packets = {}
         self.last_position = time.monotonic()
-        self.offers = {}
         self.jobs = {}
         self.position_timer = QTimer(desk.home)
         self.position_timer.setTimerType(Qt.PreciseTimer)
@@ -82,6 +91,8 @@ class FileCourier(QObject):
     def start(self, address):
         try:
             self.net.file_port = self.transport.start(address)
+            self.desk.settings.setValue("lan/lastFileIdentity", self.net.identity)
+            self.trust_timer.start()
         except OSError as exc:
             self.tip(f"文件接收服务无法启动：{exc}")
 
@@ -120,7 +131,7 @@ class FileCourier(QObject):
         item = self.new_parcel(pet, paths)
         self.refresh(item)
         self.position()
-        if len(self.net.file_devices()) > 1:
+        if len(self.trusted_devices()) > 1:
             # Finish the operating system's incoming drag before taking focus.
             QTimer.singleShot(0, self.desk.home, lambda: self.show_picker(item))
         return True
@@ -191,7 +202,7 @@ class FileCourier(QObject):
         caption, hint, fraction, cancellable = "", "", None, False
         can_resume = False
         if state == "draft":
-            devices = self.net.file_devices()
+            devices = self.trusted_devices()
             if devices and not item.saving:
                 hint = "点击发送"
             if len(devices) == 1:
@@ -207,7 +218,7 @@ class FileCourier(QObject):
         elif state == "retry":
             caption = "已暂停发送给 " + item.name
             hint, cancellable = "点击取消发送", True
-            can_resume = not item.saving and item.peer in self.net.file_devices()
+            can_resume = not item.saving and item.peer in self.trusted_devices()
         elif state == "waiting":
             caption, hint, cancellable = "等待对方续传", "点击取消接收", True
         elif state == "dispatch":
@@ -290,7 +301,22 @@ class FileCourier(QObject):
             item.landing_screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         return item.landing_screen
 
+    def trusted_devices(self):
+        return {peer: info for peer, info in self.net.file_devices().items() if self.trust.get(peer)}
+
+    def expire_trust(self):
+        if any(not self.trust.get(peer) for peer in self.eligible) or any(
+                not job.committed and not self.trust.get(job.peer) for job in self.transport.jobs.values()):
+            self.check_authorizations()
+
+    def check_authorizations(self):
+        for job in tuple(self.transport.jobs.values()):
+            if not job.committed and not self.trust.get(job.peer):
+                self.transport.cancel(job.key)
+        self.devices_changed()
+
     def devices_changed(self):
+        self.eligible = set(self.trusted_devices())
         for item in tuple(self.parcels):
             if item.picker is not None:
                 item.picker.set_devices(self.devices())
@@ -299,7 +325,7 @@ class FileCourier(QObject):
 
     def devices(self):
         return sorted(((key, p.name, p.role, p.address.toString().removeprefix("::ffff:"))
-                       for key, p in self.net.file_devices().items()), key=lambda d: (d[1].casefold(), d[3], d[0]))
+                       for key, p in self.trusted_devices().items()), key=lambda d: (d[1].casefold(), d[3], d[0]))
 
     def activate(self, item):
         if item not in self.parcels:
@@ -314,7 +340,7 @@ class FileCourier(QObject):
     def resume(self, item):
         if item not in self.parcels or item.state != "retry" or item.saving:
             return
-        if item.peer not in self.net.file_devices():
+        if item.peer not in self.trusted_devices():
             self.refresh(item)
             return
         item.state = "sending"
@@ -324,7 +350,7 @@ class FileCourier(QObject):
     def choose(self, item):
         devices = self.devices()
         if not devices:
-            self.tip("两台电脑都开启局域网穿屏后，即可发送。文件仍可从桌宠拖出。")
+            self.tip("双方开启局域网穿屏，再到「设置 → 文件传输信任」选择对方电脑并申请互信。")
             return
         if len(devices) == 1 and item.picker is None:
             self.send(item, devices[0][0])
@@ -363,7 +389,7 @@ class FileCourier(QObject):
         if item not in self.parcels or item.state != "draft":
             return
         peer = self.net.file_devices().get(key)
-        if not peer or item not in self.parcels or item.state != "draft":
+        if not peer:
             self.tip("设备已离线")
             return
         try:
@@ -383,45 +409,37 @@ class FileCourier(QObject):
         self.refresh(item)
 
     def offer(self, job, peer_id, files):
-        peer = self.net.file_devices().get(peer_id)
+        peer = self.trusted_devices().get(peer_id)
         if not peer:
             self.transport.reject(job)
             return
-        # FileTransfer emits offered only after mutual TLS and manifest checks.
-        if self.trust.get(peer_id):
-            self.receive(job, peer_id, peer.name, files)
-            return
-        dialog = ReceiveOffer(peer.name, peer.role, files, peer_id=peer_id)
-        self.offers[job] = dialog
-        def decided(accepted):
-            if self.offers.pop(job, None) is not dialog:
-                return
-            if accepted:
-                if dialog.trust_requested:
-                    self.trust.grant(peer_id, peer.name)
-                self.receive(job, peer_id, peer.name, files)
-            else:
-                self.transport.reject(job)
-            dialog.deleteLater()
-        dialog.accepted.connect(lambda: decided(True))
-        dialog.rejected.connect(lambda: decided(False))
-        self.show_dialog(dialog, self.desk.home)
-
-    def receive(self, job, peer_id, name, files):
         item = self.new_parcel(self.desk.home)
         item.landing_screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
-        item.state, item.job, item.peer, item.name = "receiving", job, peer_id, name
+        item.state, item.job, item.peer, item.name = "receiving", job, peer_id, peer.name
         item.offered_names = tuple(filename for filename, _ in files)
         self.jobs[job] = item
         self.refresh(item)
         self.transport.accept(job, self.directory)
 
+    def show_invitation(self, request):
+        dialog = PairInvitation(self.net.name, self.net.identity, request)
+        self.invitation = dialog
+        dialog.finished.connect(lambda result: self.pairing.answer(request, bool(result)))
+        self.show_dialog(dialog, self.desk.home)
+
+    def dismiss_invitation(self, request):
+        if self.invitation:
+            dialog, self.invitation = self.invitation, None
+            dialog.close()
+            dialog.deleteLater()
+
     def add_trust_menu(self, menu):
-        menu.addAction("文件接收信任列表…", self.show_trust_list)
+        menu.addAction("文件传输信任…", self.show_trust_list)
 
     def show_trust_list(self):
         if self.trust_dialog is None:
-            dialog = TrustList(self.trust, local_id=self.net.identity)
+            dialog = TrustList(self.trust, self.net, self.pairing)
+            dialog.changed.connect(self.check_authorizations)
             self.trust_dialog = dialog
             def closed():
                 self.trust_dialog = None
@@ -442,9 +460,6 @@ class FileCourier(QObject):
             self.refresh(item)
 
     def failed(self, job, reason, retryable):
-        dialog = self.offers.get(job)
-        if dialog and not retryable:
-            dialog.reject()
         item = self.jobs.get(job)
         if not item:
             return
@@ -637,8 +652,8 @@ class FileCourier(QObject):
             self.position_timer.stop()
 
     def stop_network(self):
-        for dialog in tuple(self.offers.values()):
-            dialog.reject()
+        self.pairing.cancel()
+        self.trust_timer.stop()
         self.transport.stop()
         for item in tuple(self.parcels):
             if item.picker:

@@ -53,7 +53,7 @@ class Peer:
 
     def read_profile(self, msg):
         self.name = clean_name(msg.get("name"))
-        role, port = msg.get("avatar"), msg.get("files2")
+        role, port = msg.get("avatar"), msg.get("files4")
         self.role = role if isinstance(role, str) and role in ROSTER else ""
         self.file_port = port if type(port) is int and 0 < port <= 65535 else 0
 
@@ -221,7 +221,7 @@ class Roaming(QObject):
                     self.announce(address, datagram.senderPort(), reply=True)
 
     def profile(self):
-        return dict(name=self.name, avatar=self.role, files2=self.file_port)
+        return dict(name=self.name, avatar=self.role, files4=self.file_port)
 
     def announce(self, address, port, reply=False, **extra):
         beacon = encode(dict(app=PROTOCOL, id=self.identity, port=self.server.serverPort(),

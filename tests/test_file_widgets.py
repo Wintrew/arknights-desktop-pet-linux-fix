@@ -10,7 +10,7 @@ from PySide6.QtGui import QDrag, QDropEvent, QFontMetrics, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from file_widgets import DevicePicker, DiscardCorner, FILE_SHELF_MIME, FileShelf, ReceiveOffer, font_px, portrait
+from file_widgets import DevicePicker, DiscardCorner, FILE_SHELF_MIME, FileShelf, font_px, portrait
 from roster import ROSTER
 
 
@@ -169,8 +169,3 @@ class FileWidgetTest(unittest.TestCase):
         pet.redraw()
         shelf.place(pet, shelf.height()+4)
         self.assertEqual(shelf.pos(), first+QPoint(36, -shelf.height()-4))
-
-    def test_offer_preserves_literal_filename(self):
-        files = [("<sample>.txt", 13), ("多页报告.pdf", 1024)]
-        offer = self.window(ReceiveOffer("A <B>", "阿米娅", files))
-        self.assertEqual([offer.files.item(i).text() for i in range(2)], [n for n, _ in files])

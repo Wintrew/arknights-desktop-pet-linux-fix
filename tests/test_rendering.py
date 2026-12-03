@@ -12,7 +12,7 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya, visible_region
-from rig import Rig, ROOT
+from rig import CHEST, Rig, ROOT
 from roster import ROSTER
 
 
@@ -73,6 +73,25 @@ class RenderingTest(unittest.TestCase):
                 for kind, side, center, _ in pet.grip_targets():
                     self.assertTrue(pet.input_region.contains(center.toPoint()))
                     self.assertEqual(pet.pick_grip(center), (kind, side))
+
+    def test_visible_head_picks_chest_at_each_size_and_facing(self):
+        for name in ROSTER:
+            for size in (60, 80, 100):
+                with self.subTest(role=name, size=size):
+                    pet = Amiya(name, size=size)
+                    try:
+                        pet.timer.stop()
+                        head = pet.rig.head_bounds()
+                        self.assertGreater(head.height(), size*.4)
+                        for facing in (-1, 1):
+                            pet.facing = facing
+                            pet.redraw()
+                            point = pet.origin + pet.basis().map(head.center())
+                            self.assertTrue(pet.body_region.contains(point.toPoint()))
+                            self.assertEqual(pet.pick_grip(point), (CHEST, 0))
+                    finally:
+                        pet.close()
+                        pet.rig.close()
 
     def test_retina_mask_includes_faint_subpixels_without_adding_neighbours(self):
         image = QImage(6, 4, QImage.Format_ARGB32_Premultiplied)

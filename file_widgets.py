@@ -172,94 +172,64 @@ class DevicePicker(QDialog):
         super().showEvent(event)
 
 
-def byte_size(size):
-    for unit, divisor in (("GB", 1000**3), ("MB", 1000**2), ("kB", 1000)):
-        if size >= divisor:
-            return f"{size/divisor:.1f} {unit}"
-    return f"{size} B"
-
-
-class ReceiveOffer(QDialog):
-    def __init__(self, sender, role, files, parent=None, *, peer_id=""):
+class PairInvitation(QDialog):
+    def __init__(self, local_name, local_id, request, parent=None):
         super().__init__(parent)
-        self.trust_requested = False
-        files = tuple(files)
         layout = dialog_layout(self)
-        header = QHBoxLayout()
-        icon = QLabel(self)
-        pixmap = QPixmap(104, 104)
-        pixmap.fill(Qt.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.Antialiasing)
-        draw_avatar(painter, QRectF(pixmap.rect()), portrait(role), sender)
-        painter.end()
-        pixmap.setDevicePixelRatio(2.)
-        icon.setPixmap(pixmap)
-        header.addWidget(icon)
-        copy = QVBoxLayout()
-        title = label(f"{sender} 想发送文件", self, 17, True)
-        title.setWordWrap(True)
-        copy.addWidget(title)
-        copy.addWidget(label(f"{len(files)} 个文件  ·  {byte_size(sum(size for _, size in files))}", self, 13))
-        if peer_id:
-            copy.addWidget(label(f"设备身份 {peer_id[:12]}", self, 12))
-        header.addLayout(copy, 1)
-        layout.addLayout(header)
-        self.files = QListWidget(self)
-        self.files.setAccessibleName("待接收的文件")
-        self.files.setSelectionMode(QAbstractItemView.NoSelection)
-        self.files.setTextElideMode(Qt.ElideMiddle)
-        self.files.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        for name, size in files:
-            item = QListWidgetItem(name, self.files)
-            item.setSizeHint(QSize(200, 26))
-            item.setToolTip(f"{name} · {byte_size(size)}")
-        self.files.setFixedHeight(min(5, len(files))*26+4)
-        layout.addWidget(self.files)
-        warning = label("本软件对接收文件的安全性不做保证，请确保你信任发送方。", self, 13, True)
+        self.setWindowTitle("文件传输信任申请")
+        layout.addWidget(label("文件传输信任申请", self, 19, True))
+        for text in (f"申请方　{request.name}\n设备 ID　{request.peer}",
+                     f"本机　{local_name}\n设备 ID　{local_id}"):
+            layout.addWidget(label(text, self, 13))
+        warning = label("同意后，双方可发送文件，收到的文件会自动保存。请只同意认识且预期的申请，打开文件前确认其来源。", self, 13)
+        warning.setWordWrap(True)
         layout.addWidget(warning)
-        policy = label("信任后自动接收该设备的文件，连续 7 天无文件传输后需重新确认。", self, 12)
-        layout.addWidget(policy)
         buttons = QHBoxLayout()
-        buttons.addStretch()
-        reject = QPushButton("拒绝", self)
-        reject.clicked.connect(self.reject)
-        buttons.addWidget(reject)
-        self.trust_button = QPushButton("信任该用户并接收", self)
-        self.trust_button.setAutoDefault(False)
-        self.trust_button.clicked.connect(self.accept_and_trust)
-        buttons.addWidget(self.trust_button)
-        accept = QPushButton("接收", self)
-        accept.setObjectName("accept")
-        accept.setAutoDefault(False)
-        accept.clicked.connect(self.accept)
-        buttons.addWidget(accept)
-        reject.setDefault(True)
+        deny = QPushButton("拒绝", self)
+        deny.clicked.connect(self.reject)
+        self.allow = QPushButton("同意互信", self)
+        self.allow.setAutoDefault(False)
+        self.allow.clicked.connect(self.accept)
+        buttons.addWidget(deny)
+        buttons.addWidget(self.allow)
         layout.addLayout(buttons)
-        self.adjustSize()
-
-    def accept_and_trust(self):
-        self.trust_requested = True
-        self.accept()
+        deny.setDefault(True)
+        deny.setFocus()
 
 
 class TrustList(QDialog):
-    def __init__(self, trust, parent=None, *, local_id=""):
+    changed = Signal()
+
+    def __init__(self, trust, net, pairing, parent=None):
         super().__init__(parent)
-        self.trust = trust
-        self.rows = None
+        self.trust, self.net, self.pairing = trust, net, pairing
+        self.rows = self.online_rows = None
         layout = dialog_layout(self)
-        self.setWindowTitle("文件接收信任列表")
-        layout.addWidget(label("文件接收信任列表", self, 19, True))
-        if local_id:
-            identity = label(f"本机设备身份　{local_id[:12]}", self, 13)
-            identity.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            layout.addWidget(identity)
-        detail = label("以下设备可以直接发送文件。连续 7 天无文件传输，信任会自动到期。", self, 13)
-        detail.setWordWrap(True)
-        layout.addWidget(detail)
+        self.setWindowTitle("文件传输信任")
+        layout.addWidget(label("文件传输信任", self, 19, True))
+        self.identity = label("", self, 13)
+        self.identity.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.identity)
+        layout.addWidget(label("选择在线电脑", self, 14, True))
+        self.online = QListWidget(self)
+        self.online.setAccessibleName("在线电脑及设备 ID")
+        self.online.setFixedHeight(100)
+        layout.addWidget(self.online)
+        self.add = QPushButton("申请互信", self)
+        self.add.setAutoDefault(False)
+        self.add.clicked.connect(self.send_request)
+        self.online.currentRowChanged.connect(self.update_button)
+        layout.addWidget(self.add)
+        self.result = label("", self, 13)
+        self.result.setWordWrap(True)
+        pairing.status.connect(self.show_status)
+        layout.addWidget(self.result)
+        warning = label("对方同意后可双向收发，收到的文件会自动保存。连续 7 天无成功传输，信任自动到期。", self, 13)
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        layout.addWidget(label("已信任的电脑", self, 14, True))
         self.devices = QListWidget(self)
-        self.devices.setAccessibleName("已信任的发送设备")
+        self.devices.setAccessibleName("已信任的电脑")
         layout.addWidget(self.devices)
         self.empty = label("目前没有已信任的设备", self, 14)
         layout.addWidget(self.empty)
@@ -283,7 +253,35 @@ class TrustList(QDialog):
         else:
             super().timerEvent(event)
 
+    def show_status(self, message):
+        self.result.setText(message)
+        self.update_button()
+
+    def update_button(self):
+        self.add.setEnabled(self.online.currentItem() is not None and self.pairing.outgoing is None)
+
+    def send_request(self):
+        item = self.online.currentItem()
+        if item:
+            self.pairing.request(item.data(Qt.UserRole))
+            self.update_button()
+
     def refresh(self):
+        local = self.net.identity
+        self.identity.setText(f"本机　{self.net.name}\n设备 ID　{local}" if local else "请先开启局域网穿屏")
+        online = sorted((p.name, key, p.address.toString().removeprefix("::ffff:"))
+                        for key, p in self.net.file_devices().items() if local and key != local)
+        if online != self.online_rows:
+            selected = self.online.currentItem()
+            previous = selected.data(Qt.UserRole) if selected else None
+            self.online_rows = online
+            self.online.clear()
+            for name, key, address in online:
+                item = QListWidgetItem(f"{name}　{address}\n设备 ID　{key}", self.online)
+                item.setData(Qt.UserRole, key)
+                if key == previous:
+                    self.online.setCurrentItem(item)
+        self.update_button()
         rows = self.trust.entries()
         if rows == self.rows:
             return
@@ -293,7 +291,7 @@ class TrustList(QDialog):
         self.devices.clear()
         for peer, name, expires in rows:
             deadline = datetime.fromtimestamp(expires).strftime("%Y-%m-%d %H:%M")
-            item = QListWidgetItem(f"{name}  ·  {peer[:12]}\n有效至 {deadline}", self.devices)
+            item = QListWidgetItem(f"{name}  ·  {peer}\n有效至 {deadline}", self.devices)
             item.setData(Qt.UserRole, peer)
             if peer == previous:
                 self.devices.setCurrentItem(item)
@@ -304,7 +302,9 @@ class TrustList(QDialog):
     def forget_selected(self):
         item = self.devices.currentItem()
         if item is not None:
+            self.pairing.cancel(item.data(Qt.UserRole))
             self.trust.revoke(item.data(Qt.UserRole))
+            self.changed.emit()
             self.refresh()
 
 

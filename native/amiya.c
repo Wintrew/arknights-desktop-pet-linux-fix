@@ -330,15 +330,18 @@ static int geometry(spSlot *slot, float *v, const float **uv, const unsigned sho
     return 0;
 }
 
-// Head and horn bounds in the current pose. Exclude the sword, coat and
-// hands, all of which can extend well past Talulah's head during a stride.
+// Some skins display F_Face through a differently named slot, and others
+// paint the face on F_Head itself. Use the active drawing in both cases.
 void model_head_bounds(Model *m, float *bounds) {
     float left=FLT_MAX, right=-FLT_MAX, top=-FLT_MAX, bottom=FLT_MAX;
     for (int i=0; i<m->s->slotsCount; ++i) {
         spSlot *slot=m->s->slots[i];
-        const char *name=slot->data->name;
-        if (!slot->bone->active || slot->color.a < .05f ||
-            (strcmp(name,"F_Face") && strncmp(name,"F_Horn",6) && strcmp(name,"F_Hair_100"))) continue;
+        if (!slot->attachment || !slot->bone->active || slot->color.a < .05f) continue;
+        const char *name=slot->attachment->name;
+        if (strcmp(name,"F_Face") && strcmp(name,"F_Head") && strncmp(name,"F_Head_",7) &&
+            strncmp(name,"F_Horn",6) && strncmp(name,"F_L_Horn",8) && strncmp(name,"F_R_Horn",8) &&
+            strncmp(name,"F_L_Ear",7) && strncmp(name,"F_R_Ear",7) && strncmp(name,"F_Ear_",6) &&
+            strcmp(name,"F_Hair_100")) continue;
         const float *uv; const unsigned short *tri; int count;
         int n=geometry(slot,m->vertices,&uv,&tri,&count);
         for (int j=0; j<n; j+=2) {

@@ -1,22 +1,28 @@
-"""Persist receiver opt-ins keyed by the authenticated file-transfer identity."""
+"""Persist mutual-transfer opt-ins keyed by the authenticated file-transfer identity."""
 import json
 from time import time
 
 from lan import node_id
 
 
-GROUP = "lan/trustedSenders"
+# Receive-only grants from older versions never authorize sending files.
+GROUP = "lan/trustedFileDevices"
 TRUST_LIFETIME = 7 * 24 * 60 * 60
 
 
-class TrustedSenders:
-    def __init__(self, settings):
+class TrustedDevices:
+    def __init__(self, settings, local_identity):
         self.settings = settings
+        self.local_identity = local_identity
+
+    @property
+    def group(self):
+        return f"{GROUP}/{self.local_identity()}"
 
     def get(self, peer):
-        if not node_id(peer):
+        if not node_id(self.local_identity()) or not node_id(peer):
             return None
-        key = f"{GROUP}/{peer}"
+        key = f"{self.group}/{peer}"
         raw = self.settings.value(key)
         if raw is None:
             return None
@@ -31,9 +37,9 @@ class TrustedSenders:
         return None
 
     def grant(self, peer, name):
-        if not node_id(peer):
+        if not node_id(self.local_identity()) or not node_id(peer):
             raise ValueError("无效的设备身份")
-        self.settings.setValue(f"{GROUP}/{peer}", json.dumps([name, time()], ensure_ascii=False))
+        self.settings.setValue(f"{self.group}/{peer}", json.dumps([name, time()], ensure_ascii=False))
         self.settings.sync()
 
     def completed(self, peer):
@@ -43,11 +49,13 @@ class TrustedSenders:
             self.grant(peer, current[0])
 
     def revoke(self, peer):
-        self.settings.remove(f"{GROUP}/{peer}")
+        self.settings.remove(f"{self.group}/{peer}")
         self.settings.sync()
 
     def entries(self):
-        self.settings.beginGroup(GROUP)
+        if not node_id(self.local_identity()):
+            return []
+        self.settings.beginGroup(self.group)
         try:
             peers = self.settings.childKeys()
         finally:

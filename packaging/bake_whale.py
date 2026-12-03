@@ -25,35 +25,69 @@ def figure(move, t):
     hanging = move == "hang"
     hip = 168 + (48*t if hanging else 2*wave)
     lean = 7*wave if move == "glance" else 0
+    place("tail", 72+5*wave, hip+16, 95, 43, 14+9*wave, True)
     for side in (-1, 1):
         lift = max(0, side*wave)*16 if move == "step" else 0
         leg_h = (45+19*t if hanging else 63)-lift
-        x = 122+side*(16+2*wave)
-        place("thigh", x, hip+.17*leg_h, 28, .39*leg_h)
-        place("shoe", x, hip+.80*leg_h, 29, .43*leg_h, mirror=side<0)
-        heel = x + (5 if side<0 else -5)
-        place("sock", heel, hip+.49*leg_h, 23, .39*leg_h)
+        x = 122+side*(14+2*wave)
+        sole = hip+leg_h-(3 if side<0 else 0)
+        shoe_w = 21 if side<0 else 23
+        shoe_h = shoe_w*PARTS["heel"].height/PARTS["heel"].width
+        place("thigh", x, hip+9, 22, 25)
+        ankle = sole-shoe_h+5
+        place("sock", x-side*2, (hip+12+ankle)/2, 15, ankle-hip-8)
+        place("heel", x, sole-shoe_h/2, shoe_w, shoe_h, mirror=side<0)
     place("dress_back", 122+lean/3, hip-17, 103, 107, lean/2)
+
+    def limb(name, start, end, width, mirror):
+        dx, dy = end[0]-start[0], end[1]-start[1]
+        place(name, (start[0]+end[0])/2, (start[1]+end[1])/2, width,
+              math.hypot(dx, dy)+3, math.degrees(math.atan2(dx, dy)), mirror)
+
+    def forearm(side, elbow, wrist, hand):
+        limb("sleeve", elbow, wrist, 19, side<0)
+        limb("hand", wrist, hand, 12, side<0)
+
+    raised_arms = []
     for side in (-1, 1):
-        shoulder = hip-49
-        hand = 128 if hanging else hip+2
-        height = hand-shoulder
-        x = 122+side*(39 if hanging else 44)
-        angle = 180 if hanging else -side*8*wave
-        place("upper_arm", x, shoulder+height*.22, 28, max(15,abs(height)*.48), angle)
-        place("sleeve", x, shoulder+height*.65, 22, max(11,abs(height)*.43), angle)
-        place("hand", x, hand, 14, 13, angle)
-    place("tail", 70+5*wave, hip+19, 99, 47, 14+9*wave, True)
-    place("hair", 120+lean*.6, hip-44, 142, 157, lean*.4+2*wave)
-    place("back", 122+lean, hip-88, 123, 111, lean/2)
+        shoulder = (122+lean/3+side*28, hip-55)
+        if hanging:
+            hand = (122+side*44, 128)
+            # Elbows start folded outwards. Both palms stay on the sill
+            # as the shoulders descend between them.
+            elbow = (122+side*(55-12*t), (shoulder[1]+128)/2+19*(1-t))
+        else:
+            hand = (122+side*(39+2*wave), hip-10+side*3*wave)
+            elbow = (122+side*38+lean/2, hip-33)
+        wrist = tuple(.24*a+.76*b for a,b in zip(elbow, hand))
+        limb("upper_arm", shoulder, elbow, 25, side<0)
+        if hanging:
+            raised_arms.append((side, elbow, wrist, hand))
+        else:
+            forearm(side, elbow, wrist, hand)
+
+    width = 100
+    height = width*PARTS["rear_hair"].height/PARTS["rear_hair"].width
+    place("rear_hair", 119+lean*.7, hip-82, width, height, lean*.46+1.3*wave)
+    for raised_arm in raised_arms:
+        forearm(*raised_arm)
     return canvas
+
+
+def visible_bounds(frame):
+    # Near-transparent resampling fringes on the skirt and tail are not feet.
+    return frame.getchannel("A").point(lambda a: 255 if a > 30 else 0).getbbox()
 
 
 def bake(move, count, columns, path):
     frames = [figure(move, i/(count-1 if move=="hang" else count)) for i in range(count)]
     if move != "hang":
         # Foot-centred cells reaching the last row of pixels, as for the Spine sheets.
-        frames = [f.crop((0, f.getbbox()[3]-240*S, f.width, f.getbbox()[3])) for f in frames]
+        cropped = []
+        for frame in frames:
+            sole = visible_bounds(frame)[3]
+            cropped.append(frame.crop((0, sole-212*S, frame.width, sole)))
+        frames = cropped
     width, height = frames[0].size
     sheet = Image.new("RGBA", (width*columns, height*math.ceil(count/columns)))
     for i, f in enumerate(frames):
@@ -69,8 +103,9 @@ if __name__ == "__main__":
     frames = bake("hang", 25, 5, ROOT/"hang/dafeiyu.png")
     meta = ROOT/"hang/frames.json"
     layouts = json.loads(meta.read_text())
-    layouts["dafeiyu"] = dict(standing=200*S, cell=list(frames[0].size), columns=5,
-        anchors=[[122*S, 128*S, 122*S, f.getbbox()[3]] for f in frames])
+    standing = visible_bounds(figure("idle", 0))
+    layouts["dafeiyu"] = dict(standing=standing[3]-standing[1], cell=list(frames[0].size), columns=5,
+        anchors=[[122*S, 128*S, 122*S, visible_bounds(f)[3]] for f in frames])
     meta.write_text(json.dumps(layouts, ensure_ascii=False, separators=(",", ":"))+"\n")
     portrait = Image.new("RGBA", (144, 144))
     face = PARTS["head"].copy()

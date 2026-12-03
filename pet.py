@@ -393,10 +393,16 @@ class Amiya(QWidget):
             distance = math.hypot(delta.x(), delta.y())
             if distance <= radius:
                 candidates.append((distance, kind, side))
-        if candidates:
-            _, kind, side = min(candidates)
-            return kind, side
-        return None
+        nearest = min(candidates) if candidates else None
+        # An actual palm or boot over the face remains grabbable. Its wider
+        # proximity radius should not take a cheek click away from the head.
+        if nearest and nearest[0] <= 10*self.size_percent/100:
+            return nearest[1:]
+        if self.body_region.contains(local.toPoint()):
+            inverse, _ = self.basis().inverted()
+            if self.rig.head_bounds().contains(inverse.map(local-self.origin)):
+                return CHEST, 0
+        return nearest[1:] if nearest else None
 
     def ground_offset(self):
         sole = self.rig.support(self.angle*self.facing)[2]

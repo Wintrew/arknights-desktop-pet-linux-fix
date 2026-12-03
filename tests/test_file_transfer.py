@@ -56,7 +56,9 @@ class FileTransferTest(unittest.TestCase):
         self.left = Network()
         self.right = Network()
         self.left.other, self.right.other = self.right, self.left
-        self.tx, self.rx = ft.FileTransfer(self.left), ft.FileTransfer(self.right)
+        self.left_trust, self.right_trust = {self.right.identity}, {self.left.identity}
+        self.tx = ft.FileTransfer(self.left, self.left_trust.__contains__)
+        self.rx = ft.FileTransfer(self.right, self.right_trust.__contains__)
         self.addCleanup(self.tx.stop)
         self.addCleanup(self.rx.stop)
         for service, net in ((self.tx,self.right),(self.rx,self.left)):
@@ -166,6 +168,24 @@ class FileTransferTest(unittest.TestCase):
         self.assertFalse(self.errors[-1][2])
         self.assertFalse(self.saved or self.sent)
         self.assertEqual(len(self.offers), 1)
+
+    def test_missing_grant_blocks_manifest_and_reverse_request(self):
+        path = self.folder / "private.txt"
+        path.write_bytes(b"local only")
+        self.left_trust.clear()
+        with self.assertRaises(ValueError):
+            self.tx.send(self.right.identity, [path])
+        self.left_trust.add(self.right.identity)
+        self.right_trust.clear()
+        self.rx.connect_back(self.left.identity, "0"*32)
+        self.assertFalse(self.rx.jobs)
+        with patch.object(self.tx, "_upload", wraps=self.tx._upload) as upload:
+            key = self.tx.send(self.right.identity, [path])
+            self.until(lambda: self.errors)
+            upload.assert_not_called()
+        self.assertEqual(self.errors[-1][0], key)
+        self.assertFalse(self.errors[-1][2])
+        self.assertFalse(self.offers or self.rx.jobs or self.shelf.exists())
 
     def test_reverse_connection(self):
         # The advertised incoming port is unreachable on just the receiver side.

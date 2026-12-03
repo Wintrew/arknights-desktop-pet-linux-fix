@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication
 
 from file_courier import FileCourier
 from file_identity import FileIdentity
-from file_trust import TrustedSenders, TRUST_LIFETIME
+from file_trust import TrustedDevices, TRUST_LIFETIME
 from pet import Amiya
 from rig import LEG
 from roaming_ui import RoamingDesktop
@@ -38,7 +38,7 @@ class CourierDeliveryTest(unittest.TestCase):
         output.start()
         self.addCleanup(output.stop)
 
-    def desk(self, name):
+    def desk(self, name, paired=True):
         n = len(self.desks)
         settings = QSettings(str(self.root / f"{n}.ini"), QSettings.IniFormat)
         with patch("pet.QSettings", return_value=settings):
@@ -54,6 +54,12 @@ class CourierDeliveryTest(unittest.TestCase):
         for other in self.desks[:-1]:
             desk.net.announce(QHostAddress.LocalHost, other.net.udp.localPort())
         self.until(lambda: all(len(d.net.file_devices()) == n for d in self.desks))
+        if paired:
+            for other in self.desks[:-1]:
+                desk.files.trust.grant(other.net.identity, other.net.name)
+                other.files.trust.grant(desk.net.identity, name)
+                other.files.devices_changed()
+            desk.files.devices_changed()
         return desk
 
     def until(self, condition):
@@ -139,13 +145,13 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertNotIn(pet, desk.files.fallen_packets)
         self.assertEqual(source.read_bytes(), b"keep the real file")
 
-    def test_filename_click_cancels_pending_consent_or_active_transfer_from_either_end(self):
+    def test_filename_click_cancels_active_transfer_from_either_end(self):
         sender, receiver = self.desk("发送方"), self.desk("接收方")
         source = self.root / "sample.bin"
         source.write_bytes(os.urandom(512*1024))
         self.drop(sender.home, [source])
         item, = sender.files.parcels
-        for confirmed, receiver_cancels in ((False, False), (True, False), (True, True)):
+        for receiver_cancels in (False, True):
             paused, release = threading.Event(), threading.Event()
             transfer = sender.files.transport
             report = transfer._publish_progress
@@ -157,13 +163,10 @@ class CourierDeliveryTest(unittest.TestCase):
             with patch.object(transfer, "_publish_progress", side_effect=pause_upload):
                 self.assertEqual(item.shelf.send_hint.text(), "点击发送")
                 QTest.mouseClick(item.shelf, Qt.LeftButton)
-                self.until(lambda: receiver.files.offers)
+                self.until(paused.is_set)
                 self.assertEqual(item.shelf.send_hint.text(), "点击取消发送")
                 key = item.job
                 try:
-                    if confirmed:
-                        next(iter(receiver.files.offers.values())).accept()
-                        self.until(paused.is_set)
                     if receiver_cancels:
                         incoming, = receiver.files.parcels
                         self.assertEqual(incoming.shelf.send_hint.text(), "点击取消接收")
@@ -175,11 +178,39 @@ class CourierDeliveryTest(unittest.TestCase):
                 finally:
                     release.set()
             self.until(lambda: item.state == "draft")
-            self.until(lambda: not receiver.files.offers and key not in receiver.files.jobs)
+            self.until(lambda: key not in receiver.files.jobs)
             self.assertNotIn(key, transfer.jobs)
             self.assertEqual(item.paths, (source,))
             self.assertFalse(receiver.files.parcels)
             self.assertTrue(source.is_file())
+
+    def test_revocation_in_settings_stops_an_active_batch(self):
+        sender, receiver = self.desk("甲"), self.desk("乙")
+        path = self.root / "active.bin"
+        path.write_bytes(os.urandom(512 * 1024))
+        self.drop(sender.home, [path])
+        parcel, = sender.files.parcels
+        paused, release = threading.Event(), threading.Event()
+        original = receiver.files.transport._receive_parts
+
+        def pause(job, sock, stage):
+            paused.set()
+            release.wait(8)
+            original(job, sock, stage)
+
+        with patch.object(receiver.files.transport, "_receive_parts", side_effect=pause):
+            try:
+                parcel.shelf.clicked.emit()
+                self.until(paused.is_set)
+                receiver.files.show_trust_list()
+                dialog = receiver.files.trust_dialog
+                dialog.devices.setCurrentRow(0)
+                dialog.revoke.click()
+                self.assertFalse(receiver.files.transport.jobs)
+            finally:
+                release.set()
+            self.until(lambda: parcel.state == "draft")
+        self.assertFalse((self.root / "inbox" / path.name).exists())
 
     def test_paused_filename_cancels_and_sender_context_action_resumes_only_when_online(self):
         sender, receiver = self.desk("发送方"), self.desk("接收方")
@@ -188,12 +219,11 @@ class CourierDeliveryTest(unittest.TestCase):
         self.drop(sender.home, [path])
         parcel, = sender.files.parcels
         for choice in ("cancel-send", "cancel-receive", "resume"):
-            QTest.mouseClick(parcel.shelf, Qt.LeftButton)
-            self.until(lambda: receiver.files.offers)
-            key = parcel.job
-            sender.files.transport.jobs[key].tries = 3
             with patch.object(receiver.files.transport, "_receive_parts", side_effect=ConnectionError("断线")):
-                next(iter(receiver.files.offers.values())).accept()
+                QTest.mouseClick(parcel.shelf, Qt.LeftButton)
+                key = parcel.job
+                sender.files.transport.jobs[key].tries = 3
+                self.until(lambda: receiver.files.parcels)
                 incoming, = receiver.files.parcels
                 self.until(lambda: parcel.state == "retry" and incoming.state == "waiting")
 
@@ -302,11 +332,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(item.shelf.summary, "试验.bin +1件")
         self.assertEqual(item.shelf.accessibleDescription(), "发送给 博士。点击发送")
         item.shelf.clicked.emit()
-        self.until(lambda: receiver.files.offers)
-        self.assertIsNone(sender.net.active)
-        self.assertFalse((self.root/"inbox").exists())
-        self.assertEqual(item.shelf.progress, 0.)
-        next(iter(receiver.files.offers.values())).accept()
+        self.until(lambda: receiver.files.parcels)
         incoming, = receiver.files.parcels
         self.assertIsNotNone(incoming.landing_screen)
         door_x = incoming.landing_screen.availableGeometry().center().x()
@@ -373,15 +399,14 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertFalse(first.home.rig.carrying)
         self.assertEqual(file.read_text(encoding="utf-8"), "hello")
 
-    def test_decline_keeps_the_original_on_the_sender(self):
+    def test_missing_remote_grant_keeps_the_original_on_the_sender(self):
         sender, receiver = self.desk("发件"), self.desk("收件")
+        receiver.files.trust.revoke(sender.net.identity)
         path = self.root / "备忘.txt"
         path.write_text("draft", encoding="utf-8")
         self.drop(sender.home, [path])
         item, = sender.files.parcels
         item.shelf.clicked.emit()
-        self.until(lambda: receiver.files.offers)
-        next(iter(receiver.files.offers.values())).reject()
         self.until(lambda: item.state == "draft")
         self.assertEqual(item.paths, (path,))
         self.assertTrue(sender.home.rig.carrying)
@@ -390,82 +415,76 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertIsNone(sender.net.active)
 
     def test_opt_in_autoaccepts_only_authenticated_sender_until_revoked(self):
-        sender, receiver, other = self.desk("博士"), self.desk("收件"), self.desk("博士")
-        fingerprint = sender.net.identity
-        self.assertEqual(FileIdentity(sender.net.identity_directory).id, fingerprint)
-        other_id = other.net.identity
-        self.assertNotEqual(other_id, fingerprint)
         clock = self.enterContext(patch("file_trust.time", return_value=1_800_000_000.))
+        sender, receiver, other = (self.desk(name, paired=False) for name in ("博士", "收件", "博士"))
+        source = self.root / "note.txt"
+        source.write_bytes(b"notes")
+        receiver.settings.setValue("lan/trustedSenders/" + sender.net.identity, '["博士",1800000000]')
+        self.assertFalse(receiver.files.trust.entries())
 
-        def send(source, number):
-            path = self.root / f"{number}.txt"
-            path.write_bytes(b"notes")
-            return source.files.transport.send(receiver.net.identity, [path])
+        def request(desk, peer):
+            desk.files.show_trust_list()
+            dialog = desk.files.trust_dialog
+            dialog.refresh()
+            matched = [dialog.online.item(i) for i in range(dialog.online.count())
+                       if dialog.online.item(i).data(Qt.UserRole) == peer.net.identity]
+            dialog.online.setCurrentItem(matched[0])
+            dialog.add.click()
+            self.until(lambda: peer.files.invitation is not None)
+            return peer.files.invitation
 
-        def prompt(job):
-            self.until(lambda: job in receiver.files.offers)
-            return receiver.files.offers[job]
-
-        def saved(job):
-            self.until(lambda: job in receiver.files.jobs and receiver.files.jobs[job].state == "received")
-
-        job = send(sender, 1)
-        prompt(job).accept()
-        saved(job)
-        self.assertIsNone(receiver.files.trust.get(fingerprint))
-
-        job = send(sender, 2)
-        prompt(job).trust_button.click()
-        saved(job)
-        reopened = TrustedSenders(QSettings(receiver.settings.fileName(), QSettings.IniFormat))
-        self.assertEqual(reopened.get(fingerprint), ("博士", clock.return_value))
-        sender.net.rename("新名字")
-        self.until(lambda: receiver.net.file_devices()[fingerprint].name == "新名字")
-        clock.return_value += TRUST_LIFETIME - 2
-        saved(send(sender, 3))
-        self.assertFalse(receiver.files.offers)
-        self.assertEqual(reopened.get(fingerprint), ("博士", clock.return_value))
-        prompt(send(other, 4)).reject()
-        self.assertIsNone(reopened.get(other_id))
-
-        receiver.tray_actions()
-        manage = next(a for a in receiver.tray_settings.actions() if "信任列表" in a.text())
-        manage.trigger()
-        dialog = receiver.files.trust_dialog
-        self.assertEqual(dialog.devices.count(), 1)
-        dialog.devices.setCurrentRow(0)
-        dialog.revoke.click()
-        self.assertEqual(dialog.devices.count(), 0)
-        self.assertIsNone(reopened.get(fingerprint))
-        prompt(send(sender, 5)).reject()
-
-        job = send(sender, 6)
-        prompt(job).trust_button.click()
-        saved(job)
-        dialog.refresh()
-        self.assertEqual(dialog.devices.count(), 1)
-        clock.return_value += TRUST_LIFETIME
-        self.until(lambda: dialog.devices.count() == 0)
-        prompt(send(sender, 7)).reject()
-
-    def test_successful_outgoing_transfer_renews_trust(self):
-        sender, receiver = self.desk("甲"), self.desk("乙")
-        clock = self.enterContext(patch("file_trust.time", return_value=1_800_000_000.))
-        sender.files.trust.grant(receiver.net.identity, "乙")
-        path = self.root / "发送.txt"
-        path.write_bytes(b"test")
+        invitation = request(sender, receiver)
+        self.assertFalse(sender.files.trust.entries() or receiver.files.trust.entries())
+        self.assertEqual(receiver.files.pairing.incoming.peer, sender.net.identity)
+        invitation.allow.click()
+        self.until(lambda: sender.files.trust.get(receiver.net.identity))
+        receiver.files.show_trust_list()
+        controls = receiver.files.trust_dialog
+        self.assertIsNone(receiver.files.trust.get(other.net.identity))
+        reopened = TrustedDevices(QSettings(receiver.settings.fileName(), QSettings.IniFormat), lambda: receiver.net.identity)
+        replaced_local = TrustedDevices(receiver.settings, lambda: "a" * 32)
+        self.assertFalse(replaced_local.get(sender.net.identity))
+        sender.net.rename("改名")
         clock.return_value += TRUST_LIFETIME - 1
-        self.drop(sender.home, [path])
-        item, = sender.files.parcels
-        item.shelf.clicked.emit()
-        self.until(lambda: receiver.files.offers)
-        next(iter(receiver.files.offers.values())).reject()
-        self.until(lambda: item.state == "draft")
-        self.assertEqual(sender.files.trust.get(receiver.net.identity)[1], 1_800_000_000.)
-        item.shelf.clicked.emit()
-        self.until(lambda: receiver.files.offers)
-        next(iter(receiver.files.offers.values())).accept()
+        self.drop(sender.home, [source])
+        parcel, = sender.files.parcels
+        parcel.shelf.clicked.emit()
+        self.until(lambda: receiver.files.parcels and receiver.files.parcels[0].state == "received")
         self.until(lambda: sender.files.trust.get(receiver.net.identity)[1] == clock.return_value)
+        self.assertEqual(reopened.get(sender.net.identity), ("博士", clock.return_value))
+        controls.devices.setCurrentRow(0)
+        controls.revoke.click()
+        self.assertIsNone(reopened.get(sender.net.identity))
+        self.assertFalse(receiver.files.trusted_devices())
+        self.until(lambda: sender.files.pairing.outgoing is None)
+        request(receiver, sender).allow.click()
+        self.until(lambda: receiver.files.trust.get(sender.net.identity))
+        clock.return_value += TRUST_LIFETIME
+        self.assertFalse(receiver.files.trusted_devices())
+        self.assertFalse(sender.files.trusted_devices())
+
+    def test_reject_or_disconnect_during_request_never_grants_file_access(self):
+        sender, receiver = (self.desk(name, paired=False) for name in ("电脑 A", "电脑 B"))
+        sender.files.pairing.request(receiver.net.identity)
+        self.until(lambda: receiver.files.invitation)
+        receiver.files.invitation.reject()
+        self.until(lambda: sender.files.pairing.outgoing is None)
+        self.assertFalse(sender.files.trust.entries() or receiver.files.trust.entries())
+
+        receiver.files.pairing.request(sender.net.identity)
+        self.until(lambda: sender.files.invitation)
+        receiver.files.stop_network()
+        sender.files.invitation.allow.click()
+        self.until(lambda: sender.files.pairing.incoming is None)
+        self.assertFalse(sender.files.trust.entries() or receiver.files.trust.entries())
+
+    def test_wrong_server_certificate_cannot_generate_a_trust_prompt(self):
+        sender, receiver = (self.desk(name, paired=False) for name in ("同名", "同名"))
+        receiver.net.file_identity.public = FileIdentity().public
+        sender.files.pairing.request(receiver.net.identity)
+        self.until(lambda: sender.files.pairing.outgoing is None)
+        self.assertIsNone(receiver.files.invitation)
+        self.assertFalse(sender.files.trust.entries() or receiver.files.trust.entries())
 
     def test_deferred_picker_never_sends_when_one_peer_remains(self):
         sender, receiver, _ = (self.desk(name) for name in ("本机", "甲", "乙"))
@@ -480,5 +499,5 @@ class CourierDeliveryTest(unittest.TestCase):
             self.assertEqual(item.state, "draft")
             self.assertFalse(sender.files.transport.jobs)
             item.picker.choose(item.picker.devices.item(0))
-            self.until(lambda: receiver.files.offers)
+            self.until(lambda: receiver.files.parcels)
         self.assertEqual(item.peer, receiver.net.identity)

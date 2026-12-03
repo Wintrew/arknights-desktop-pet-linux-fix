@@ -190,11 +190,16 @@ class Rig:
         return lift
 
     def head_bounds(self):
-        points = (ct.c_float * 4)()
-        self.api.model_head_bounds(self.handle, points)
-        x, top, right, bottom = points
+        if self.costume:
+            bounds = self.costume.head_bounds
+        else:
+            points = (ct.c_float * 4)()
+            self.api.model_head_bounds(self.handle, points)
+            x, top, right, bottom = points
+            bounds = QRectF(x, -top, right-x, top-bottom)
         factor = self.scale/DENSITY
-        return QRectF(x*factor, -top*factor, (right-x)*factor, (top-bottom)*factor)
+        rect = QRectF(bounds.topLeft()*factor, bounds.bottomRight()*factor)
+        return self.turn_projection.mapRect(rect) if self.turn_projection else rect
 
     def halo_bounds(self, mode):
         points = (ct.c_float * 4)()
