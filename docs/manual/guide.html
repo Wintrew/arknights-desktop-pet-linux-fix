@@ -1,0 +1,237 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>明日方舟桌宠使用指南 · v2.0.0-preview.1</title><style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box}
+html,body{padding:0;margin:0}
+body{font-family:'PingFang SC','Hiragino Sans GB',sans-serif;color:#192f32;background:#fff;font-size:10.9pt;line-height:1.53;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+a{color:#146658;text-decoration:none;border-bottom:1px solid #8bbab0}
+section.sheet{width:210mm;height:297mm;position:relative;padding:14mm 16mm 15mm;break-after:page;background:#fffefb}
+section.sheet:last-child{break-after:auto}
+header,footer,.eyebrow,.label,.idx{font-size:8.5pt;font-weight:600;letter-spacing:.055em}
+header,footer{display:flex;align-items:center;justify-content:space-between}
+header{padding-bottom:3mm;border-bottom:1px solid #becfc9;color:#43635d}
+footer{position:absolute;left:16mm;right:16mm;bottom:10mm;padding-top:2.5mm;border-top:1px solid #becfc9;color:#627670;font-weight:500}
+.pg{font-family:Menlo,monospace;color:#185047}
+h1,h2,h3,p,figure{margin:0}
+h1,h2{font-family:'Songti SC','STSong',serif;font-weight:700;line-height:1.2;letter-spacing:.015em}
+h1{font-size:33pt;margin-top:2mm}
+h2{font-size:28pt;margin:1.6mm 0 2.2mm}
+h3{font-size:13pt;line-height:1.42;margin:0 0 1mm;font-weight:650}
+b,strong{font-weight:650}
+.eyebrow,.label,.idx{color:#146658}
+.eyebrow{margin-top:6mm}
+.lead{font-size:11.8pt;color:#425b54;line-height:1.62}
+.hero{display:grid;grid-template-columns:1.05fr 1fr;gap:3mm;align-items:center;min-height:61mm}
+.hero figure{background:#e6efea;border-radius:3mm;display:flex;height:47mm;align-items:flex-end;justify-content:center;padding:3.5mm 1.5mm}
+.hero img{width:100%;height:100%;object-fit:contain}
+.hero .eyebrow{margin:0}
+.hero .lead{margin:2.5mm 0 0}
+.sectionhead{display:flex;align-items:baseline;justify-content:space-between;margin:3mm 0 2mm;gap:3mm}
+.sectionhead h3{margin:0}
+.sectionhead a{font-size:9pt}
+.rows{border-top:1px solid #75988e}
+.row{display:grid;grid-template-columns:30mm 1fr;gap:3mm;padding:3mm 0;border-bottom:1px solid #d6dfd8}
+.row .os{font-family:Arial,'PingFang SC',sans-serif;font-size:13pt;font-weight:700;line-height:1.35}
+.sub{display:block;color:#46645b;font-size:9pt;font-weight:500}
+.row p{line-height:1.54}
+.panel{background:#eaf2ed;border-radius:2.5mm;padding:4mm 5mm}
+.soft{background:#f5efe3}
+.panel p+p{margin-top:1.8mm}
+.cmd{background:#173b39;color:#f4fff9;border-radius:2mm;padding:3mm 4mm;margin:2.5mm 0;font:9.3pt/1.85 Menlo,monospace;white-space:pre}
+.mono,code{font: .925em Menlo,'Hiragino Sans GB',monospace}
+.tagline{margin:4mm 0 0}
+.toc{display:flex;gap:5mm;align-items:center;background:#f5efe4;border-radius:2mm;padding:2.6mm 4mm;margin-top:3.5mm;font-size:9pt}
+.toc b{color:#5a513b}
+.title{margin-bottom:4.5mm}
+.interaction{display:grid;grid-template-columns:68mm 1fr;background:#eaf2ed;border-radius:3mm;overflow:hidden;align-items:center}
+.gripfig{height:83mm;display:flex;align-items:center;justify-content:center;background:#dcebe3}
+.marked{position:relative;width:auto;height:72mm}
+.marked img{height:100%;display:block}
+.pin{display:block;position:absolute;width:5.2mm;height:5.2mm;line-height:5.2mm;transform:translate(-50%,-50%);text-align:center;background:#174b46;border:1px solid white;border-radius:100%;font:600 9pt/4.8mm Arial;color:white}
+.grips{padding:3mm 5mm}
+.grips div+div{margin-top:3mm}
+.key{font-size:9pt;color:#146658;display:inline-block;min-width:5mm}
+.small{font-size:9pt;color:#4d655f}
+.rest{display:grid;grid-template-columns:1.65fr 1fr;align-items:center;gap:4mm;background:#f5efe5;border-radius:3mm;padding:4mm 5mm;margin:4mm 0}
+.rest img{height:35mm;width:100%;object-fit:contain}
+.data{margin-top:1.5mm}
+.data div{display:grid;grid-template-columns:32mm 1fr;gap:3mm;padding:2.1mm 0;border-bottom:1px solid #d6dfd8}
+.data b{color:#18564f}
+.media{display:grid;grid-template-columns:49mm 1fr;gap:5mm;align-items:center;background:#e6efea;border-radius:3mm;padding:4mm 5mm}
+.media img{height:48mm;width:100%;object-fit:contain}
+.media h3{margin:0 0 1.3mm}
+.media p+p{margin-top:2mm}
+.steps{margin:4mm 0}
+.step{display:grid;grid-template-columns:8mm 1fr;gap:2mm;padding:2mm 0;border-bottom:1px solid #d6dfd8}
+.index{font:600 10pt/1.8 Menlo;color:#167062}
+.data.platforms div{padding:2mm 0}
+.subnote{margin-top:3mm}
+.visit{margin:4mm 0}
+.duet{display:grid;grid-template-columns:1fr 1.2fr;align-items:center;gap:5mm;margin:4mm 0;padding:3.5mm 5mm;background:#e6efea;border-radius:3mm}
+.duet img{width:100%;height:40mm;object-fit:contain}
+.help{margin-top:3.5mm}
+.help p{margin-top:1.5mm}
+.caption{font-size:9pt;color:#446258;margin-top:1.5mm}
+.compact .row{padding:2mm 0}
+
+body{font-size:11.5pt;line-height:1.62}
+.row{padding:3.3mm 0}
+.hero{min-height:61mm}
+.tagline{margin-top:4.5mm}
+.startup{margin-top:4mm}
+.startup p{font-size:10pt;line-height:1.63}
+.title{margin-bottom:5mm}
+.grips div+div{margin-top:3.1mm}
+.data div{padding:2.6mm 0}
+.rest{margin:5mm 0}
+.rest img{height:40mm}
+.step{padding:2.6mm 0}
+.duet{margin:4.8mm 0}
+.help{margin-top:4mm}
+.note{border-left:2.2px solid #84a69a;padding-left:3mm;font-size:10pt;color:#395d54;margin-top:4mm}
+
+
+.toc {display:grid;grid-template-columns:repeat(3, 1fr);gap:1mm 5mm}
+
+.toc a {justify-self:start}
+
+.frames {display:grid;grid-template-columns:repeat(3,1fr);gap:3mm;margin:5mm 0 5mm}
+
+.frames img,.plate img {width:100%;display:block;border-radius:2.5mm}
+
+.frames figcaption {margin-top:2mm;text-align:center;color:#395d54;font-size:10pt}
+
+.plate {margin:4mm 0}
+
+.plate img {max-height:72mm;object-fit:contain;background:#30424d}
+
+.recovery {margin:5mm 0}
+
+#delivery .plate img {max-height:none}
+
+.starter .hero{min-height:55mm}
+
+.starter .startup{margin-top:3mm}
+
+.cmd{font-size:8.8pt}
+
+</style>
+<!-- 在 Chrome 打开此页，选择“打印 → 另存为 PDF”，选 A4、100% 缩放、开启背景图形并关闭页眉页脚。 -->
+<body>
+<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>v2.0.0-preview.1</span></header>
+
+<div class="hero"><div><p class="eyebrow">安装与启动</p><h1>明日方舟桌宠</h1><p class="lead">和干员一起听歌、串门，也可以请她把文件送到朋友的电脑。</p></div><figure><img src="images/cover.webp" alt="缪尔赛思、阿米娅和塞雷娅"></figure></div>
+<div class="sectionhead"><h3>按系统和文件名后缀选安装包</h3><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.1">打开预览版下载页 ↗</a></div>
+<div class="rows">
+<div class="row"><div class="os">macOS<span class="sub">14.4 或更高</span></div><p>下载 <b>macOS-universal.dmg</b>，打开后把 <b>Arknights Desktop Pet</b> 拖进「应用程序」，再从那里启动。Intel 和 Apple 芯片使用同一份。</p></div>
+
+<div class="row"><div class="os">Windows<span class="sub">Intel / AMD 64 位</span></div><p>下载 <b>Windows-x64.zip</b>，选择「全部解压缩」。打开解压出的 <b>ArknightsDesktopPet</b> 文件夹，双击 <b>ArknightsDesktopPet.exe</b>。</p></div>
+
+<div class="row"><div class="os">Linux<span class="sub">X11 / XWayland</span></div><p>在终端运行 <code>uname -m</code> 查看架构，再选对应的 <b>.tar.gz</b>。<br><b>x86_64</b> 对应 Intel / AMD（glibc 2.35 起）。<br><b>aarch64</b> 对应 ARM64（glibc 2.39 起）。</p></div></div>
+<div class="tagline"><h3>在 Linux 上启动</h3><p>在压缩包所在的文件夹打开终端，依次执行这两行。</p><div class="cmd">tar -xzf "Arknights-Desktop-Pet-2.0.0-preview.1-Linux-$(uname -m).tar.gz"
+./ArknightsDesktopPet/ArknightsDesktopPet</div><p class="small">也可以在文件管理器里双击同名程序。Linux 和 Windows 用户移动桌宠时，请保留解压后的整个文件夹，包括里面的 <code>_internal</code>。</p></div>
+<div class="startup"><h3>首次启动</h3><p><b>Mac</b>　此版尚未经过 Apple 公证。如果确认下载自本项目，遇到拦截时，可按苹果说明在「隐私与安全性」中选择「仍要打开」。<a href="https://support.apple.com/zh-cn/102445">苹果操作说明 ↗</a></p><p><b>Linux</b>　如果提示需要 X11，在 Wayland 桌面启用 XWayland，或在登录界面选用 X11 会话后再启动。</p></div><nav class="toc"><a href="#interact">02　鼠标与设置</a><a href="#perch">03　坐上窗沿</a><a href="#music">04　音乐与舞步</a><a href="#visit">05　跨屏与串门</a><a href="#delivery">06　暂存与发送</a><a href="#receive">07　接收与续传</a></nav>
+
+<footer><span>桌面使用指南</span><span class="pg">01 / 07</span></footer></section>
+
+<section class="sheet" id="interact"><header><span>明日方舟桌宠　/　使用指南</span><span>鼠标互动</span></header>
+<div class="title"><p class="eyebrow">日常互动</p><h2>牵手、休息，换个表情</h2><p class="lead">桌宠启动后会沿屏幕下沿走动。把指针放到身上，她就会停下。</p></div>
+<div class="interaction"><figure class="gripfig"><div class="marked"><img src="images/grip.webp" alt="阿米娅身上的手、胸口和小腿位置"><span class="pin" style="left:33.6%;top:66.5%">1</span><span class="pin" style="left:56.4%;top:51.6%">2</span><span class="pin" style="left:65.4%;top:88%">3</span></div></figure><div class="grips"><h3>左键按住，向上拖</h3><div><b><span class="key">1</span> 手掌</b><p>牵起任一只手，左右移动鼠标，她会顺着你的动作摆动。</p></div>
+<div><b><span class="key">2</span> 胸口</b><p>她会低头蜷腿。松手时伸脚迎地，再站直继续走。</p></div>
+<div><b><span class="key">3</span> 小腿</b><p>两条小腿都能抓。她会翻成倒挂，松手后用手撑地起身。</p></div></div></div>
+<div class="rest"><div><h3>让她坐一会儿</h3><p>右键选「坐下休息」。坐着时拎不起来，左键轻点角色或板凳就能起身。自己手动坐下后，她会一直等你来点。她也会在走了约 2–4 分钟后自己找凳子，休息 1–5 分钟。</p></div><img src="images/sit.webp" alt="坐在板凳一端的阿米娅"></div>
+<h3>右键自己的角色，打开「设置」</h3>
+<div class="data"><div><b>切换角色</b><span>可选阿米娅、缪尔赛思、塞雷娅、淬羽赫默、新约能天使、霍尔海雅、万顷、塔露拉（友方）和复奏。</span></div>
+<div><b>人物大小</b><span>大为 100%，中为 80%，小为 60%。重启后会记住。</span></div>
+<div><b>表情</b><span>选「随互动变化」，或固定为微笑、紧张、闭眼。</span></div>
+<div><b>开机启动</b><span>把程序放到固定位置后勾选。下次登录当前账号就会启动，再点一次即可关闭。</span></div></div>
+<p class="note">想看后空翻，等她走动或悬停时右键选「后空翻」。要关闭程序，右键选「退出桌宠」。</p>
+<footer><span>左键拖动或轻点　·　右键打开菜单</span><span class="pg">02 / 07</span></footer></section>
+
+<section class="sheet" id="perch">
+<header><span>明日方舟桌宠　/　使用指南</span><span>窗沿休息</span></header>
+
+<div class="title"><p class="eyebrow">桌面窗口</p><h2>找一处窗沿坐下来</h2><p class="lead">打开一个普通窗口，把它向下挪一点，让窗口顶边和屏幕顶部之间能坐下你的干员。</p></div>
+
+<h3>拖到发光处，再松手</h3>
+<div class="steps">
+
+<div class="step"><span class="index">01</span><div><b>右键打开「设置」，勾选「允许坐上窗沿」。</b><p>这个选项默认开启。关闭后，角色在窗口附近松手也会落回桌面。</p></div></div>
+
+<div class="step"><span class="index">02</span><div><b>拎起她，让髋部靠近窗口顶边。</b><p>髋部与顶边相距小于当前屏幕高度的 10% 时，能坐的那段边缘会渐渐亮起。顺着这道柔光拖到合适的位置。</p></div></div>
+
+<div class="step"><span class="index">03</span><div><b>松开鼠标，让她坐稳。</b><p>窗口移动时她会跟着移动。开启「随音乐起舞」后播放音乐，她会坐着晃脚。想让她跳下来，左键轻点角色。</p></div></div>
+</div>
+<div class="frames">
+<figure><img src="images/seat.webp" alt="阿米娅正面坐在窗口上"><figcaption>坐在窗沿</figcaption></figure>
+<figure><img src="images/turn.webp" alt="角色转身面向窗口"><figcaption>轻点后转身</figcaption></figure>
+<figure><img src="images/hang.webp" alt="角色背对用户，抓住窗沿垂下身体"><figcaption>抓稳后放低身体</figcaption></figure>
+</div>
+<div class="panel"><h3>窗沿一直没亮？</h3><p>先退出窗口的全屏或最大化状态，把上方留空，并确认顶边没有被其他窗口挡住。也可以把「设置 → 人物大小」调到中或小，再靠近顶边。</p><p>Linux 可选择 X11 或 XWayland 应用的窗口。关闭或最小化当前窗口后，她会自行落下。</p></div>
+<p class="note">坐在窗沿时会暂停后空翻。想回到平地跳舞，轻点让她转身、抓边、蹬开，落地后移开鼠标。</p>
+
+
+<footer><span>桌面使用指南</span><span class="pg">03 / 07</span></footer></section>
+
+<section class="sheet" id="music"><header><span>明日方舟桌宠　/　使用指南</span><span>音乐与舞步</span></header>
+<div class="title"><p class="eyebrow">音乐互动</p><h2>放首歌，让她跟着跳</h2><p class="lead">用头顶的按钮切歌，用右键菜单开启跳舞。</p></div>
+<div class="media"><img src="images/hover.webp" alt="阿米娅举手，头顶从左到右为上一首、播放或暂停、下一首"><div><h3>悬停时控制播放器</h3><p>鼠标移到角色身上，她会举起双手，三个按钮依次弹出。从左到右是<b>上一首、播放 / 暂停、下一首</b>。</p><p>她放下手后，你仍可以把鼠标向上移到按钮并点击。指针移远，按钮就会收起。</p></div></div>
+<div class="steps">
+<div class="step"><span class="index">01</span><div><b>在自己的角色上点右键，勾选「随音乐起舞」。</b><p>想在地面跳舞，先让她站起来。在平常用的播放器放首歌。Mac 首次开启时，按系统提示允许录制系统音频。</p></div></div>
+<div class="step"><span class="index">02</span><div><b>关掉菜单，把指针移开。</b><p>让她恢复走动。听到节拍后，她会开始跳舞。再次右键可以看当前 BPM、音乐氛围和段落。</p></div></div>
+<div class="step"><span class="index">03</span><div><b>想看某个动作，右键打开「设置 → 舞步」。</b><p>试试「应援跳」「背身踏拍」或「月牙侧弧」。选回「自动编舞」，安静的乐句会轻轻摇头，高潮时有机会转身。暂停音乐，她会收势继续走。</p></div></div></div>
+<h3>已经放歌，角色还在走？</h3>
+<div class="data platforms"><div><b>macOS</b><span>在「系统设置 → 隐私与安全性」检查系统音频录制权限。若只是头顶按钮无响应，检查「辅助功能」里的桌宠开关。</span></div>
+<div><b>Windows</b><span>桌宠监听默认播放设备。确认播放器和系统选中了同一副耳机或音箱。</span></div>
+<div><b>Linux</b><span>跟拍需要 PulseAudio 或 PipeWire 的 <code>pipewire-pulse</code>。切歌需要播放器支持 MPRIS 系统媒体控制。</span></div></div>
+<p class="note"><b>为什么慢歌显示 140 BPM？</b>　低于 80 BPM 时，桌宠会把每拍拆成两拍，所以 70 BPM 的慢歌会按 140 BPM 跟拍。氛围和段落都是实时估计。音频只在本机分析。</p>
+<footer><span>桌面使用指南</span><span class="pg">04 / 07</span></footer></section>
+
+<section class="sheet" id="visit"><header><span>明日方舟桌宠　/　使用指南</span><span>跨屏与串门</span></header>
+<div class="title"><p class="eyebrow">多屏与多人</p><h2>走到另一块屏幕上</h2><p class="lead">接上扩展屏，她就能在几块屏幕之间走动。想去朋友的电脑，两台电脑都要开启局域网穿屏。</p></div>
+<div class="panel"><h3>一台电脑接了多个显示器</h3><p>在系统显示设置中选择扩展桌面。桌宠走到边缘会从下一块屏幕走进来，也可以用鼠标直接把她拎过去。镜像显示时，两块屏幕呈现同一桌面。</p></div>
+<div class="visit"><h3>让两台电脑互相串门</h3><div class="steps" style="margin:1.8mm 0">
+<div class="step"><span class="index">01</span><div>把两台电脑连到同一局域网。在<b>各自的桌宠</b>上右键，打开「设置 → 局域网穿屏」，勾选「开启局域网穿屏」。</div></div>
+<div class="step"><span class="index">02</span><div>到同一菜单查看「已发现 N 台电脑」。在「修改我的名字…」填入昵称。出门后，这个名字会显示在角色头顶，默认是电脑账号名。</div></div>
+<div class="step"><span class="index">03</span><div>让角色自由走动。走到本机整条屏幕路线的尽头时，有 <b>25%</b> 的机会随机走进一台开放串门且有空位的电脑。</div></div></div></div>
+<div class="duet"><img src="images/duet.webp" alt="缪尔赛思与阿米娅面对面跳舞"><div><h3>访客来了，可以一起做什么？</h3><p>接待方开启「随音乐起舞」，自己和一位走动中的访客会靠近、面对面跟同一拍跳。休息时一张凳子能背靠背坐两人。访客会坐 1–5 分钟。一台电脑最多容纳主人和四位访客。</p></div></div>
+<div class="help"><h3>找回自己的桌宠</h3><p>右键 Mac 菜单栏或 Windows / Linux 托盘里的桌宠图标，选「召回我的桌宠」，她会出现在鼠标所在的屏幕。Linux 桌面没有托盘时，点召回窗口里的按钮也能带她回家。在朋友的电脑上，可以右键访客，选「送回主人身边」。</p><p class="caption"><b>一直显示 0 台？</b>　确认双方都已开启串门。Mac 允许访问本地网络，Windows 防火墙允许桌宠在当前专用网络通信。访客 Wi-Fi 的设备隔离也可能阻止互相发现。</p></div>
+
+<footer><a href="https://github.com/tangjiewei0336/arknights-desktop-pet">项目主页与更新 ↗</a><span class="pg">05 / 07</span></footer></section>
+
+<section class="sheet" id="delivery">
+<header><span>明日方舟桌宠　/　使用指南</span><span>暂存与发送</span></header>
+
+<div class="title"><p class="eyebrow">文件投递</p><h2>把一个文件交给桌宠</h2><p class="lead">从访达或文件管理器选好文件，一起拖到角色身上。她会托起文件夹，头顶出现第一个文件名。</p></div>
+
+<figure class="plate"><img src="images/delivery.webp" alt="三台可选设备的头像和昵称，以及阿米娅手中的文件夹和头顶的文件名"></figure>
+<div class="panel"><h3>先暂放，或送到另一台电脑</h3><p>文件名太长会用省略号缩短。显示「+1件」表示还有一个文件。每批最多 1,024 个普通文件，每个文件最大 <b>1 GB（1,000,000,000 字节）</b>。要发送文件夹，可先压缩成一个文件。</p></div>
+
+<div class="data">
+<div><b>没有其他设备</b><span>文件可以留在头顶。需要时按住文件名或她手里的文件夹，拖到目标文件夹或能接收文件的应用。</span></div>
+<div><b>只有一台设备</b><span>两端都更新到 2.0 预览版并启用局域网穿屏。轻点头顶的文件名，就会向唯一可选的设备发出请求。</span></div>
+<div><b>有多台设备</b><span>拖入后会弹出「选择接收设备」。核对头像、昵称和地址，点击接收人。如果列表里有人离线，仍须点选。</span></div>
+</div>
+<p class="note">想清空暂存，从文件名或手中拖起文件，移到任一显示器右上角出现的红色三角区松手。磁盘上的原文件会保留。</p>
+
+
+<footer><span>下一页　确认接收、取走与续传</span><span class="pg">06 / 07</span></footer></section>
+
+<section class="sheet" id="receive">
+<header><span>明日方舟桌宠　/　使用指南</span><span>接收与续传</span></header>
+
+<div class="title"><p class="eyebrow">文件投递</p><h2>从她手里接过文件</h2><p class="lead">对方点击发送后，你会看到发件人、文件名和大小。确认来源和内容后点「接收」，也可以点「拒绝」。</p></div>
+
+<figure class="plate"><img src="images/portal.webp" alt="发送方角色走入发光的竖门，接收方桌面同时打开传送门"><figcaption class="caption">整批文件到达并通过校验后，桌宠经竖向光门来到接收方桌面。</figcaption></figure>
+<div class="steps">
+
+<div class="step"><span class="index">01</span><div><b>看进度。</b><p>头顶圆环表示整批传输的进度。收发两端会先验证设备身份，再传送文件。接收端用 <span style="white-space:nowrap">SHA-256</span> 逐一核对内容。</p></div></div>
+
+<div class="step"><span class="index">02</span><div><b>拖到你要用的位置。</b><p>按住手里的文件夹或头顶文件名，拖到访达、资源管理器或支持接收文件的应用。交接成功，她就会收手。取消拖动后仍可再取。拿着文件时会暂停跳舞。</p></div></div>
+
+<div class="step"><span class="index">03</span><div><b>在下载目录找回文件。</b><p>已接收的文件保存在系统「下载」目录的「明日方舟桌宠」文件夹。接待名额已满时也能在那里找到。同名文件会编号，<code>.env</code> 等隐藏文件会保留开头的点。</p></div></div>
+</div>
+<div class="panel soft recovery"><h3>传到一半断线了？</h3><p>网络恢复后会尝试续传。如果停在等待状态，发送方可轻点头顶文件名重试。重启程序后，重新投递同一批未改动的文件，对方再次接收即可复用已传的部分。</p><p>若明确提示内容校验失败，这批未完成的数据会清理。请重新投递整批原文件。</p></div>
+
+
+<footer><span><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.1">预览版下载与更新 ↗</a></span><span class="pg">07 / 07</span></footer></section>
+</body></html>
