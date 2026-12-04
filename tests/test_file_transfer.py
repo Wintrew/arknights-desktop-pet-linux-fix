@@ -100,6 +100,25 @@ class FileTransferTest(unittest.TestCase):
         self.assertEqual(len(set(self.saved[0])), 2)
         self.assertFalse(self.errors)
 
+    def test_progress_is_rate_limited_across_file_boundaries(self):
+        inputs = []
+        for i in range(64):
+            path = self.folder / str(i)
+            path.write_bytes(b"x")
+            inputs.append(path)
+        updates = {}
+        for service in (self.tx, self.rx):
+            updates[service] = []
+            service.progress.connect(lambda key, done, total, events=updates[service]: events.append((done, total)))
+        began = time.monotonic()
+        key = self.send(inputs)
+        self.until(lambda: key in self.sent and self.saved)
+        elapsed = time.monotonic() - began
+        for events in updates.values():
+            self.assertEqual(events[0], (0, len(inputs)))
+            self.assertEqual(events[-1], (len(inputs), len(inputs)))
+            self.assertLessEqual(len(events), 2 + int(elapsed / .12))
+
     def test_size_limit_and_decline(self):
         p = self.folder / "limit"
         with p.open("wb") as f:

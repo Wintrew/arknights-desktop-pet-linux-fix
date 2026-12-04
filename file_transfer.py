@@ -196,6 +196,7 @@ class Job:
     discard_parts: bool = False
     commit_guard: threading.Lock = field(default_factory=threading.Lock)
     notified: bool = False
+    next_progress_at: float = 0.
 
 
 class FileTransfer(QObject):
@@ -665,13 +666,19 @@ class FileTransfer(QObject):
                 job.decision.set()
 
     def _publish_progress(self, job, done, total):
+        # One batch may start hundreds of tiny files between two GUI frames.
+        now = time.monotonic()
+        if now >= job.next_progress_at:
+            job.next_progress_at = now + .12
+            self._post_progress(job, done, total)
+
+    def _post_progress(self, job, done, total):
         self._post(lambda: self.progress.emit(job.key, done, total) if self._is_current(job) else None)
 
     def _upload(self, job, sock):
         _send(sock, {"type": "offer", "files": job.manifest})
         total = sum(f[1] for f in job.manifest)
         done = 0
-        last_update = 0.
         for index, (path, entry) in enumerate(zip(job.paths, job.manifest)):
             msg = _recv(sock, 1024)
             if index == 0 and msg == {"type": "received"}:
@@ -702,15 +709,12 @@ class FileTransfer(QObject):
                         raise Stopped()
                     sock.sendall(block)
                     offset += len(block)
-                    now = time.monotonic()
-                    if now-last_update > .12:
-                        self._publish_progress(job, done+offset, total)
-                        last_update = now
+                    self._publish_progress(job, done+offset, total)
             done += size
         if _recv(sock, 1024) != {"type": "received"}:
             raise InvalidOffer("缺少接收方的校验回执")
         job.committed = True
-        self._publish_progress(job, total, total)
+        self._post_progress(job, total, total)
 
     def _download(self, job, sock):
         offer = _recv(sock)
@@ -799,7 +803,6 @@ class FileTransfer(QObject):
     def _receive_parts(self, job, sock, stage):
         done = 0
         total = sum(n for _,n,_ in job.manifest)
-        last_update = 0.
         for index, (_, size, expected) in enumerate(job.manifest):
             if index < len(job.published):
                 # A previous publish may have committed these before another
@@ -826,11 +829,8 @@ class FileTransfer(QObject):
                         raise ConnectionError("连接中断，已保留接收进度")
                     dst.write(block)
                     offset += len(block)
-                    now = time.monotonic()
-                    if now-last_update > .12:
-                        self._publish_progress(job, done+offset, total)
-                        last_update = now
+                    self._publish_progress(job, done+offset, total)
             if _digest(part, job) != expected:
                 raise ChecksumMismatch("SHA-256 校验失败，请重新投递")
             done += size
-        self._publish_progress(job, done, total)
+        self._post_progress(job, done, total)

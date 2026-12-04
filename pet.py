@@ -295,6 +295,7 @@ class Amiya(QWidget):
         self.timer.start(16)
 
     def enter_screen(self, direction, phase=0., distance=None):
+        self.cancel_pointer_interaction()
         self.clear_window_highlight()
         self.clear_crossing()
         self.return_portal_x = None
@@ -315,11 +316,9 @@ class Amiya(QWidget):
             self.facing = direction
         self.mode = "walk"
         self.rest_progress = 0.
-        self.rest_press = None
         self.skip_hover = False
         self.angle = self.spin = self.weight = self.air = self.hands = self.hover_time = 0.
         self.leg_lag = self.leg_rate = self.leave_time = 0.
-        self.unsetCursor()
         self.rig.walk(True)
         self.rig.step(0, self.side, 0., 0.)
         if direction:
@@ -724,8 +723,12 @@ class Amiya(QWidget):
             painter.drawText(rect, Qt.AlignCenter | Qt.TextSingleLine, name)
 
     def mouseMoveEvent(self, event):
+        if self.portal or self.mode in ("cross", "exit", "enter"):
+            return
         if self.file_press is not None:
-            if (event.globalPosition()-self.file_press).manhattanLength() >= QApplication.startDragDistance():
+            if not (event.buttons() & Qt.LeftButton):
+                self.file_press = None
+            elif (event.globalPosition()-self.file_press).manhattanLength() >= QApplication.startDragDistance():
                 self.file_press = None
                 self.desktop.files.take_from_hand(self)
             return
@@ -742,12 +745,14 @@ class Amiya(QWidget):
         return hit.contains(position)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and not self.portal and self.rig.carrying and self.desktop:
+        if event.button() != Qt.LeftButton or self.portal or self.mode in ("cross", "exit", "enter"):
+            return
+        if self.rig.carrying and self.desktop:
             if self.over_packet(event.position()):
                 self.file_press = event.globalPosition()
                 event.accept()
                 return
-        if event.button() != Qt.LeftButton or self.descent or self.portal or self.mode in ("flip", "cross", "exit", "enter"):
+        if self.descent or self.mode == "flip":
             return
         if self.effects.click(self, event.position()):
             event.accept()
@@ -781,6 +786,13 @@ class Amiya(QWidget):
         self.startle = .48
         self.setCursor(Qt.ClosedHandCursor)
         self.grabMouse()
+
+    def cancel_pointer_interaction(self):
+        self.grab_start = self.rest_press = self.file_press = None
+        self.file_drag_over = False
+        if self.mouseGrabber() is self:
+            self.releaseMouse()
+        self.unsetCursor()
 
     def is_rest_drag(self, position):
         return (position-self.rest_press).manhattanLength() >= QApplication.startDragDistance()
@@ -1680,14 +1692,12 @@ class Amiya(QWidget):
         self.start_portal(direction, door, True, phase)
 
     def start_portal(self, direction, door, entering, phase=None):
-        if self.mode == "held":
-            self.releaseMouse()
+        self.cancel_pointer_interaction()
         self.clear_crossing()
         self.clear_window_highlight()
         self.leave_bench()
         self.detach_window()
         self.descent = None
-        self.rest_press = None
         self.rest_progress = 0.
         self.waiting_for_duet = False
         self.weight = self.angle = self.spin = self.air = self.hands = self.hover_time = 0.
@@ -1705,7 +1715,6 @@ class Amiya(QWidget):
         self.portal_floor_delta = self.root.y()-(area.bottom()-6+self.ground_offset())
         self.last_time = time.monotonic()
         self.timer.start(16)
-        self.unsetCursor()
         self.redraw()
         self.show()
 
@@ -1739,6 +1748,7 @@ class Amiya(QWidget):
             self.walkedOut.emit()
 
     def start_exit(self, direction):
+        self.cancel_pointer_interaction()
         self.clear_window_highlight()
         self.clear_crossing()
         self.detach_window()

@@ -469,7 +469,10 @@ class FileCourier(QObject):
         item = self.jobs.get(job)
         if item and item.state in ("sending", "receiving"):
             item.fraction = done/total if total else 0.
-            self.refresh(item)
+            # Only the ring changes while bytes arrive. Rebuilding the shelf
+            # here reconstructs every path in a multi-file batch on the GUI thread.
+            item.shelf.progress = min(.99, max(0., item.fraction))
+            item.shelf.update()
 
     def failed(self, job, reason, retryable):
         item = self.jobs.get(job)

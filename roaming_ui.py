@@ -106,9 +106,6 @@ class RoamingDesktop:
             return
         self.net.recall()  # Cancel any pending departure before repositioning.
         self.drop_duet(self.home)
-        if self.home.mode == "held":
-            self.home.releaseMouse()
-        self.home.portal = None
         self.home.enter_screen(0)
         self.home.raise_()
         if QApplication.platformName() == "cocoa":
@@ -251,14 +248,21 @@ class RoamingDesktop:
         if away:
             self.drop_duet(self.home)
             self.home.stop_music()
+            offer = self.net.active.offer
+            delivery = offer.get("delivery")
+            if delivery:
+                self.outbound_delivery = delivery
             if self.home.isVisible() and self.home.mode != "exit":
-                direction = self.net.active.offer["direction"]
-                self.net.active.offer.update(self.walk_pose(self.home, direction))
-                if delivery := self.net.active.offer.get("delivery"):
-                    self.outbound_delivery = delivery
+                direction = offer["direction"]
+                offer.update(self.walk_pose(self.home, direction))
+                if delivery:
                     self.home.start_portal_exit(direction)
                 else:
                     self.home.start_exit(direction)
+            elif delivery and self.home.isHidden():
+                # A suspended window perch has no visible departure animation.
+                self.home.timer.stop()
+                self.courier_exited()
             self.tray.setToolTip("明日方舟桌宠 · 正在串门，右键可召回")
         else:
             self.courier_exited()
@@ -282,10 +286,11 @@ class RoamingDesktop:
 
     def return_courier(self, guest, link):
         direction = guest.portal_direction()
-        link.send("courier-return", delivery=link.offer["delivery"], direction=direction, phase=guest.rig.walk_phase())
-        link.sock.flush()
+        phase = guest.rig.walk_phase()
         guest.walkedOut.connect(lambda: link.sock.disconnectFromHost() if not link.closed else None)
         guest.start_portal_exit(direction)
+        # Socket errors can synchronously end the visit and dispose the guest.
+        link.send("courier-return", delivery=link.offer["delivery"], direction=direction, phase=phase)
 
     def arrive(self, link, data):
         try:
@@ -344,27 +349,29 @@ class RoamingDesktop:
                 def finished():
                     self.leaving.discard(guest)
                     self.net.departing.discard(link)
-                    self.dispose_guest(guest)
+                    self.dispose_pet(guest)
                 guest.walkedOut.connect(finished)
                 if portal_exit:
                     guest.start_portal_exit()
                 else:
                     guest.start_exit(guest.facing)
             else:
-                self.dispose_guest(guest)
+                self.dispose_pet(guest)
 
     @staticmethod
-    def dispose_guest(guest):
-        guest.clear_crossing()
-        guest.leave_bench()
-        guest.timer.stop()
-        if guest.mode == "held":
-            guest.releaseMouse()
-        for menu in guest.findChildren(QMenu):
+    def dispose_pet(pet):
+        pet.timer.stop()
+        pet.setEnabled(False)
+        pet.cancel_pointer_interaction()
+        pet.clear_crossing()
+        pet.leave_bench()
+        for menu in pet.findChildren(QMenu):
             menu.close()
-        guest.hide()
-        guest.rig.close()
-        guest.deleteLater()
+        pet.hide()
+        # Native input and menu callbacks may still be unwinding on this widget.
+        rig = pet.rig
+        pet.destroyed.connect(lambda: rig.close())
+        pet.deleteLater()
 
     def close(self):
         if self.tray_watch:
@@ -375,10 +382,8 @@ class RoamingDesktop:
         self.files.close()
         self.net.stop()
         for guest in self.leaving:
-            self.dispose_guest(guest)
+            self.dispose_pet(guest)
         self.leaving.clear()
         self.net.departing.clear()
-        self.home.clear_crossing()
         self.tray.hide()
-        self.home.timer.stop()
-        self.home.rig.close()
+        self.dispose_pet(self.home)

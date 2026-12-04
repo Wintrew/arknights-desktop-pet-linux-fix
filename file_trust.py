@@ -39,14 +39,19 @@ class TrustedDevices:
     def grant(self, peer, name):
         if not node_id(self.local_identity()) or not node_id(peer):
             raise ValueError("无效的设备身份")
-        self.settings.setValue(f"{self.group}/{peer}", json.dumps([name, time()], ensure_ascii=False))
+        self._record_activity(peer, name)
         self.settings.sync()
+
+    def _record_activity(self, peer, name):
+        self.settings.setValue(f"{self.group}/{peer}", json.dumps([name, time()], ensure_ascii=False))
 
     def completed(self, peer):
         # A completed transfer can only renew an unexpired, unrevoked grant.
         current = self.get(peer)
         if current:
-            self.grant(peer, current[0])
+            # Let QSettings persist this timestamp on its normal schedule. An
+            # explicit sync on Windows flushes the registry hive on the GUI thread.
+            self._record_activity(peer, current[0])
 
     def revoke(self, peer):
         self.settings.remove(f"{self.group}/{peer}")
