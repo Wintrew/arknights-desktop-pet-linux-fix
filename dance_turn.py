@@ -14,14 +14,9 @@ class DanceTurn:
         self.rear_move = self.rear_view = None
         self.height = None
 
-    def composite(self, frame, phase, origin, feet, pixel_scale, rear_motion=None):
-        front = frame.copy()
+    def composite(self, rig, phase, origin, feet, pixel_scale, rear_motion=None):
+        frame = rig.frame
         sole_y = origin.y() - feet[2]*pixel_scale
-        if self.height is None:
-            mask = front.createAlphaMask(Qt.ThresholdDither)
-            bits = bytes(mask.constBits())
-            top = (len(bits)-len(bits.lstrip(b'\0'))) // mask.bytesPerLine()
-            self.height = max(1, round(sole_y-top))
         if rear_motion:
             move, loop_phase = rear_motion
             if self.rear_move != move:
@@ -47,15 +42,26 @@ class DanceTurn:
             transform.scale(width, 1.)
             transform.translate(-point.x(), -point.y())
             return transform
+        rear_weight = max(0., min(1., .5-cosine/.46)) if rear else 0.
+        rear_weight *= rear_weight*(3.-2.*rear_weight)
+        # Keep the pose running while omitting the front raster once the back fills the view.
+        if rear_weight < 1. or self.height is None or rig.costume:
+            rig.draw_front()
+        if self.height is None:
+            mask = frame.createAlphaMask(Qt.ThresholdDither)
+            bits = bytes(mask.constBits())
+            top = (len(bits)-len(bits.lstrip(b'\0'))) // mask.bytesPerLine()
+            self.height = max(1, round(sole_y-top))
+        if rear_weight < 1.:
+            region = rig.paint_region
+            front = frame.copy(region)
         frame.fill(Qt.transparent)
         painter = QPainter(frame)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.setTransform(projection(origin+pivot*pixel_scale))
-        rear_weight = max(0., min(1., .5-cosine/.46)) if rear else 0.
-        rear_weight *= rear_weight*(3.-2.*rear_weight)
         if rear_weight < 1.:
             painter.setOpacity(1.-rear_weight)
-            painter.drawImage(0, 0, front)
+            painter.drawImage(region.topLeft(), front)
         if rear_weight > 0.:
             if rear_weight < 1.:
                 # Cross-dissolve premultiplied edges without losing opacity

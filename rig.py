@@ -84,6 +84,7 @@ def load_library():
         ("model_grip", None, [ptr, i, i, ct.POINTER(f)]),
         ("model_carry", None, [ptr, i, f]),
         ("model_draw", None, [ptr, ptr, i, ptr, i, i, f, f, f]),
+        ("model_draw_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f]),
     ]:
         fn = getattr(api, name)
         fn.restype, fn.argtypes = result, args
@@ -156,18 +157,18 @@ class Rig:
         self.set_render_density(1.)
 
     def set_render_density(self, device_ratio):
-        # Keep at least two samples per logical pixel even on low-DPI screens.
-        pixels = round(self.size * max(DENSITY, device_ratio) / DENSITY)
+        # Keep the source denser than the physical display. At a 1:1 ratio
+        # Qt snaps the image to a whole pixel instead of filtering subpixel motion.
+        density = max(DENSITY, device_ratio * (1.5 if self.costume is None else 1.))
+        pixels = round(self.size * density / DENSITY)
         if self.frame.width() == pixels and getattr(self, "device_ratio", None) == device_ratio:
             return False
         self.device_ratio = device_ratio
         self.frame = QImage(pixels, pixels, QImage.Format_RGBA8888_Premultiplied)
         if self.turn_view:
             self.turn_view.height = None
-        # Retina previously sampled each projected triangle at one point per
-        # physical pixel. Thin polygon edges flickered while the pose moved.
-        self.supersample = device_ratio >= 1.5 and self.costume is None
-        self.samples = QImage()
+        self.paint_region = self.frame.rect()
+        self.pose_bounds = (ct.c_float * 4)()
         return True
 
     def set_scale(self, factor):
@@ -230,53 +231,60 @@ class Rig:
     def set_walk_phase(self, phase):
         self.api.model_set_walk_phase(self.handle, phase)
 
+    def paint(self, painter):
+        # Keep the skeleton origin fixed while skipping the transparent atlas margins.
+        unit = self.size / (DENSITY * self.frame.width())
+        rect = self.paint_region
+        target = QRectF(rect.x()*unit-self.base.x()/DENSITY, rect.y()*unit-self.base.y()/DENSITY,
+                        rect.width()*unit, rect.height()*unit)
+        painter.drawImage(target, self.frame, QRectF(rect))
+        return target
+
+    def front_region(self, multiplier):
+        self.api.model_pose_bounds(self.handle, self.pose_bounds)
+        left, top, right, bottom = self.pose_bounds
+        scale = self.scale*multiplier
+        ox, oy = self.base.x()*multiplier, self.base.y()*multiplier
+        rect = QRectF(ox+left*scale, oy-top*scale, (right-left)*scale, (top-bottom)*scale)
+        return rect.toAlignedRect().adjusted(-2, -2, 2, 2).intersected(self.frame.rect())
+
     def draw(self):
+        self.turn_projection = None
+        if self.turn_phase is None and self.rear_pose is None:
+            self.draw_front()
+            return
+        if self.turn_view is None:
+            from dance_turn import DanceTurn
+            self.turn_view = DanceTurn(self.name)
+        multiplier = self.frame.width() / self.size
+        self.turn_projection = self.turn_view.composite(
+            self, self.rear_pose[2] if self.rear_pose else self.turn_phase, self.base*multiplier,
+            self.support(), DENSITY*multiplier, self.rear_pose[:2] if self.rear_pose else None)
+        self.paint_region = self.frame.rect()
+
+    def draw_front(self):
         pixels = self.frame.width()
         multiplier = pixels / self.size
         if self.costume:
             self.costume.draw(self, multiplier)
+            self.paint_region = self.frame.rect()
         else:
-            x = y = 0
-            sampling = multiplier
-            surface = self.frame
-            if self.supersample:
-                bounds = (ct.c_float * 4)()
-                self.api.model_pose_bounds(self.handle, bounds)
-                left, top, right, bottom = bounds
-                ox, oy = self.base.x()*multiplier, self.base.y()*multiplier
-                scale = self.scale*multiplier
-                x = max(0, min(pixels-1, math.floor(ox+left*scale)))
-                y = max(0, min(pixels-1, math.floor(oy-top*scale)))
-                # Keep the 3:2 sample lattice stationary as the tile follows a limb.
-                x -= x % 2
-                y -= y % 2
-                width = min(pixels, math.ceil(ox+right*scale))-x
-                height = min(pixels, math.ceil(oy-bottom*scale))-y
-                # Reuse a tile until the pose needs a different block size.
-                side = max(32, math.ceil(max(width, height)/32)*32)
-                sample_side = side*3//2
-                if self.samples.width() != sample_side:
-                    self.samples = QImage(sample_side, sample_side, self.frame.format())
-                surface = self.samples
-                sampling *= 1.5
-            address = ct.addressof(ct.c_ubyte.from_buffer(surface.bits()))
-            self.api.model_draw(self.handle, address, surface.width(), self.texture, self.width, self.height,
-                                self.scale*sampling, (self.base.x()-x/multiplier)*sampling,
-                                (self.base.y()-y/multiplier)*sampling)
-            if self.supersample:
-                resolved = surface.scaled(side, side, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-                self.frame.fill(Qt.transparent)
-                painter = QPainter(self.frame)
-                painter.drawImage(x, y, resolved)
-                painter.end()
-        self.turn_projection = None
-        if self.turn_phase is not None or self.rear_pose is not None:
-            if self.turn_view is None:
-                from dance_turn import DanceTurn
-                self.turn_view = DanceTurn(self.name)
-            self.turn_projection = self.turn_view.composite(
-                self.frame, self.rear_pose[2] if self.rear_pose else self.turn_phase, self.base*multiplier,
-                self.support(), DENSITY*multiplier, self.rear_pose[:2] if self.rear_pose else None)
+            # Clear the old footprint too, so that moving or switching poses
+            # cannot leave stray pixels for hit tests or a later turn.
+            painter = QPainter(self.frame)
+            painter.setCompositionMode(QPainter.CompositionMode_Source)
+            painter.fillRect(self.paint_region, Qt.transparent)
+            painter.end()
+            self.paint_region = rect = self.front_region(multiplier)
+            if rect.isEmpty():
+                return
+            x, y = rect.x(), rect.y()
+            stride = self.frame.bytesPerLine()
+            address = ct.addressof(ct.c_ubyte.from_buffer(self.frame.bits())) + y*stride + x*4
+            self.api.model_draw_tile(self.handle, address, rect.width(), rect.height(), stride//4,
+                                     self.texture, self.width, self.height, self.scale*multiplier,
+                                     self.base.x()*multiplier-x, self.base.y()*multiplier-y)
+
 
     def flip_center(self):
         xy = (ct.c_float * 2)()

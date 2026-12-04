@@ -1529,6 +1529,19 @@ static inline uint32_t texel(const unsigned char *p) {
     return rgba;
 }
 
+// Round each premultiplied destination channel times (255 - source alpha)
+// to the nearest byte. The two products and their rounding offsets fit
+// independently in the 16-bit lanes, even for a fully opaque destination.
+static inline uint32_t source_over(uint32_t src, uint32_t dst) {
+    const uint32_t mask = 0x00ff00ffu, half = 0x00800080u;
+    unsigned inverse = 255 - (src >> 24);
+    uint32_t rb = (dst & mask)*inverse + half;
+    uint32_t ga = ((dst >> 8) & mask)*inverse + half;
+    rb = ((rb + ((rb >> 8) & mask)) >> 8) & mask;
+    ga = (ga + ((ga >> 8) & mask)) & (mask << 8);
+    return src + (rb | ga);
+}
+
 // The supplied atlases already contain premultiplied color. A few
 // compressed edge texels exceed their alpha; repair only those channels.
 void model_prepare_atlas(unsigned char *rgba, int pixels) {
@@ -1547,7 +1560,7 @@ static inline uint32_t border_texel(const unsigned char *texture, int stride, At
 }
 
 static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity,
-                      unsigned char *dst, int size, const unsigned char *tex, int tw, int th,
+                      unsigned char *dst, int width, int height, int stride, const unsigned char *tex, int tw, int th,
                       float scale, float ox, float oy) {
     const float *uv; const unsigned short *tri; int count;
     float *v = m->vertices;
@@ -1591,61 +1604,84 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
         if (mouthRadius > .01f) curl = mouthRadius*.33f*m->danceSmile;
     }
     float alpha = slot->color.a * opacity;
+    float red = alpha*slot->color.r, green = alpha*slot->color.g, blue = alpha*slot->color.b;
     int untinted = alpha == 1.f && slot->color.r == 1.f && slot->color.g == 1.f && slot->color.b == 1.f;
     for (int j=0;j<count;j+=3) {
         int a=2*tri[j],b=2*tri[j+1],c=2*tri[j+2];
         float x=v[a], y=v[a+1], bx=v[b]-x, by=v[b+1]-y, cx=v[c]-x, cy=v[c+1]-y;
         float det=bx*cy-by*cx;
         if (fabsf(det)<1e-5f) continue;
-        int left=fmaxf(0,floorf(fminf(x,fminf(v[b],v[c]))));
-        int top=fmaxf(0,floorf(fminf(y,fminf(v[b+1],v[c+1]))));
-        int right=fminf(size,ceilf(fmaxf(x,fmaxf(v[b],v[c]))));
-        int bottom=fminf(size,ceilf(fmaxf(y,fmaxf(v[b+1],v[c+1]))));
+        // Walk both sides from top to bottom. Adjacent triangles then
+        // evaluate a shared edge from the same endpoint, with the same slope.
+        int low=a, mid=b, high=c;
+        if (v[low+1] > v[mid+1]) { int t=low; low=mid; mid=t; }
+        if (v[mid+1] > v[high+1]) { int t=mid; mid=high; high=t; }
+        if (v[low+1] > v[mid+1]) { int t=low; low=mid; mid=t; }
+        float yLow=v[low+1], yMid=v[mid+1], yHigh=v[high+1];
+        int top=fmaxf(0,ceilf(yLow-.5f)), bottom=fminf(height,ceilf(yHigh-.5f));
+        if (top >= bottom) continue;
+        float longSlope = (v[high]-v[low])/(yHigh-yLow);
+        float upperSlope = yMid>yLow ? (v[mid]-v[low])/(yMid-yLow) : 0.f;
+        float lowerSlope = yHigh>yMid ? (v[high]-v[mid])/(yHigh-yMid) : 0.f;
         float invDet = 1.f / det;
         float duB = tw*(uv[b]-uv[a]), duC = tw*(uv[c]-uv[a]);
         float dvB = th*(uv[b+1]-uv[a+1]), dvC = th*(uv[c+1]-uv[a+1]);
         float du = (cy*duB - by*duC)*invDet, dv = (cy*dvB - by*dvC)*invDet;
         float duY = (bx*duC - cx*duB)*invDet, dvY = (bx*dvC - cx*dvB)*invDet;
+        // Step in texels with 24 fractional bits, rounding to the filter's
+        // eight bits at sample time. Bound both origin and travel so even
+        // off-atlas coordinates fit in a signed int after the shift.
+        const float precision = (float)(1 << 24), limit = (float)(1 << 29);
+        float maxStep = limit/width;
+        int affine = curl <= 0.f && fabsf(du) < maxStep && fabsf(dv) < maxStep;
+        int64_t stepU = affine ? (int64_t)(du*precision) : 0;
+        int64_t stepV = affine ? (int64_t)(dv*precision) : 0;
         for (int iy=top; iy<bottom; iy++) {
-            // Only visit pixels between the two edges that cross this row.
-            float row = iy+.5f, lo = (float)right, hi = (float)left;
-            int edges[4] = {a,b,c,a};
-            for (int e=0; e<3; e++) {
-                int j0=edges[e], j1=edges[e+1];
-                float y0=v[j0+1], y1=v[j1+1];
-                // Traverse shared edges in the same direction. Top/left
-                // are inclusive, bottom/right exclusive, including on seams.
-                if (y1 < y0) { int tmp=j0; j0=j1; j1=tmp; y0=v[j0+1]; y1=v[j1+1]; }
-                if (row < y0 || row >= y1) continue;
-                float cross = v[j0] + (row-y0)*(v[j1]-v[j0])/(y1-y0);
-                lo=fminf(lo,cross); hi=fmaxf(hi,cross);
-            }
-            int first = fmaxf(left, ceilf(lo-.5f)), last = fminf(right-1, ceilf(hi-.5f)-1);
+            float row = iy+.5f;
+            float longX = v[low] + (row-yLow)*longSlope;
+            float shortX = row<yMid ? v[low]+(row-yLow)*upperSlope : v[mid]+(row-yMid)*lowerSlope;
+            int first = fmaxf(0, ceilf(fminf(longX,shortX)-.5f));
+            int end = fminf(width, ceilf(fmaxf(longX,shortX)-.5f));
+            if (first >= end) continue;
             float rowU = tw*uv[a] - .5f + (row-y)*duY;
             float rowV = th*uv[a+1] - .5f + (row-y)*dvY;
-            for (int ix=first; ix<=last; ix++) {
-                float dx = ix+.5f-x;
-                float u = rowU + dx*du, t = rowV + dx*dv;
-                if (curl > 0.f) {
-                    float across = ((ix+.5f)*eyes->upY + row*eyes->upX - mouthCenter)/mouthRadius;
-                    float shift = curl*(across*across-.28f);
-                    u += shift*(duY*eyes->upY-du*eyes->upX);
-                    t += shift*(dvY*eyes->upY-dv*eyes->upX);
+            float dx=first+.5f-x;
+            float startU = rowU+dx*du, startV = rowV+dx*dv;
+            int linear = affine && fabsf(startU) < limit && fabsf(startV) < limit;
+            int64_t scanU = linear ? (int64_t)(startU*precision) + (1 << 15) : 0;
+            int64_t scanV = linear ? (int64_t)(startV*precision) + (1 << 15) : 0;
+            for (int ix=first; ix<end; ix++, scanU+=stepU, scanV+=stepV) {
+                int64_t u=scanU, t=scanV;
+                if (!linear) {
+                    // Curved mouths and very thin triangles use the original
+                    // projection. Clip before narrowing extreme coordinates.
+                    float dx = ix+.5f-x;
+                    float sampleU = rowU+dx*du, sampleV = rowV+dx*dv;
+                    if (curl > 0.f) {
+                        float across = ((ix+.5f)*eyes->upY + row*eyes->upX - mouthCenter)/mouthRadius;
+                        float shift = curl*(across*across-.28f);
+                        sampleU += shift*(duY*eyes->upY-du*eyes->upX);
+                        sampleV += shift*(dvY*eyes->upY-dv*eyes->upX);
+                    }
+                    if (!(sampleU > tile.left-1 && sampleU < tile.right &&
+                          sampleV > tile.top-1 && sampleV < tile.bottom)) continue;
+                    u = (int64_t)(sampleU*precision) + (1 << 15);
+                    t = (int64_t)(sampleV*precision) + (1 << 15);
                 }
-                if (u <= tile.left-1 || t <= tile.top-1 || u >= tile.right || t >= tile.bottom) continue;
-                int u0=(int)floorf(u), t0=(int)floorf(t);
+                int u0=(int)(u >> 24), t0=(int)(t >> 24);
                 uint32_t tl, tr, bl, br;
                 if (u0 >= tile.left && t0 >= tile.top && u0+1 < tile.right && t0+1 < tile.bottom) {
                     const unsigned char *p = tex + 4*(t0*tw+u0);
                     tl=texel(p); tr=texel(p+4); bl=texel(p+4*tw); br=texel(p+4*tw+4);
                 } else {
+                    if (u0+1 < tile.left || t0+1 < tile.top || u0 >= tile.right || t0 >= tile.bottom) continue;
                     // Spine mesh UVs can extend into a trimmed transparent
                     // margin. Filter it as transparent black on all four taps.
                     tl=border_texel(tex,tw,tile,u0,t0); tr=border_texel(tex,tw,tile,u0+1,t0);
                     bl=border_texel(tex,tw,tile,u0,t0+1); br=border_texel(tex,tw,tile,u0+1,t0+1);
                 }
                 if (!(tl | tr | bl | br)) continue;
-                unsigned fu=(unsigned)((u-u0)*256.f+.5f), ft=(unsigned)((t-t0)*256.f+.5f);
+                unsigned fu=(u >> 16) & 255, ft=(t >> 16) & 255;
                 uint32_t color = lerp_rgba(lerp_rgba(tl,tr,fu), lerp_rgba(bl,br,fu), ft);
                 if (slot == m->halo && m->haloMode) {
                     unsigned a = color >> 24;
@@ -1657,26 +1693,27 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
                     }
                     color = rgb | (a << 24);
                 }
-                unsigned char *q = dst + 4*(iy*size+ix);
+                unsigned char *q = dst + 4*(iy*stride+ix);
                 unsigned ca = color >> 24;
-                if (untinted && ca == 255) {
-                    memcpy(q, &color, sizeof(color));
-                    continue;
+                if (!untinted) {
+                    unsigned r = (unsigned)((color & 255)*red + .5f);
+                    unsigned g = (unsigned)(((color >> 8) & 255)*green + .5f);
+                    unsigned b = (unsigned)(((color >> 16) & 255)*blue + .5f);
+                    ca = (unsigned)(ca*alpha + .5f);
+                    color = r | (g << 8) | (b << 16) | (ca << 24);
                 }
-                float inv = 1.f-ca*alpha/255.f;
-                q[0]=fminf(255,(color & 255)*alpha*slot->color.r+q[0]*inv);
-                q[1]=fminf(255,((color>>8) & 255)*alpha*slot->color.g+q[1]*inv);
-                q[2]=fminf(255,((color>>16) & 255)*alpha*slot->color.b+q[2]*inv);
-                q[3]=ca*alpha+q[3]*inv;
+                if (!ca) continue;
+                if (ca < 255) color = source_over(color, texel(q));
+                memcpy(q, &color, sizeof(color));
             }
         }
     }
 }
 
 // Composite atlas triangles directly into Qt's premultiplied RGBA framebuffer.
-void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex,
+void model_draw_tile(Model *m, unsigned char *dst, int width, int height, int stride, const unsigned char *tex,
                 int tw, int th, float scale, float ox, float oy) {
-    memset(dst,0,(size_t)size*size*4);
+    // The caller clears the previous pose and supplies a transparent tile.
     int slots = m->s->slotsCount;
     // The base rig draws the face over the hands. Bring the raised glove and
     // sleeve forward gradually so the contact stays visible as the arm lifts.
@@ -1734,7 +1771,7 @@ void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex
                                                           : lifted_slot(m, slot, m->liftedSide));
                     float opacity = pass ? (raised ? front : 0.f) : (raised && front >= 1.f ? 0.f : 1.f);
                     if (opacity > 0.f)
-                        draw_slot(m, slot, &eyes, opacity, dst, size, tex, tw, th, scale, ox, oy);
+                        draw_slot(m, slot, &eyes, opacity, dst, width, height, stride, tex, tw, th, scale, ox, oy);
                 }
             }
             // An invisible or empty end slot still terminates the clipping interval.
@@ -1742,6 +1779,12 @@ void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex
         }
         spSkeletonClipping_clipEnd2(m->clipper);
     }
+}
+
+void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex,
+                int tw, int th, float scale, float ox, float oy) {
+    memset(dst, 0, (size_t)size*size*4);
+    model_draw_tile(m, dst, size, size, size, tex, tw, th, scale, ox, oy);
 }
 
 // World-space animation landmarks for an independently illustrated paper doll.

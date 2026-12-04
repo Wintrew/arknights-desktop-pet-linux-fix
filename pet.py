@@ -11,7 +11,7 @@ from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPaint
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
 import autostart
-from operator_effects import OperatorEffects
+from operator_effects import OperatorEffects, TALULAH
 from displays import display_neighbor
 from file_portal import FilePortal
 from file_hand import draw_packet, packet_rect
@@ -446,13 +446,64 @@ class Amiya(QWidget):
         self.root = anchor - self.held_offset()
 
     @staticmethod
-    def clear_frame(widget):
+    def begin_frame(widget):
         ratio = widget.devicePixelRatioF()
         physical_size = widget.size() * ratio
         if widget.frame.size() != physical_size or widget.frame.devicePixelRatio() != ratio:
             widget.frame = QImage(physical_size, QImage.Format_ARGB32_Premultiplied)
             widget.frame.setDevicePixelRatio(ratio)
-        widget.frame.fill(Qt.transparent)
+            widget._painted_bounds = widget.rect()
+        clear_all = widget._painted_bounds == widget.rect()
+        if clear_all:
+            widget.frame.fill(Qt.transparent)
+        painter = QPainter(widget.frame)
+        if not clear_all:
+            painter.setCompositionMode(QPainter.CompositionMode_Source)
+            painter.fillRect(widget._painted_bounds, Qt.transparent)
+            painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        return painter
+
+    def logical_hit_image(self):
+        if self.frame.size() == self.size():
+            return self.frame
+        if self._logical_hit_image is None:
+            self._logical_hit_image = self.frame.scaled(self.size(), Qt.IgnoreAspectRatio, Qt.FastTransformation)
+        return self._logical_hit_image
+
+    def measure_body_region(self):
+        if self._body_bounds.isEmpty():
+            return QRegion()
+        image = self.logical_hit_image()
+        if self._body_bounds != self.rect():
+            image = image.copy(self._body_bounds)
+        mask = image.createAlphaMask(Qt.ThresholdDither)
+        mask.setDevicePixelRatio(1.)
+        return QRegion(QBitmap.fromImage(mask)).translated(self._body_bounds.topLeft())
+
+    @property
+    def body_region(self):
+        if self._body_region is None:
+            self._body_region = self.measure_body_region()
+        return self._body_region
+
+    @property
+    def input_region(self):
+        if self._input_extras is None:
+            return QRegion()
+        return self.body_region | self._input_extras
+
+    def input_contains(self, point):
+        if self._input_extras is None:
+            return False
+        if self._input_extras.contains(point):
+            return True
+        if not self._body_bounds.contains(point):
+            return False
+        if self._body_region is not None:
+            return self._body_region.contains(point)
+        # Qt.ThresholdDither includes alpha values from 128 through 255.
+        return self.logical_hit_image().pixel(point) >> 24 >= 128
 
     def redraw(self, refresh_hover_area=False):
         if self.mode in ("cross", "enter", "exit"):
@@ -475,36 +526,34 @@ class Amiya(QWidget):
         self.move(corner)
         self.origin = self.root - QPointF(corner)
         ratio = self.devicePixelRatioF()
-        self.clear_frame(self)
         if self.rig.set_render_density(ratio):
             self.rig.draw()
-        painter = QPainter(self.frame)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter = self.begin_frame(self)
+        previous_bounds = self._painted_bounds
         if self.bench and next(iter(self.bench.occupants.values())) is self:
             opacity = max(p.rest_progress for p in self.bench.occupants.values())
             painter.setOpacity(smooth(min(1., opacity*2.5)))
             painter.drawImage(self.bench_rect.translated(-QPointF(corner)), bench_image())
             painter.setOpacity(1.)
+        body_bounds = self.rect()
         if self.portal:
             painter.save()
             painter.setClipRect(self.portal.clip(self))
             self.paint_front(painter)
             painter.restore()
         elif self.descent is None:
-            self.paint_front(painter)
+            front = self.paint_front(painter)
+            if not self.bench:
+                body_bounds = front
         else:
             self.descent.paint(painter, self, corner)
         painter.end()
-        # Classify hover and grip areas in logical coordinates.
-        if ratio != 1.:
-            hit_image = self.frame.scaled(self.size(), Qt.IgnoreAspectRatio, Qt.FastTransformation)
-        else:
-            hit_image = self.frame
-        mask = hit_image.createAlphaMask(Qt.ThresholdDither)
-        mask.setDevicePixelRatio(1.)
-        # Grip radii choose a nearby joint inside the sprite. Painting those
-        # radii into blank pixels would also intercept other applications.
-        self.body_region = QRegion(QBitmap.fromImage(mask))
+        self._body_bounds = body_bounds
+        self._logical_hit_image = None
+        # Freeze the body before the badge, portal or skill icon paints into
+        # the frame. Ordinary cursor checks can sample the image directly.
+        has_overlay = self.owner or self.portal or self.rig.name == TALULAH
+        self._body_region = self.measure_body_region() if has_overlay else None
         if refresh_hover_area and self.mode == "hover":
             self.hover_area = self.body_region
         self.effects.layout(self)
@@ -520,28 +569,33 @@ class Amiya(QWidget):
                 anchor = round(area.bottom()-6-self.rig.standing_height)
             top = max(1, area.top()+1, anchor-25)
             self.name_rect = QRect(round(cx-width/2), top, width, 22)
-        self.input_region = self.body_region | QRegion(self.name_rect) | QRegion(self.effects.target.toAlignedRect()) | media_region
+        self._input_extras = None if self.portal else (
+            QRegion(self.name_rect) | QRegion(self.effects.target.toAlignedRect()) | media_region)
         if self.owner or self.portal:
             painter = QPainter(self.frame)
             self.paint_overlays(painter)
             painter.end()
-        if self.portal:
-            self.input_region = QRegion()
+        self._painted_bounds = self.rect() if self.owner or self.portal else body_bounds
+        self._painted_bounds = self._painted_bounds.united(self.effects.target.toAlignedRect()).intersected(self.rect())
         # Windows layered windows already pass through zero-alpha pixels.
         # Cocoa and X11 need an explicit shape for native pointer routing.
         if self.native_shape:
             set_visible_shape(self, visible_region(self.frame, self.size()) | media_region)
-        self.update()
+            self.update()
+        else:
+            self.update(previous_bounds.united(self._painted_bounds))
 
     def paint_front(self, painter):
         painter.save()
         painter.translate(self.origin)
         painter.setTransform(self.basis(), True)
-        painter.drawImage(QRectF(-self.rig.base.x()/DENSITY, -self.rig.base.y()/DENSITY,
-                                 self.rig.size/DENSITY, self.rig.size/DENSITY), self.rig.frame)
+        sprite = self.rig.paint(painter)
+        bounds = painter.worldTransform().mapRect(sprite).toAlignedRect().adjusted(-1, -1, 1, 1)
         if self.rig.carrying:
             draw_packet(painter, self)
+            bounds = self.rect()
         painter.restore()
+        return bounds.intersected(self.rect())
 
     def carry_files(self, carrying):
         if self.rig.carrying == carrying:
@@ -567,12 +621,12 @@ class Amiya(QWidget):
 
     def dragEnterEvent(self, event):
         if self.desktop and not self.portal and self.dropped_paths(event.mimeData()):
-            self.file_drag_over = self.input_region.contains(event.position().toPoint())
+            self.file_drag_over = self.input_contains(event.position().toPoint())
             event.setDropAction(Qt.CopyAction)
             event.accept()
 
     def dragMoveEvent(self, event):
-        self.file_drag_over = not self.portal and self.input_region.contains(event.position().toPoint())
+        self.file_drag_over = not self.portal and self.input_contains(event.position().toPoint())
         if self.file_drag_over and self.desktop and self.dropped_paths(event.mimeData()):
             event.setDropAction(Qt.CopyAction)
             event.accept()
@@ -586,7 +640,7 @@ class Amiya(QWidget):
     def dropEvent(self, event):
         self.file_drag_over = False
         paths = self.dropped_paths(event.mimeData())
-        if (self.desktop and not self.portal and self.input_region.contains(event.position().toPoint())
+        if (self.desktop and not self.portal and self.input_contains(event.position().toPoint())
                 and paths and self.desktop.files.drop(self, paths)):
             event.setDropAction(Qt.CopyAction)
             event.accept()
@@ -819,7 +873,7 @@ class Amiya(QWidget):
         if self.mode not in ("walk", "hover"):
             return
         local = self.mapFromGlobal(cursor.toPoint())
-        over_body = self.input_region.contains(local)
+        over_body = self.input_contains(local)
         if self.rig.carrying and self.desktop:
             over_body |= self.desktop.files.over_shelf(self, cursor.toPoint())
         if self.mode == "walk":
@@ -1694,16 +1748,12 @@ class Amiya(QWidget):
         self.redraw()
 
     def draw_edge_frame(self, widget, origin):
-        self.clear_frame(widget)
-        painter = QPainter(widget.frame)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter = self.begin_frame(widget)
         painter.save()
         painter.translate(origin)
         painter.scale(self.facing, 1)
-        rig = self.rig
-        painter.drawImage(QRectF(-rig.base.x()/DENSITY, -rig.base.y()/DENSITY,
-                                 rig.size/DENSITY, rig.size/DENSITY), rig.frame)
-        if rig.carrying:
+        self.rig.paint(painter)
+        if self.rig.carrying:
             draw_packet(painter, self)
         painter.restore()
         skill = self.effects.skill_rect(self, origin)
@@ -1736,7 +1786,12 @@ class Amiya(QWidget):
                 top = min(top, math.floor(skill.top()))
             self.edge_badge = QRect(-width//2, top-25, width, 22)
             self.name_rect = self.edge_badge.translated(self.origin.toPoint())
-        self.input_region = QRegion()
+        # The crossing has no interaction. Keep the last body silhouette for
+        # any file shelf still positioned from the departing pet.
+        if self._body_region is None:
+            self._body_region = self.measure_body_region()
+        self._input_extras = None
+        self._painted_bounds = self.rect()
         self.draw_edge_frame(self, self.origin)
         for button in self.buttons:
             button.hide()
@@ -1876,7 +1931,7 @@ class Amiya(QWidget):
             return
         if self.mode == "walk" and self.desktop and self.desktop.files.recover_packet(self, dt, area):
             return
-        if self.mode == "dance" and self.input_region.contains(self.mapFromGlobal(cursor.toPoint())):
+        if self.mode == "dance" and self.input_contains(self.mapFromGlobal(cursor.toPoint())):
             self.mode = "walk"
         self.update_hover(cursor, dt)
         if self.desktop and self.desktop.duet_tick(self, dt, now, area):

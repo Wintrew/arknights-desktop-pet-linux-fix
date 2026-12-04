@@ -4,11 +4,12 @@ import os
 import re
 import sys
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QSize, Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya, visible_region
@@ -101,6 +102,52 @@ class RenderingTest(unittest.TestCase):
         region = visible_region(image, QSize(3, 2))
         self.assertEqual([(x, y) for x in range(3) for y in range(2)
                           if region.contains(QPoint(x, y))], [(1, 1)])
+
+    def test_layered_window_damage_and_hit_testing_match_full_frame(self):
+        pet = Amiya("阿米娅", size=80)
+        self.addCleanup(pet.rig.close)
+        self.addCleanup(pet.close)
+        pet.timer.stop()
+        pet.native_shape = False
+        for ratio in (1., 1.25, 1.5, 2.):
+            with self.subTest(ratio=ratio):
+                pet.devicePixelRatioF = lambda: ratio
+                pet.owner = "访客"
+                pet.redraw()
+                backing = pet.frame.copy()
+                pet.owner = ""
+                pet.name_rect = pet.name_rect.__class__()
+                for facing, angle in ((-1, -.2), (1, 0.), (-1, .7)):
+                    pet.facing, pet.angle = facing, angle
+                    pet.root.setX(pet.root.x()+12.25)
+                    with patch.object(pet, "update") as update:
+                        pet.redraw()
+                    # Apply only the reported damage to last frame's surface.
+                    dirty, = update.call_args.args
+                    painter = QPainter(backing)
+                    painter.setCompositionMode(QPainter.CompositionMode_Source)
+                    painter.setClipRect(dirty)
+                    painter.drawImage(0, 0, pet.frame)
+                    painter.end()
+                    clean = QImage(pet.frame.size(), pet.frame.format())
+                    clean.setDevicePixelRatio(ratio)
+                    clean.fill(Qt.transparent)
+                    painter = QPainter(clean)
+                    painter.setRenderHint(QPainter.SmoothPixmapTransform)
+                    pet.paint_front(painter)
+                    painter.end()
+                    self.assertEqual(backing, clean)
+                    self.assertEqual(pet.frame, clean)
+                    mask = clean.scaled(pet.size()).createAlphaMask(Qt.ThresholdDither)
+                    mask.setDevicePixelRatio(1.)
+                    reference = QRegion(QBitmap.fromImage(mask))
+                    # Test both sides of jagged silhouette edges while the
+                    # interaction path is still reading single alpha samples.
+                    for rect in reference:
+                        for point in (rect.topLeft(), rect.topLeft()-QPoint(1, 0),
+                                      rect.bottomRight(), rect.bottomRight()+QPoint(1, 0)):
+                            self.assertEqual(pet.input_contains(point), reference.contains(point))
+                    self.assertEqual(pet.input_region, reference)
 
     def test_fully_hidden_portal_frame_never_resets_to_rectangular_input(self):
         pet = Amiya("阿米娅", size=80, owner="访客")
