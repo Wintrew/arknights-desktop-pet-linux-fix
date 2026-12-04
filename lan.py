@@ -438,6 +438,9 @@ class Roaming(QObject):
             self.awayChanged.emit(True)
             link.send("show", name=self.name, **self.pose(link.offer))
         elif link is self.active and kind == "wall" and self.direction(msg):
+            # A delivery keeps its return route even if the guest puts the parcel down.
+            if link.offer.get("delivery"):
+                return
             pose = self.pose(msg)
             link.smooth_guest = "phase" in pose
             self.travel(msg["direction"], link.offer["role"], link.offer["size"], **pose)

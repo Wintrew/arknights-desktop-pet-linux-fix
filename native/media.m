@@ -132,11 +132,17 @@ int pet_visible_windows(PetWindow *out, int capacity) {
 void pet_reveal_here(void *view) {
     NSWindow *window = [(__bridge NSView *)view window];
     if (!window) return;
-    NSWindowCollectionBehavior previous = window.collectionBehavior;
-    window.collectionBehavior = (previous & ~NSWindowCollectionBehaviorCanJoinAllSpaces) |
+    // A floating pet can accompany a full-screen app or a Stage Manager set.
+    NSWindowCollectionBehavior overlay = (window.collectionBehavior &
+        ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenNone |
+          NSWindowCollectionBehaviorPrimary | NSWindowCollectionBehaviorAuxiliary)) |
+        NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorCanJoinAllApplications;
+    window.collectionBehavior = (overlay & ~NSWindowCollectionBehaviorCanJoinAllSpaces) |
         NSWindowCollectionBehaviorMoveToActiveSpace;
+    if (NSApp.hidden) [NSApp unhideWithoutActivation];
+    if (window.miniaturized) [window deminiaturize:nil];
     [window orderFrontRegardless];
-    window.collectionBehavior = previous;
+    window.collectionBehavior = overlay;
 }
 
 int pet_host_layer(void *view, uint32_t host, int restoreLevel) {

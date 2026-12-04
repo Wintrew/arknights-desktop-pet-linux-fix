@@ -19,7 +19,7 @@ from media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_me
 from music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
 from rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
 from roster import ROSTER
-from window_edges import HostLayer, visible_windows, window_exists
+from window_edges import HostLayer, reveal_windows_overlay, visible_windows, window_exists
 from window_highlight import WindowHighlight
 from window_descent import WindowDescent
 from window_seat import find_seat
@@ -244,6 +244,7 @@ class Amiya(QWidget):
         self.name_rect = QRect()
         self.native_shape = QApplication.platformName() == "cocoa" or sys.platform not in ("darwin", "win32")
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setMouseTracking(True)
@@ -328,8 +329,20 @@ class Amiya(QWidget):
         self.root = QPointF(x, area.bottom()-6+self.rig.support()[2])
         self.last_time = time.monotonic()
         self.redraw()
-        self.show()
+        self.reveal_on_desktop()
         self.timer.start(16)
+
+    def reveal_on_desktop(self):
+        if self.owner:
+            self.show()
+            return
+        self.showNormal()
+        self.raise_()
+        platform = QApplication.platformName()
+        if platform == "cocoa":
+            self.rig.api.pet_reveal_here(int(self.winId()))
+        elif platform == "windows":
+            reveal_windows_overlay(int(self.winId()))
 
     def set_character_size(self, percent):
         if percent not in SIZE_OPTIONS.values() or percent == self.size_percent:
@@ -1676,8 +1689,7 @@ class Amiya(QWidget):
         self.return_portal_x = self.portal.x
 
     def start_portal_entry(self, direction=1, phase=0., screen=None, door=None):
-        screen = screen or (self.display if self.return_portal_x is not None else
-                            QApplication.screenAt(QCursor.pos())) or QApplication.primaryScreen()
+        screen = screen or QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         area = screen.availableGeometry()
         if door is None and screen == self.display:
             door = self.return_portal_x
@@ -1687,8 +1699,16 @@ class Amiya(QWidget):
             door = area.center().x()-direction*min(area.width()*.15, self.portal_span())
         # Place the end of the stride inside even when returning to a door
         # the pet opened close to a screen boundary.
-        margin = min(area.width()*.4, self.portal_span()+20.)
+        span = self.portal_span()
+        margin = min(area.width()*.4, span+20.)
         door = max(area.left()+margin, min(area.right()-margin, door))
+        if not self.owner:
+            # Leave room to patrol after arriving. A stride inside edge_span
+            # immediately offers another visit or crosses to a neighboring screen.
+            room = min((area.width()-1)*.5, self.edge_span()+2.*self.rig.walk_speed)
+            wall = area.right() if direction > 0 else area.left()
+            if direction*(wall-door) < span+room:
+                door = wall-direction*(span+room)
         self.start_portal(direction, door, True, phase)
 
     def start_portal(self, direction, door, entering, phase=None):
@@ -1716,7 +1736,10 @@ class Amiya(QWidget):
         self.last_time = time.monotonic()
         self.timer.start(16)
         self.redraw()
-        self.show()
+        if entering:
+            self.reveal_on_desktop()
+        else:
+            self.show()
 
     def advance_portal(self, dt):
         portal = self.portal
@@ -1741,6 +1764,10 @@ class Amiya(QWidget):
             self.skip_hover = True
             self.next_rest = time.monotonic()+random.uniform(120, 240)
             self.redraw()
+            if not self.owner:
+                # The first entry frame is fully masked. Present the walking
+                # window again once the pet has completely cleared the portal.
+                self.reveal_on_desktop()
         else:
             self.mode = "exit"
             self.timer.stop()
@@ -1854,11 +1881,11 @@ class Amiya(QWidget):
             self.facing *= -1
             self.mode = "enter"
         if self.display == removed:
+            self.return_portal_x = None
             replacement = next((s for s in QApplication.screens() if s != removed), None)
             if replacement:
                 if self.portal:
                     self.display = replacement
-                    self.return_portal_x = None
                     self.root.setX(replacement.availableGeometry().center().x())
                     if self.portal.entering:
                         self.start_portal_entry(self.facing, self.rig.walk_phase(), replacement)

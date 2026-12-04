@@ -9,7 +9,7 @@ from unittest.mock import PropertyMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QUrl
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QMouseEvent
+from PySide6.QtGui import QDrag, QDragEnterEvent, QDropEvent, QMouseEvent
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -306,7 +306,6 @@ class CourierDeliveryTest(unittest.TestCase):
                 self.assertNotIn(key, receiver.files.transport.jobs)
 
     def test_drag_takes_draft_and_cancel_restores_hand_and_shelf(self):
-        from PySide6.QtGui import QDrag
         desk = self.desk("本机")
         path = self.root / "资料"
         path.write_bytes(b"notes")
@@ -458,6 +457,53 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(delivered.shelf.paths[0].read_bytes(), b"delivery")
         delivered.shelf.exported.emit()
         self.assertFalse(receiver.files.parcels)
+
+    def test_sending_preempts_a_wall_visit_still_in_its_handshake(self):
+        sender, receiver = self.desk("发件"), self.desk("收件")
+        path = self.root / "文件.txt"
+        path.write_bytes(b"wall handshake")
+        with patch("lan.random.random", return_value=0.):
+            sender.home.wallHit.emit(1)
+        self.assertIsNotNone(sender.net.pending)
+        self.drop(sender.home, [path])
+        item, = sender.files.parcels
+        item.shelf.clicked.emit()
+        self.assertIsNone(sender.net.pending)
+        def hit_wall_while_dragging(*_):
+            self.assertFalse(sender.home.rig.carrying)
+            sender.home.wallHit.emit(1)
+            self.assertIsNone(sender.net.pending)
+            return Qt.IgnoreAction
+        with patch.object(QDrag, "exec", hit_wall_while_dragging), patch("lan.random.random", return_value=0.):
+            item.shelf.start_drag()
+        self.until(lambda: item.state == "dispatch" and receiver.guests)
+        link, = receiver.guests
+        self.assertEqual(link.offer.get("delivery"), item.job)
+        sender.courier_wait.setInterval(20)
+        self.finish_portal(sender.home)
+        self.finish_portal(receiver.guests[link])
+        self.until(lambda: not receiver.guests and sender.net.active is None)
+        self.finish_portal(sender.home)
+        self.assertTrue(sender.home.isVisible())
+        self.assertEqual(receiver.files.parcels[0].paths[0].read_bytes(), path.read_bytes())
+
+    def test_a_wall_notification_cannot_hop_a_courier_to_another_host(self):
+        sender, receiver, guest = self.send_until_portal_opens()
+        third = self.desk("邻居", paired=False)
+        self.finish_portal(sender.home)
+        self.finish_portal(guest)
+        messages = []
+        sender.net.active.packet.connect(lambda link, message: messages.append(message["type"]))
+        with patch("lan.random.random", return_value=0.), patch("lan.random.choice", return_value=third.net.identity):
+            receiver.net.guest_wall(guest.visit_link, 1, phase=.5)
+            self.until(lambda: "wall" in messages)
+        self.assertIsNone(sender.net.pending)
+        self.assertEqual(sender.net.active.peer, receiver.net.identity)
+        self.assertTrue(sender.courier_wait.isActive())
+        sender.courier_wait.setInterval(20)
+        self.until(lambda: sender.net.active is None and not receiver.guests)
+        self.finish_portal(sender.home)
+        self.assertTrue(sender.home.isVisible())
 
     def test_disconnect_during_departure_does_not_hide_pet_after_return(self):
         sender, receiver, guest = self.send_until_portal_opens()

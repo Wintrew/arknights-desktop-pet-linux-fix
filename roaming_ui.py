@@ -51,7 +51,7 @@ class RoamingDesktop:
         self.net.visitorRenamed.connect(self.rename_guest)
         home.wallHit.connect(lambda direction: self.net.wall(direction, home.rig.name, home.size_percent,
                                                               **self.walk_pose(home, direction))
-                             if not home.rig.carrying else None)
+                             if not home.rig.carrying and not self.files.sender_busy() else None)
         self.leaving = set()
         home.interactionStarted.connect(self.cancel_departure)
         home.interactionStarted.connect(lambda: self.drop_duet(home))
@@ -107,9 +107,6 @@ class RoamingDesktop:
         self.net.recall()  # Cancel any pending departure before repositioning.
         self.drop_duet(self.home)
         self.home.enter_screen(0)
-        self.home.raise_()
-        if QApplication.platformName() == "cocoa":
-            self.home.rig.api.pet_reveal_here(int(self.home.winId()))
 
     def tray_actions(self):
         self.tray_settings.clear()
@@ -249,33 +246,43 @@ class RoamingDesktop:
             self.drop_duet(self.home)
             self.home.stop_music()
             offer = self.net.active.offer
-            delivery = offer.get("delivery")
-            if delivery:
-                self.outbound_delivery = delivery
-            if self.home.isVisible() and self.home.mode != "exit":
+            self.outbound_delivery = offer.get("delivery", "")
+            if self.home.isVisible() and (self.outbound_delivery or self.home.mode != "exit"):
                 direction = offer["direction"]
                 offer.update(self.walk_pose(self.home, direction))
-                if delivery:
+                if self.outbound_delivery:
                     self.home.start_portal_exit(direction)
                 else:
                     self.home.start_exit(direction)
-            elif delivery and self.home.isHidden():
+            elif self.outbound_delivery and self.home.isHidden():
                 # A suspended window perch has no visible departure animation.
                 self.home.timer.stop()
                 self.courier_exited()
             self.tray.setToolTip("明日方舟桌宠 · 正在串门，右键可召回")
         else:
-            self.courier_exited()
-            if not self.net.return_portal and self.home.return_portal_x is not None and self.home.isHidden():
+            delivery, self.outbound_delivery = self.outbound_delivery, ""
+            if delivery:
+                self.files.sender_left(delivery)
+            if self.net.return_portal:
+                # An early pickup can begin the home animation before the
+                # visitor disconnects. Finish the visit with a visible sender
+                # even if its window was hidden again in between.
+                if self.home.isHidden() or self.home.mode in ("exit", "portal-exit"):
+                    self.home.start_portal_entry(self.net.return_portal, self.home.rig.walk_phase())
+                elif self.home.mode in ("portal-enter", "walk", "hover"):
+                    if not self.home.timer.isActive():
+                        self.home.last_time = time.monotonic()
+                        self.home.timer.start(16)
+                    self.home.reveal_on_desktop()
+            elif delivery and self.home.return_portal_x is not None and self.home.isHidden():
                 self.home.start_portal_entry(-self.home.facing, self.home.rig.walk_phase())
-            elif not self.net.return_portal:
+            else:
                 self.home.enter_screen(self.net.return_direction, **self.net.return_pose)
             self.tray.setToolTip("明日方舟桌宠")
 
     def courier_exited(self):
         if self.outbound_delivery:
             self.files.sender_left(self.outbound_delivery)
-            self.outbound_delivery = ""
             if self.net.active and not self.net.return_portal:
                 self.courier_wait.start()
 

@@ -356,6 +356,7 @@ class FileCourier(QObject):
             self.refresh(item)
             return
         item.state = "sending"
+        self.reserve_sender(item)
         self.refresh(item)
         self.transport.retry(item.job)
 
@@ -411,14 +412,21 @@ class FileCourier(QObject):
             return
         item.state, item.peer, item.name, item.job = "sending", key, peer.name, job
         item.fraction = 0.
-        # The selected recipient always sees this computer's operator as the sender.
-        if self.net.active and not self.net.active.offer.get("delivery"):
+        self.reserve_sender(item)
+        self.jobs[job] = item
+        self.refresh(item)
+
+    def sender_busy(self):
+        return any(item.state in ("sending", "dispatch") for item in self.parcels)
+
+    def reserve_sender(self, item):
+        # A wall visit can already be waiting for 'ready' when the user clicks Send.
+        visit = self.net.pending or self.net.active
+        if visit and not visit.offer.get("delivery"):
             self.net.recall()
         if item.pet is not self.desk.home and self.desk.home.isVisible():
             source, item.pet = item.pet, self.desk.home
             self.update_hand(source)
-        self.jobs[job] = item
-        self.refresh(item)
 
     def offer(self, job, peer_id, files):
         peer = self.trusted_devices().get(peer_id)

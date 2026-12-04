@@ -111,3 +111,23 @@ class VisitorGripTest(unittest.TestCase):
         self.assertIsNone(self.desk.net.active)
         self.assertTrue(home.isVisible())
         self.assertEqual(home.mode, "walk")
+
+    def test_departed_visitor_restores_a_sender_hidden_after_early_pickup(self):
+        home = self.desk.home
+        link = self.courier_link()
+        self.desk.net.active = link
+        self.desk.away_changed(True)
+        self.desk.net.receive(link, dict(type="courier-return", delivery=link.offer["delivery"], direction=-1))
+        self.assertEqual(home.mode, "portal-enter")
+        home.hide()
+        home.timer.stop()
+        link.close()
+        self.assertIsNone(self.desk.net.active)
+        self.assertTrue(home.isVisible())
+        self.assertTrue(home.timer.isActive())
+        for _ in range(250):
+            if not home.portal:
+                break
+            home.advance_portal(.04)
+        self.assertEqual(home.mode, "walk")
+        self.assertFalse(home.body_region.isEmpty())

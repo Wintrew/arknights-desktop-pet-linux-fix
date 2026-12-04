@@ -311,6 +311,14 @@ def _win_order(wid, host):
     api.SetWindowPos(wid, before, 0, 0, 0, 0, flags)
 
 
+def reveal_windows_overlay(wid):
+    from ctypes import wintypes as wt
+    api = ct.windll.user32
+    api.ShowWindow.argtypes = [wt.HWND, ct.c_int]
+    api.ShowWindow(wid, 4)  # SW_SHOWNOACTIVATE restores the normal size and position.
+    _win_order(wid, 0)
+
+
 def _x11_order(wid, host):
     from Xlib import X, error
     display = _layer_display()

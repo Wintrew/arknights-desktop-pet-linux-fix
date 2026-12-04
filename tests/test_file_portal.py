@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QRect, Qt
@@ -91,3 +92,40 @@ class FilePortalTest(unittest.TestCase):
         door = FilePortal(area,-1650,-1,210,True)
         self.assertTrue(area.left() < door.x < area.left()+25)
         self.assertEqual(door.bottom, area.bottom()-2)
+
+    def test_home_returns_to_cursor_screen_after_display_change(self):
+        pet = self.pet(80)
+        cursor_screen = pet.display
+        old_screen = Mock()
+        pet.display = old_screen
+        pet.return_portal_x = -1500
+        with patch.object(QApplication, "screenAt", return_value=cursor_screen):
+            pet.start_portal_entry(1)
+        self.assertIs(pet.display, cursor_screen)
+        self.assertTrue(cursor_screen.availableGeometry().contains(round(pet.portal.x), round(pet.portal.bottom)))
+        old_screen.availableGeometry.assert_not_called()
+        self.assertIsNone(pet.return_portal_x)
+
+    def test_home_lands_with_room_to_walk_and_reveals_full_frame(self):
+        pet = self.pet(100)
+        area = pet.display.availableGeometry()
+        hits = []
+        pet.wallHit.connect(hits.append)
+        for direction, wall in ((1, area.right()), (-1, area.left())):
+            with self.subTest(direction=direction), patch.object(pet, "reveal_on_desktop", wraps=pet.reveal_on_desktop) as reveal:
+                pet.showMinimized()
+                pet.start_portal_entry(direction, screen=pet.display, door=wall)
+                pet.timer.stop()
+                reveal.assert_called_once_with()
+                self.assertFalse(pet.isMinimized())
+                for _ in range(300):
+                    pet.advance_portal(.04)
+                    if pet.portal is None:
+                        break
+                self.assertEqual(pet.mode, "walk")
+                self.assertEqual(reveal.call_count, 2)
+                self.assertFalse(pet.body_region.isEmpty())
+                self.assertTrue(area.contains(pet.body_region.boundingRect().translated(pet.pos())))
+                pet.walk_across_displays(area, pet.rig.walk_speed)
+                self.assertEqual(hits, [])
+                self.assertEqual(pet.mode, "walk")
