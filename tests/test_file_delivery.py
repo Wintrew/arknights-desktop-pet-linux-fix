@@ -1,5 +1,4 @@
 import hashlib
-import math
 import os
 from pathlib import Path
 import tempfile
@@ -21,6 +20,7 @@ from file_trust import TrustedDevices, TRUST_LIFETIME
 from pet import Amiya
 from rig import LEG
 from roaming_ui import RoamingDesktop
+from roster import ROSTER
 
 
 class CourierDeliveryTest(unittest.TestCase):
@@ -89,17 +89,28 @@ class CourierDeliveryTest(unittest.TestCase):
             pet.advance_portal(.04)
         self.fail("portal walk did not finish")
 
-    def test_inverted_muelsyse_drops_the_packet_then_walks_back_for_it(self):
+    def test_all_inverted_roles_drop_the_packet_then_walk_back_for_it(self):
         desk = self.desk("本机")
+        source = self.root / "note.txt"
+        source.write_bytes(b"keep the real file")
+        for role in ROSTER:
+            with self.subTest(role=role):
+                self.check_pickup(desk, role, source)
+                desk.files.parcels[0].shelf.exported.emit()
+        self.assertEqual(source.read_bytes(), b"keep the real file")
+
+    def test_inverted_muelsyse_drops_her_own_clipboard_without_any_files(self):
+        self.check_pickup(self.desk("本机"), "缪尔赛思")
+
+    def check_pickup(self, desk, role, source=None):
         pet = desk.home
-        pet.switch_role("缪尔赛思")
+        pet.switch_role(role)
         pet.set_window_seating_enabled(False)
         area = pet.display.availableGeometry()
         pet.root.setX(area.center().x())
         pet.redraw()
-        source = self.root / "note.txt"
-        source.write_bytes(b"keep the real file")
-        self.drop(pet, [source])
+        if source:
+            self.drop(pet, [source])
 
         position = pet.basis().map(pet.rig.grip_point(LEG, 0)) + pet.origin
         point = position + QPointF(pet.pos())
@@ -107,24 +118,35 @@ class CourierDeliveryTest(unittest.TestCase):
                             Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
         QApplication.sendEvent(pet, press)
         self.assertEqual((pet.grip, pet.mode), (LEG, "held"))
+        cursor = (point+QPointF(0, -24)).toPoint()
+        with patch("pet.QCursor.pos", return_value=cursor):
+            pet.last_time -= .03
+            pet.tick()
+            self.assertIn(pet, desk.files.fallen_packets)
         cursor = area.topLeft() + (area.center()-area.topLeft())/2
         with patch("pet.QCursor.pos", return_value=cursor):
-            pet.angle = pet.turn_sign*math.pi
-            pet.grip_offset = QPointF()
-            pet.last_cursor = QPointF(cursor)
-            for _ in range(14):
+            for _ in range(50):
                 pet.last_time -= .03
                 pet.tick()
         packet = desk.files.fallen_packets[pet]
+        self.assertEqual(packet.clipboard, source is None)
+        self.assertEqual(pet.rig.clipboard_dropped, role == "缪尔赛思")
+        self.assertTrue(desk.files.position_timer.isActive())
         self.assertTrue(packet.isVisible())
         self.assertFalse(pet.rig.carrying)
-        self.assertTrue(all(pet.rig.palm(side).y() < -.60*pet.rig.standing_height for side in (0, 1)))
-        self.assertEqual(desk.files.parcels[0].paths, (source,))
+        if role == "缪尔赛思":
+            self.assertTrue(all(pet.rig.palm(side).y() < -.60*pet.rig.standing_height for side in (0, 1)))
+        if source:
+            self.assertEqual(desk.files.parcels[0].paths, (source,))
+        else:
+            self.assertEqual(desk.files.parcels, [])
+            self.assertFalse(packet.image.isNull())
         for _ in range(30):
             packet.advance(.04)
         self.assertTrue(packet.on_floor)
         desk.files.position()
-        self.assertTrue(desk.files.parcels[0].shelf.isVisible())
+        if source:
+            self.assertTrue(desk.files.parcels[0].shelf.isVisible())
 
         release = QMouseEvent(QMouseEvent.MouseButtonRelease, position, QPointF(cursor),
                               Qt.LeftButton, Qt.NoButton, Qt.NoModifier)
@@ -137,13 +159,47 @@ class CourierDeliveryTest(unittest.TestCase):
             pet.last_time -= .035
             pet.tick()
             seen.add(pet.mode)
-            if pet.rig.carrying:
+            if pet not in desk.files.fallen_packets:
                 break
         self.assertTrue({"fall", "land", "walk"} <= seen)
-        self.assertTrue(pet.rig.carrying)
+        self.assertEqual(pet.rig.carrying, source is not None)
+        self.assertFalse(pet.rig.clipboard_dropped)
+        self.assertEqual(desk.files.position_timer.isActive(), source is not None)
         self.assertLess(abs(packet.anchor.x()-pet.root.x()), previous_distance)
         self.assertNotIn(pet, desk.files.fallen_packets)
-        self.assertEqual(source.read_bytes(), b"keep the real file")
+
+    def test_file_finishes_sending_on_the_floor_then_leaves_after_pickup(self):
+        sender, receiver = self.desk("甲"), self.desk("乙")
+        pet = sender.home
+        pet.switch_role("塔露拉（友方）")
+        pet.set_window_seating_enabled(False)
+        path = self.root / "传送中.bin"
+        path.write_bytes(os.urandom(512 * 1024))
+        self.drop(pet, [path])
+        item, = sender.files.parcels
+        item.shelf.clicked.emit()
+        self.assertEqual(item.state, "sending")
+        position = pet.basis().map(pet.rig.grip_point(LEG, 1)) + pet.origin
+        point = position + QPointF(pet.pos())
+        QApplication.sendEvent(pet, QMouseEvent(QMouseEvent.MouseButtonPress, position, point,
+                                                Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        self.assertEqual((pet.mode, pet.grip), ("held", LEG))
+        QApplication.sendEvent(pet, QMouseEvent(QMouseEvent.MouseButtonRelease, position, point + QPointF(80, -90),
+                                                Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+        packet = sender.files.fallen_packets[pet]
+        self.until(lambda: item.state == "dispatch" and packet.on_floor)
+        self.assertIsNone(sender.net.pending)
+        self.assertIsNone(sender.net.active)
+        received, = receiver.files.parcels
+        self.assertEqual(received.paths[0].read_bytes(), path.read_bytes())
+        for _ in range(300):
+            pet.last_time -= .035
+            pet.tick()
+            if pet.rig.carrying:
+                break
+        self.assertTrue(pet.rig.carrying)
+        self.until(lambda: receiver.guests)
+        self.assertEqual(pet.mode, "portal-exit")
 
     def test_filename_click_cancels_active_transfer_from_either_end(self):
         sender, receiver = self.desk("发送方"), self.desk("接收方")
@@ -375,6 +431,45 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(sender.files.parcels, [])
         self.assertTrue(one.is_file() and (self.root/"inbox"/one.name).is_file())
 
+    def send_until_portal_opens(self):
+        sender, receiver = self.desk("发件"), self.desk("收件")
+        path = self.root / "信.txt"
+        path.write_bytes(b"delivery")
+        self.drop(sender.home, [path])
+        sender.files.parcels[0].shelf.clicked.emit()
+        self.until(lambda: receiver.guests and receiver.files.parcels[0].state == "received")
+        return sender, receiver, next(iter(receiver.guests.values()))
+
+    def test_unclaimed_files_remain_available_when_courier_returns(self):
+        sender, receiver, guest = self.send_until_portal_opens()
+        sender.courier_wait.setInterval(20)
+        self.finish_portal(sender.home)
+        self.finish_portal(guest)
+        self.until(lambda: not receiver.guests and sender.home.mode == "portal-enter")
+        self.assertEqual(guest.mode, "portal-exit")
+        self.finish_portal(guest)
+        self.finish_portal(sender.home)
+        self.assertTrue(sender.home.isVisible() and receiver.home.isVisible())
+        self.assertEqual(sender.home.mode, "walk")
+        delivered, = receiver.files.parcels
+        receiver.files.position()
+        self.assertIsNotNone(delivered.landing_screen)
+        self.assertTrue(delivered.shelf.isVisible())
+        self.assertEqual(delivered.shelf.paths[0].read_bytes(), b"delivery")
+        delivered.shelf.exported.emit()
+        self.assertFalse(receiver.files.parcels)
+
+    def test_disconnect_during_departure_does_not_hide_pet_after_return(self):
+        sender, receiver, guest = self.send_until_portal_opens()
+        self.assertEqual(sender.home.mode, "portal-exit")
+        guest.visit_link.close()
+        self.until(lambda: sender.net.active is None)
+        self.finish_portal(sender.home)
+        self.assertTrue(sender.home.isVisible())
+        self.assertEqual(sender.home.mode, "walk")
+        self.assertFalse(sender.files.parcels)
+        self.assertTrue(receiver.files.parcels[0].paths[0].is_file())
+
     def test_offline_shelf_and_live_device_choice(self):
         first = self.desk("本机")
         file = self.root / "sample.txt"
@@ -434,10 +529,21 @@ class CourierDeliveryTest(unittest.TestCase):
             return peer.files.invitation
 
         invitation = request(sender, receiver)
+        sender.files.trust_dialog.close()
+        sender.files.show_trust_list()
+        pending = sender.files.trust_dialog
+        self.assertIn("等待对方确认", pending.result.text())
+        self.assertFalse(pending.add.isEnabled())
         self.assertFalse(sender.files.trust.entries() or receiver.files.trust.entries())
         self.assertEqual(receiver.files.pairing.incoming.peer, sender.net.identity)
         invitation.allow.click()
         self.until(lambda: sender.files.trust.get(receiver.net.identity))
+        pending.close()
+        sender.files.show_trust_list()
+        dialog = sender.files.trust_dialog
+        self.assertNotIn(receiver.net.identity, [dialog.online.item(i).data(Qt.UserRole) for i in range(dialog.online.count())])
+        sender.files.pairing.request(receiver.net.identity)
+        self.assertIsNone(sender.files.pairing.outgoing)
         receiver.files.show_trust_list()
         controls = receiver.files.trust_dialog
         self.assertIsNone(receiver.files.trust.get(other.net.identity))

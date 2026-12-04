@@ -909,13 +909,27 @@ static float lift_outward(Model *m, int side) {
     return m->arm[side]->worldX > m->arm[1-side]->worldX ? 1.f : -1.f;
 }
 
+// The detached prop uses the same artwork as the skeleton's front board.
+int model_clipboard_region(Model *m, int *out) {
+    spAtlasRegion *r = m->clipboard ? spAtlas_findRegion(m->atlas, "F_Board") : NULL;
+    if (!r) return 0;
+    out[0] = r->x;
+    out[1] = r->y;
+    out[2] = r->rotate ? r->height : r->width;
+    out[3] = r->rotate ? r->width : r->height;
+    out[4] = r->degrees;
+    return 1;
+}
+
 void model_step(Model *m, float dt, int side, float weight, float lean,
                 float air, float lag, float impact, int face, const FlipPose *flip, float greeting,
-                int grip, int costume) {
+                int grip, int costume, int clipboardDropped) {
     spSkeleton_setToSetupPose(m->s);
     spAnimationState_update(m->state, dt);
     spAnimationState_apply(m->state, m->s);
     for (int j=0; j<m->weaponCount; ++j) spSlot_setAttachment(m->danceProps[j], NULL);
+    if (clipboardDropped && m->clipboard)
+        for (int j=m->weaponCount; j<m->propCount; ++j) spSlot_setAttachment(m->danceProps[j], NULL);
     spSkeleton_updateWorldTransform(m->s);
     m->autoDanceFace = face == DANCE_AUTO_FACE;
     m->danceSmile = 0.f;

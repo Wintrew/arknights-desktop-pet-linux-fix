@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QImage, QPainter, QTransform
 
 from roster import ROSTER
 
@@ -73,7 +73,8 @@ def load_library():
         ("model_walk_speed", f, [ptr]),
         ("model_motion", None, [ptr, i]),
         ("model_perch", None, [ptr, f]),
-        ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f, i, i]),
+        ("model_step", None, [ptr, f, i, f, f, f, f, f, i, ct.POINTER(f), f, i, i, i]),
+        ("model_clipboard_region", i, [ptr, ct.POINTER(i)]),
         ("model_seated_height", f, [ptr]),
         ("model_seat_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_seat_swing", None, [ptr, f]),
@@ -87,6 +88,8 @@ def load_library():
         fn = getattr(api, name)
         fn.restype, fn.argtypes = result, args
     if sys.platform == "darwin":
+        api.pet_reveal_here.argtypes = [ptr]
+        api.pet_reveal_here.restype = None
         api.pet_halo_edr.argtypes = [ptr, *([ct.c_double]*4)]
         api.pet_halo_edr.restype = i
         api.send_media_key.restype = i
@@ -134,6 +137,14 @@ class Rig:
         self.turn_view = self.turn_phase = self.turn_projection = None
         self.rear_pose = None
         self.carrying = False
+        self.clipboard_dropped = False
+        self.clipboard_image = QImage()
+        region = (ct.c_int * 5)()
+        if self.api.model_clipboard_region(self.handle, region) and not profile.motion_asset:
+            x, y, width, height, degrees = region
+            board = texture.copy(x, y, width, height)
+            board.reinterpretAsFormat(QImage.Format_RGBA8888_Premultiplied)
+            self.clipboard_image = board.transformed(QTransform().rotate(degrees))
         self.carry_mix = 0.
         self.carry_side = 0
         self.costume = None
@@ -171,7 +182,7 @@ class Rig:
     def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face,
-                            pose, hands, grip, self.costume is not None)
+                            pose, hands, grip, self.costume is not None, self.clipboard_dropped)
         if seat_swing:
             self.api.model_seat_swing(self.handle, seat_swing)
         self.carry_mix += ((1. if self.carrying else 0.) - self.carry_mix) * (1.-math.exp(-15.*dt))

@@ -36,7 +36,8 @@ class DevicePairing(QObject):
 
     def request(self, peer):
         route = self.net.file_devices().get(peer)
-        if self.outgoing or not self.transport.listener or not route or peer == self.net.identity:
+        if (self.outgoing or not self.transport.listener or not route or peer == self.net.identity
+                or self.trust.get(peer) or (self.incoming and self.incoming.peer == peer)):
             return
         identity = self.net.file_identity
         local_name = self.net.name

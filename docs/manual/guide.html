@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>明日方舟桌宠使用指南 · 设备互信版</title><style>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>明日方舟桌宠使用指南 · 2.0 预览版 4</title><style>
 @page{size:A4;margin:0}
 *{box-sizing:border-box}
 html,body{padding:0;margin:0}
@@ -82,7 +82,7 @@ body{font-size:11.5pt;line-height:1.62}
 .title{margin-bottom:5mm}
 .grips div+div{margin-top:3.1mm}
 .data div{padding:2.6mm 0}
-.rest{margin:5mm 0}
+.rest{margin:3mm 0}
 .rest img{height:40mm}
 .step{padding:2.6mm 0}
 .duet{margin:4.8mm 0}
@@ -117,7 +117,7 @@ body{font-size:11.5pt;line-height:1.62}
 .pairing{display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:5mm;margin:4mm 0 6mm}.pairing img{display:block;width:100%;border-radius:2mm}.pairing figcaption{margin-top:2mm;font-size:10pt;line-height:1.55}</style>
 <!-- 在 Chrome 打开此页，选择“打印 → 另存为 PDF”，选 A4、100% 缩放、开启背景图形并关闭页眉页脚。 -->
 <body>
-<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>设备互信版</span></header>
+<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>2.0 预览版 4</span></header>
 
 <div class="hero"><div><p class="eyebrow">安装与启动</p><h1>明日方舟桌宠</h1><p class="lead">和干员一起听歌、串门，也可以请她把文件送到朋友的电脑。</p></div><figure><img src="images/cover.webp" alt="缪尔赛思、阿米娅和塞雷娅"></figure></div>
 <div class="sectionhead"><h3>按系统和文件名后缀选安装包</h3><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases">打开预览版下载页 ↗</a></div>
@@ -136,8 +136,8 @@ body{font-size:11.5pt;line-height:1.62}
 <section class="sheet" id="interact"><header><span>明日方舟桌宠　/　使用指南</span><span>鼠标互动</span></header>
 <div class="title"><p class="eyebrow">日常互动</p><h2>牵手、休息，换个表情</h2><p class="lead">桌宠启动后会沿屏幕下沿走动。把指针放到身上，她就会停下。</p></div>
 <div class="interaction"><figure class="gripfig"><div class="marked"><img src="images/grip.webp" alt="阿米娅身上的手、胸口和小腿位置"><span class="pin" style="left:33.6%;top:66.5%">1</span><span class="pin" style="left:56.4%;top:51.6%">2</span><span class="pin" style="left:65.4%;top:88%">3</span></div></figure><div class="grips"><h3>左键按住，向上拖</h3><div><b><span class="key">1</span> 手掌</b><p>牵起任一只手，左右移动鼠标，她会顺着你的动作摆动。</p></div>
-<div><b><span class="key">2</span> 胸口</b><p>她会低头蜷腿。松手时伸脚迎地，再站直继续走。</p></div>
-<div><b><span class="key">3</span> 小腿</b><p>两条小腿都能抓。她会翻成倒挂，松手后用手撑地起身。</p></div></div></div>
+<div><b><span class="key">2</span> 胸口</b><p>点头部也能拎起。她会低头蜷腿。松手时伸脚迎地，再站直继续走。</p></div>
+<div><b><span class="key">3</span> 小腿</b><p>抓住任一小腿倒提，手里的文件就会掉下。松手后她会走过去捡回，传输继续。缪尔赛思也会掉自己的文件夹。</p></div></div></div>
 <div class="rest"><div><h3>让她坐一会儿</h3><p>右键选「坐下休息」。坐着时拎不起来，左键轻点角色或板凳就能起身。自己手动坐下后，她会一直等你来点。她也会在走了约 2–4 分钟后自己找凳子，休息 1–5 分钟。</p></div><img src="images/sit.webp" alt="坐在板凳一端的阿米娅"></div>
 <h3>右键自己的角色，打开「设置」</h3>
 <div class="data"><div><b>切换角色</b><span>可选阿米娅、缪尔赛思、塞雷娅、淬羽赫默、新约能天使、霍尔海雅、万顷、塔露拉（友方）、复奏和大肥鱼。</span></div>
@@ -216,7 +216,7 @@ body{font-size:11.5pt;line-height:1.62}
 
 <div class="title"><p class="eyebrow">文件投递</p><h2>从她手里接过文件</h2><p class="lead">已互信的电脑发送文件时，桌宠会自动保存。接收进度显示在传送门即将出现的位置，点击文件名可以取消。</p></div>
 
-<figure class="plate"><img src="images/portal.webp" alt="发送方角色走入发光的竖门，接收方桌面同时打开传送门"><figcaption class="caption">整批文件到达并通过校验后，桌宠经竖向光门来到接收方桌面。</figcaption></figure>
+<figure class="plate"><img src="images/portal.webp" alt="发送方角色走入发光的竖门，接收方桌面同时打开传送门"><figcaption class="caption">校验通过后，桌宠穿过光门送件。离开约 6 秒后她会自动返程，未取的文件留在接收方光门旁。</figcaption></figure>
 <div class="steps">
 
 <div class="step"><span class="index">01</span><div><b>看进度。</b><p>发送方可看头顶进度，接收方可看传送门位置的进度。文件经 TLS 加密传输，并用 SHA-256 校验。</p></div></div>

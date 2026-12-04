@@ -138,24 +138,35 @@ class FileCourier(QObject):
 
     def update_hand(self, pet):
         attached = [item for item in self.parcels if item.pet is pet and item.landing_screen is None and item.paths]
-        if not attached:
+        packet = self.fallen_packets.get(pet)
+        if packet and ((packet.clipboard and attached) or (not packet.clipboard and not attached)):
             self.clear_fallen_packet(pet)
         pet.carry_files(pet not in self.fallen_packets and any(not item.shelf.dragging for item in attached))
 
     def drop_from_hand(self, pet):
-        if pet in self.fallen_packets or not self.parcel_in_hand(pet):
+        if pet in self.fallen_packets:
             return
-        packet = self.fallen_packets[pet] = FallenPacket(pet)
+        clipboard = self.parcel_in_hand(pet) is None
+        if clipboard and pet.rig.clipboard_image.isNull():
+            return
+        packet = self.fallen_packets[pet] = FallenPacket(pet, clipboard=clipboard)
+        pet.rig.clipboard_dropped = not pet.rig.clipboard_image.isNull()
         packet.advance(0.)
         packet.show()
         pet.rig.carry_mix = 0.
+        if not self.position_timer.isActive():
+            self.last_position = time.monotonic()
+            self.position_timer.start()
         self.update_hand(pet)
 
     def clear_fallen_packet(self, pet):
         packet = self.fallen_packets.pop(pet, None)
         if packet is not None:
+            pet.rig.clipboard_dropped = False
             packet.close()
             packet.deleteLater()
+        if not self.parcels and not self.fallen_packets:
+            self.position_timer.stop()
 
     def recover_packet(self, pet, dt, area):
         packet = self.fallen_packets.get(pet)
@@ -242,7 +253,8 @@ class FileCourier(QObject):
                 self.update_hand(pet)
             else:
                 if packet.reach_time and pet.mode != "walk":
-                    packet.reach_time = packet.angle = 0.
+                    packet.reach_time = 0.
+                    packet.angle = packet.resting_angle
                     packet.place(packet.anchor)
                 packet.advance(dt)
         for item in self.parcels:
@@ -548,6 +560,7 @@ class FileCourier(QObject):
             self.remove(item)
 
     def guest_left(self, guest):
+        self.clear_fallen_packet(guest)
         for item in self.parcels:
             if item.pet is guest:
                 item.pet, item.courier = self.desk.home, None
@@ -648,7 +661,7 @@ class FileCourier(QObject):
             item.picker.reject()
         item.shelf.retire()
         self.update_hand(item.pet)
-        if not self.parcels:
+        if not self.parcels and not self.fallen_packets:
             self.position_timer.stop()
 
     def stop_network(self):
@@ -665,3 +678,5 @@ class FileCourier(QObject):
         self.stop_network()
         for item in tuple(self.parcels):
             self.remove(item)
+        for pet in tuple(self.fallen_packets):
+            self.clear_fallen_packet(pet)

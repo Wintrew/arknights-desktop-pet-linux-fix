@@ -4,6 +4,58 @@
 #include <libproc.h>
 #include <string.h>
 
+// AppKit reports the destination's operation even for other applications.
+// A Qt internal drop event is only available when the recipient is a Qt
+// window in this process.
+@interface PetFileDrag : NSObject <NSDraggingSource>
+@property NSInteger result;
+@end
+@implementation PetFileDrag
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session
+        sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    return NSDragOperationCopy | NSDragOperationLink;
+}
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point
+        operation:(NSDragOperation)operation {
+    self.result = operation != NSDragOperationNone;
+    [self release];  // The session can outlive the Qt event loop at shutdown.
+}
+@end
+
+void *pet_begin_file_drag(const char **paths, int count, const char *token) {
+    @autoreleasepool {
+        NSEvent *event = NSApp.currentEvent;
+        NSView *view = event.window.contentView;
+        if (!view || count < 1 || (event.type != NSEventTypeLeftMouseDragged &&
+                                    event.type != NSEventTypeLeftMouseDown)) return NULL;
+        NSPoint origin = [view convertPoint:event.locationInWindow fromView:nil];
+        NSMutableArray *items = [NSMutableArray arrayWithCapacity:count];
+        for (int i = 0; i < count; ++i) {
+            NSString *path = [NSFileManager.defaultManager stringWithFileSystemRepresentation:paths[i] length:strlen(paths[i])];
+            NSURL *url = [NSURL fileURLWithPath:path];
+            NSPasteboardItem *writer = [[[NSPasteboardItem alloc] init] autorelease];
+            [writer setString:url.absoluteString forType:NSPasteboardTypeFileURL];
+            if (i == 0) {
+                // Qt's QMacMimeAny spelling of our private shelf MIME type.
+                [writer setData:[NSData dataWithBytes:token length:strlen(token)]
+                        forType:@"com.trolltech.anymime.application--x-ark-desktop-pet-file-shelf"];
+            }
+            NSDraggingItem *item = [[[NSDraggingItem alloc] initWithPasteboardWriter:writer] autorelease];
+            [item setDraggingFrame:NSMakeRect(origin.x-16, origin.y-16, 32, 32)
+                          contents:[NSWorkspace.sharedWorkspace iconForFile:path]];
+            [items addObject:item];
+        }
+        PetFileDrag *source = [[PetFileDrag alloc] init];
+        source.result = -1;
+        [source retain];
+        [view beginDraggingSessionWithItems:items event:event source:source];
+        return source;
+    }
+}
+
+int pet_file_drag_result(PetFileDrag *source) { return (int)source.result; }
+void pet_release_file_drag(PetFileDrag *source) { [source release]; }
+
 // Send the same pair of auxiliary events as the keyboard's media keys.
 int send_media_key(int index) {
     static const int keys[] = {NX_KEYTYPE_REWIND, NX_KEYTYPE_PLAY, NX_KEYTYPE_FAST};
@@ -77,6 +129,16 @@ int pet_visible_windows(PetWindow *out, int capacity) {
 
 // QWidget::winId() is an NSView on Cocoa. Order the existing panel without
 // making it key or changing the relative order of the host application's windows.
+void pet_reveal_here(void *view) {
+    NSWindow *window = [(__bridge NSView *)view window];
+    if (!window) return;
+    NSWindowCollectionBehavior previous = window.collectionBehavior;
+    window.collectionBehavior = (previous & ~NSWindowCollectionBehaviorCanJoinAllSpaces) |
+        NSWindowCollectionBehaviorMoveToActiveSpace;
+    [window orderFrontRegardless];
+    window.collectionBehavior = previous;
+}
+
 int pet_host_layer(void *view, uint32_t host, int restoreLevel) {
     @autoreleasepool {
         NSWindow *window = [(__bridge NSView *)view window];

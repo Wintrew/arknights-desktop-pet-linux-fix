@@ -158,6 +158,17 @@ class RoamingTest(unittest.TestCase):
         self.assertIs(home.music, music)
         self.assertFalse(music.stop_event.is_set())
 
+    def test_tray_recovers_a_hidden_local_pet_without_a_visit(self):
+        home = self.owner.home
+        home.hide()
+        self.owner.tray_actions()
+        self.assertTrue(self.owner.tray_recall.isEnabled())
+        self.owner.tray_recall.trigger()
+        self.assertTrue(home.isVisible())
+        self.assertTrue(home.timer.isActive())
+        self.assertEqual(home.mode, "walk")
+        self.assertTrue(home.display.availableGeometry().intersects(home.frameGeometry()))
+
     def test_wall_rename_hop_and_tray_recall(self):
         self.discover_mesh()
         with patch("lan.random.random", return_value=.25):

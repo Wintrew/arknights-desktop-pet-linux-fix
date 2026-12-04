@@ -56,9 +56,10 @@ class FileWidgetTest(unittest.TestCase):
             shelf.exported.connect(lambda: results.append("exported"))
             shelf.discarded.connect(lambda: results.append("discarded"))
 
-            for action, corner in [(Qt.IgnoreAction, False), (Qt.CopyAction, False), (Qt.CopyAction, True)]:
+            for action, corner in [(Qt.IgnoreAction, False), (Qt.CopyAction, False),
+                                   (Qt.LinkAction, False), (Qt.CopyAction, True)]:
                 def native_drag(drag, actions, default):
-                    self.assertEqual(actions, Qt.CopyAction)
+                    self.assertEqual(actions, Qt.CopyAction | Qt.LinkAction)
                     self.assertEqual(default, Qt.CopyAction)
                     mime = drag.mimeData()
                     self.assertEqual([Path(url.toLocalFile()) for url in mime.urls()], files)
@@ -81,7 +82,7 @@ class FileWidgetTest(unittest.TestCase):
                     shelf.start_drag()
                 self.assertTrue(all(path.read_text(encoding="utf-8") == path.name for path in files))
                 self.assertFalse(shelf.dragging)
-            self.assertEqual(results, ["exported", "discarded"])
+            self.assertEqual(results, ["exported", "exported", "discarded"])
 
     def test_single_line_filename_and_extra_count_survive_elision(self):
         shelf = self.window(FileShelf())

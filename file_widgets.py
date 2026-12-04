@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import uuid
 
-from PySide6.QtCore import QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QEventLoop, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDrag, QFont, QFontMetrics, QGuiApplication, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygon, QRegion)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLayout, QLabel,
@@ -177,10 +177,15 @@ class PairInvitation(QDialog):
         super().__init__(parent)
         layout = dialog_layout(self)
         self.setWindowTitle("文件传输信任申请")
-        layout.addWidget(label("文件传输信任申请", self, 19, True))
-        for text in (f"申请方　{request.name}\n设备 ID　{request.peer}",
-                     f"本机　{local_name}\n设备 ID　{local_id}"):
-            layout.addWidget(label(text, self, 13))
+        self.setMinimumWidth(430)
+        heading = label("请求与本机互信", self, 21, True)
+        layout.addWidget(heading)
+        for caption, name, identity in (("申请方", request.name, request.peer), ("本机", local_name, local_id)):
+            layout.addWidget(label(f"{caption}　{name}", self, 15, True))
+            detail = label(f"设备 ID　{identity}", self, 12)
+            detail.setStyleSheet("color: #aed0d3")
+            detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            layout.addWidget(detail)
         warning = label("同意后，双方可发送文件，收到的文件会自动保存。请只同意认识且预期的申请，打开文件前确认其来源。", self, 13)
         warning.setWordWrap(True)
         layout.addWidget(warning)
@@ -188,6 +193,7 @@ class PairInvitation(QDialog):
         deny = QPushButton("拒绝", self)
         deny.clicked.connect(self.reject)
         self.allow = QPushButton("同意互信", self)
+        self.allow.setObjectName("accept")
         self.allow.setAutoDefault(False)
         self.allow.clicked.connect(self.accept)
         buttons.addWidget(deny)
@@ -206,28 +212,43 @@ class TrustList(QDialog):
         self.rows = self.online_rows = None
         layout = dialog_layout(self)
         self.setWindowTitle("文件传输信任")
-        layout.addWidget(label("文件传输信任", self, 19, True))
+        self.setMinimumWidth(430)
+        self.setStyleSheet(DIALOG_STYLE + """
+            QListWidget { background: #23343d; border: 1px solid #49606b; border-radius: 7px; padding: 3px; }
+            QListWidget::item { padding: 5px; }
+            QListWidget::item:selected { background: #32565b; color: white; }
+            QLabel#identity, QLabel#status { color: #aed0d3; }
+            QPushButton:disabled, QPushButton#accept:disabled { background: #253239; color: #92a2a5; border: 1px solid #3a494d; }
+        """)
+        layout.addWidget(label("文件传输信任", self, 21, True))
         self.identity = label("", self, 13)
+        self.identity.setObjectName("identity")
         self.identity.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self.identity)
-        layout.addWidget(label("选择在线电脑", self, 14, True))
+        layout.addSpacing(5)
+        layout.addWidget(label("可申请互信的电脑", self, 16, True))
         self.online = QListWidget(self)
         self.online.setAccessibleName("在线电脑及设备 ID")
         self.online.setFixedHeight(100)
         layout.addWidget(self.online)
+        self.no_candidates = label("暂无可申请的在线电脑", self, 13)
+        layout.addWidget(self.no_candidates)
         self.add = QPushButton("申请互信", self)
+        self.add.setObjectName("accept")
         self.add.setAutoDefault(False)
         self.add.clicked.connect(self.send_request)
         self.online.currentRowChanged.connect(self.update_button)
         layout.addWidget(self.add)
         self.result = label("", self, 13)
+        self.result.setObjectName("status")
         self.result.setWordWrap(True)
         pairing.status.connect(self.show_status)
         layout.addWidget(self.result)
         warning = label("对方同意后可双向收发，收到的文件会自动保存。连续 7 天无成功传输，信任自动到期。", self, 13)
         warning.setWordWrap(True)
         layout.addWidget(warning)
-        layout.addWidget(label("已信任的电脑", self, 14, True))
+        layout.addSpacing(5)
+        layout.addWidget(label("已信任的电脑", self, 16, True))
         self.devices = QListWidget(self)
         self.devices.setAccessibleName("已信任的电脑")
         layout.addWidget(self.devices)
@@ -255,10 +276,13 @@ class TrustList(QDialog):
 
     def show_status(self, message):
         self.result.setText(message)
-        self.update_button()
+        self.refresh()
 
     def update_button(self):
-        self.add.setEnabled(self.online.currentItem() is not None and self.pairing.outgoing is None)
+        item = self.online.currentItem()
+        pending = self.pairing.outgoing
+        self.add.setText("等待对方确认" if pending else "申请互信")
+        self.add.setEnabled(bool(item and not pending and item.flags() & Qt.ItemIsEnabled))
 
     def send_request(self):
         item = self.online.currentItem()
@@ -269,20 +293,31 @@ class TrustList(QDialog):
     def refresh(self):
         local = self.net.identity
         self.identity.setText(f"本机　{self.net.name}\n设备 ID　{local}" if local else "请先开启局域网穿屏")
-        online = sorted((p.name, key, p.address.toString().removeprefix("::ffff:"))
-                        for key, p in self.net.file_devices().items() if local and key != local)
+        rows = self.trust.entries()
+        trusted = {key for key, _, _ in rows}
+        pending = self.pairing.outgoing
+        incoming = self.pairing.incoming
+        online = sorted((p.name, key, p.address.toString().removeprefix("::ffff:"),
+                         "已申请 · 等待确认" if pending and pending.peer == key else
+                         "待处理的来访申请" if incoming and incoming.peer == key else "")
+                        for key, p in self.net.file_devices().items() if local and key != local and key not in trusted)
         if online != self.online_rows:
             selected = self.online.currentItem()
             previous = selected.data(Qt.UserRole) if selected else None
             self.online_rows = online
             self.online.clear()
-            for name, key, address in online:
-                item = QListWidgetItem(f"{name}　{address}\n设备 ID　{key}", self.online)
+            for name, key, address, state in online:
+                item = QListWidgetItem(f"{name}　{state or address}\n设备 ID　{key}", self.online)
                 item.setData(Qt.UserRole, key)
-                if key == previous:
+                if state:
+                    item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
+                elif key == previous:
                     self.online.setCurrentItem(item)
+            self.online.setVisible(bool(online))
+            self.no_candidates.setVisible(not online)
+        if pending:
+            self.result.setText(f"已向 {pending.name} 申请互信，等待对方确认。")
         self.update_button()
-        rows = self.trust.entries()
         if rows == self.rows:
             return
         self.rows = rows
@@ -403,6 +438,33 @@ def file_glyph(p, rect):
     p.drawLine(8, 13, 16, 13)
     p.drawLine(8, 17, 13, 17)
     p.restore()
+
+
+def mac_file_drag(paths, token):
+    import ctypes as ct
+    from rig import library_path
+
+    lib = ct.CDLL(str(library_path()))
+    lib.pet_begin_file_drag.argtypes = [ct.POINTER(ct.c_char_p), ct.c_int, ct.c_char_p]
+    lib.pet_begin_file_drag.restype = ct.c_void_p
+    lib.pet_file_drag_result.argtypes = [ct.c_void_p]
+    lib.pet_release_file_drag.argtypes = [ct.c_void_p]
+    lib.pet_release_file_drag.restype = None
+    names = (ct.c_char_p * len(paths))(*(os.fsencode(path.absolute()) for path in paths))
+    session = lib.pet_begin_file_drag(names, len(paths), token)
+    if not session:
+        return None
+    try:
+        loop = QEventLoop()
+        timer = QTimer()
+        timer.timeout.connect(lambda: loop.quit() if lib.pet_file_drag_result(session) >= 0 else None)
+        timer.start(32)
+        if lib.pet_file_drag_result(session) < 0:
+            loop.exec()
+        timer.stop()
+        return Qt.CopyAction if lib.pet_file_drag_result(session) > 0 else Qt.IgnoreAction
+    finally:
+        lib.pet_release_file_drag(session)
 
 
 class FileShelf(QWidget):
@@ -607,12 +669,14 @@ class FileShelf(QWidget):
             for corner in corners:
                 corner.show()
                 corner.raise_()
-            action = drag.exec(Qt.CopyAction, Qt.CopyAction)
+            action = mac_file_drag(payload, token) if available and QApplication.platformName() == "cocoa" else None
+            if action is None:
+                action = drag.exec(Qt.CopyAction | Qt.LinkAction, Qt.CopyAction)
             discarded = any(corner.discarded for corner in corners)
             if not self._retired and self.paths == payload:
                 if discarded:
                     self.discarded.emit()
-                elif available and action == Qt.CopyAction:
+                elif available and action != Qt.IgnoreAction:
                     self.exported.emit()
         finally:
             self.dragging = False

@@ -58,6 +58,10 @@ class RoamingDesktop:
         home.desktop = self
         self.files = FileCourier(self)
         self.outbound_delivery = ""
+        self.courier_wait = QTimer(home)
+        self.courier_wait.setSingleShot(True)
+        self.courier_wait.setInterval(6000)
+        self.courier_wait.timeout.connect(self.net.recall)
         home.walkedOut.connect(self.courier_exited)
         icon = QIcon(str(Path(__file__).resolve().parent / "packaging" / "Amiya.ico"))
         self.tray = QSystemTrayIcon(icon, home)
@@ -73,7 +77,7 @@ class RoamingDesktop:
         self.recall_button = None
         self.tray_watch = None
         if sys.platform.startswith("linux"):
-            self.recall_button = RecallButton(icon, self.net.recall)
+            self.recall_button = RecallButton(icon, self.recall_home)
             self.tray_watch = QTimer(home)
             self.tray_watch.setInterval(1500)
             self.tray_watch.timeout.connect(self.sync_recall_button)
@@ -93,13 +97,25 @@ class RoamingDesktop:
 
     def add_recall_action(self, menu):
         recall = menu.addAction("召回我的桌宠")
-        recall.setEnabled(bool(self.net.active or self.net.pending))
-        recall.triggered.connect(lambda: self.net.recall())
+        recall.triggered.connect(self.recall_home)
         return recall
+
+    def recall_home(self):
+        if self.net.active:
+            self.net.recall()
+            return
+        self.net.recall()  # Cancel any pending departure before repositioning.
+        self.drop_duet(self.home)
+        if self.home.mode == "held":
+            self.home.releaseMouse()
+        self.home.portal = None
+        self.home.enter_screen(0)
+        self.home.raise_()
+        if QApplication.platformName() == "cocoa":
+            self.home.rig.api.pet_reveal_here(int(self.home.winId()))
 
     def tray_actions(self):
         self.tray_settings.clear()
-        self.tray_recall.setEnabled(bool(self.net.active or self.net.pending))
         self.add_network_settings(self.tray_settings)
         self.home.add_window_seating_action(self.tray_settings)
         self.home.add_autostart_action(self.tray_settings)
@@ -225,6 +241,7 @@ class RoamingDesktop:
             self.recall_button.hide()
 
     def away_changed(self, away):
+        self.courier_wait.stop()
         if self.tray_watch:
             if away:
                 self.tray_watch.start()
@@ -245,7 +262,9 @@ class RoamingDesktop:
             self.tray.setToolTip("明日方舟桌宠 · 正在串门，右键可召回")
         else:
             self.courier_exited()
-            if not self.net.return_portal:
+            if not self.net.return_portal and self.home.return_portal_x is not None and self.home.isHidden():
+                self.home.start_portal_entry(-self.home.facing, self.home.rig.walk_phase())
+            elif not self.net.return_portal:
                 self.home.enter_screen(self.net.return_direction, **self.net.return_pose)
             self.tray.setToolTip("明日方舟桌宠")
 
@@ -253,8 +272,11 @@ class RoamingDesktop:
         if self.outbound_delivery:
             self.files.sender_left(self.outbound_delivery)
             self.outbound_delivery = ""
+            if self.net.active and not self.net.return_portal:
+                self.courier_wait.start()
 
     def courier_returning(self, direction, phase):
+        self.courier_wait.stop()
         self.courier_exited()
         self.home.start_portal_entry(direction, phase)
 
@@ -314,8 +336,9 @@ class RoamingDesktop:
         if guest:
             self.files.guest_left(guest)
             self.drop_duet(guest)
-            if (guest.mode == "walk" and guest.wall_attempt and self.net.identity
-                    and guest.wall_attempt == guest.facing):
+            portal_exit = link.offer and link.offer.get("delivery") and guest.mode in ("walk", "hover")
+            wall_exit = guest.mode == "walk" and guest.wall_attempt == guest.facing
+            if self.net.identity and (portal_exit or wall_exit):
                 self.leaving.add(guest)
                 self.net.departing.add(link)
                 def finished():
@@ -323,7 +346,10 @@ class RoamingDesktop:
                     self.net.departing.discard(link)
                     self.dispose_guest(guest)
                 guest.walkedOut.connect(finished)
-                guest.start_exit(guest.facing)
+                if portal_exit:
+                    guest.start_portal_exit()
+                else:
+                    guest.start_exit(guest.facing)
             else:
                 self.dispose_guest(guest)
 

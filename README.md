@@ -4,11 +4,11 @@
 
 九位干员和新伙伴大肥鱼会沿桌面下沿行走。右键可以直接选择「坐下休息」「后空翻」或「随音乐起舞」。切换角色、人物大小和舞步等选项都在「设置」里。按住手掌、头部、胸口或任意一条小腿，可以用不同的姿势拎起角色。
 
-**2.0 预览版 3** 的中文图文手册涵盖 macOS、Windows 和 Linux 的安装方法，以及抓取、窗沿休息、随音乐起舞和局域网送文件的操作。收发双方都更新后，可在「文件传输信任」设置里向对方申请互信。[预览版下载](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.3) · [仓库内新版手册](output/pdf/桌宠使用说明.pdf) · [预览版 3 随包 PDF](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/download/v2.0.0-preview.3/Arknights-Desktop-Pet-2.0.0-preview.3-User-Guide-zh-CN.pdf)
+**2.0 预览版 4** 的中文图文手册涵盖 macOS、Windows 和 Linux 的安装方法，以及抓取、窗沿休息、随音乐起舞和局域网送文件的操作。本版支持所有角色倒提掉件、松手捡回，以及送达后自动返程。[预览版下载](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.4) · [仓库内新版手册](output/pdf/桌宠使用说明.pdf) · [预览版 4 随包 PDF](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/download/v2.0.0-preview.4/Arknights-Desktop-Pet-2.0.0-preview.4-User-Guide-zh-CN.pdf)
 
 ## 安装 Linux 版
 
-从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.3) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
+从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.4) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
 
 | 架构 | 下载文件后缀 | 构建环境 |
 | --- | --- | --- |
@@ -18,7 +18,7 @@
 在下载目录执行以下命令，将示例版本号换成你下载的版本。解压后也可以在文件管理器里打开 `ArknightsDesktopPet` 目录，双击同名程序。程序自带 Python、Qt 和角色资源，移动时请保留整个目录。
 
 ```sh
-tar -xzf "Arknights-Desktop-Pet-2.0.0-preview.3-Linux-$(uname -m).tar.gz"
+tar -xzf "Arknights-Desktop-Pet-2.0.0-preview.4-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet
 ```
 
@@ -28,11 +28,11 @@ tar -xzf "Arknights-Desktop-Pet-2.0.0-preview.3-Linux-$(uname -m).tar.gz"
 
 ## 安装 Windows 版
 
-从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.3) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。应用内置角色模型和运行环境，可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
+从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.4) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。应用内置角色模型和运行环境，可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
 
 ## 安装 macOS 版
 
-从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.3) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。应用自带角色模型、Python、Qt 和 Spine 运行时，安装后可离线使用。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
+从 [2.0 预览版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0-preview.4) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。应用自带角色模型、Python、Qt 和 Spine 运行时，安装后可离线使用。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
 
 ## 开机启动
 

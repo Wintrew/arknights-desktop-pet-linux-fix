@@ -280,6 +280,7 @@ class Amiya(QWidget):
         self.angle = self.spin = self.weight = self.grip_speed = 0.
         self.velocity = QPointF()
         self.last_cursor = self.grip_offset = QPointF()
+        self.grab_start = None
         self.edge_view = None
         self.portal = None
         self.return_portal_x = None
@@ -713,6 +714,7 @@ class Amiya(QWidget):
             if abs(self.angle) > .6:
                 self.turn_sign = math.copysign(1., self.angle)
         self.last_cursor = event.globalPosition()
+        self.grab_start = QPointF(self.last_cursor)
         self.grip_offset = self.root + self.held_offset() - self.last_cursor
         self.velocity = QPointF()
         self.grip_speed = 0.
@@ -725,6 +727,14 @@ class Amiya(QWidget):
 
     def is_rest_drag(self, position):
         return (position-self.rest_press).manhattanLength() >= QApplication.startDragDistance()
+
+    def drop_lifted_files(self, cursor):
+        if self.grip != LEG or not self.desktop:
+            return
+        has_board = not self.rig.clipboard_dropped and not self.rig.clipboard_image.isNull()
+        lifted = self.grab_start is not None and self.grab_start.y()-cursor.y() >= 18*self.size_percent/100
+        if (self.rig.carrying or has_board) and (lifted or abs(self.angle) >= math.pi/4):
+            self.desktop.files.drop_from_hand(self)
 
     def mouseReleaseEvent(self, event):
         if self.file_press is not None:
@@ -747,6 +757,7 @@ class Amiya(QWidget):
             if cursor != self.last_cursor:
                 self.display = QApplication.screenAt(cursor.toPoint()) or self.display
                 self.place_held(cursor + self.grip_offset, self.display.availableGeometry().bottom()-6)
+            self.drop_lifted_files(cursor)
             offer = self.drag_window_offer(wait=True)
             self.clear_window_highlight()
             if offer:
@@ -768,6 +779,11 @@ class Amiya(QWidget):
                 replacement.sit()
             elif self.mode != "walk":
                 replacement.walk(False)
+            fallen = self.desktop.files.fallen_packets.get(self) if self.desktop else None
+            if fallen and fallen.clipboard:
+                self.desktop.files.clear_fallen_packet(self)
+            elif fallen:
+                replacement.clipboard_dropped = not replacement.clipboard_image.isNull()
             replacement.step(.30 if self.mode in ("rest", "perch") else 0., self.side, self.weight, self.angle*self.facing,
                              self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip)
             self.effects.clear(self)
@@ -1886,9 +1902,6 @@ class Amiya(QWidget):
         recovering = self.mode in ("fall", "land") and self.grip == LEG
         old_center = self.basis().map(self.rig.flip_center()) if recovering else QPointF()
         self.advance_swing(dt, held)
-        if (held and self.grip == LEG and self.rig.name == "缪尔赛思" and abs(self.angle) >= math.pi/2
-                and self.rig.carrying and self.desktop):
-            self.desktop.files.drop_from_hand(self)
         impact, face = self.reaction(dt)
         greeting = self.mode == "hover" and not self.menu_open and not self.rig.carrying and self.hover_time < .66
         speed = dt / (.24 if greeting else .30)
@@ -1911,6 +1924,7 @@ class Amiya(QWidget):
         if held:
             self.grip_offset *= math.exp(-12 * dt)
             self.place_held(cursor + self.grip_offset, floor)
+            self.drop_lifted_files(cursor)
             self.update_window_highlight()
         elif self.mode == "fall":
             self.velocity.setY(self.velocity.y()+1450*dt)

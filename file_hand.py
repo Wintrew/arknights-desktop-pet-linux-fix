@@ -1,5 +1,7 @@
 """Paper packet drawn at the animated palm, in the rig's logical coordinates."""
-from PySide6.QtCore import QPointF, QRectF, Qt
+import math
+
+from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -46,18 +48,28 @@ def paint_packet(painter, rect, angle=-7):
 
 class FallenPacket(QWidget):
     """The visual file bundle, independent of the character and file contents."""
-    def __init__(self, pet):
+    def __init__(self, pet, clipboard=False):
         super().__init__(None, overlay_flags() | Qt.WindowTransparentForInput | Qt.NoDropShadowWindowHint)
         prepare_overlay(self)
         self.display = pet.display
-        rect = packet_rect(pet)
-        self.packet_size = rect.size()
-        self.anchor = pet.root + pet.basis().map(rect.center())
+        self.clipboard = clipboard
+        self.resting_angle = 90. if clipboard else 0.
+        if clipboard:
+            self.image = pet.rig.clipboard_image
+            self.packet_size = QSizeF(self.image.size()) * (pet.rig.standing_height / pet.rig.standing_reach)
+        else:
+            self.packet_size = packet_rect(pet).size()
+        self.anchor = self.hand_position(pet, pet.rig.carry_side)
         self.velocity = QPointF(.18*pet.velocity.x(), 0.)
         self.angle = -115. if pet.angle > 0 else 115.
         self.on_floor = False
         self.reach_time = 0.
-        self.resize(56, 56)
+        span = max(56, math.ceil(math.hypot(self.packet_size.width(), self.packet_size.height())) + 8)
+        self.resize(span, span)
+
+    def hand_position(self, pet, side):
+        point = ((pet.rig.palm(0)+pet.rig.palm(1))/2 if self.clipboard else packet_rect(pet, side).center())
+        return pet.root + pet.basis().map(point)
 
     def place(self, anchor):
         self.move((anchor-QPointF(self.width()/2, self.height()/2)).toPoint())
@@ -67,25 +79,33 @@ class FallenPacket(QWidget):
         if self.on_floor:
             return
         area = self.display.availableGeometry()
-        floor = area.bottom()-6-self.packet_size.height()/2
+        resting_height = self.packet_size.width() if self.clipboard else self.packet_size.height()
+        floor = area.bottom()-6-resting_height/2
         inset = min(60, area.width()/2)
         self.velocity.setY(self.velocity.y()+1150*dt)
         self.anchor += self.velocity*dt
         self.anchor.setX(max(area.left()+inset, min(area.right()-inset, self.anchor.x())))
-        self.angle *= max(0., 1.-5.*dt)
+        self.angle += (self.resting_angle-self.angle)*min(1., 5.*dt)
         if self.anchor.y() >= floor:
             self.anchor.setY(floor)
-            self.angle = 0.
+            self.angle = self.resting_angle
             self.on_floor = True
         self.place(self.anchor)
 
     def lift_to(self, pet, side, blend):
-        target = pet.root + pet.basis().map(packet_rect(pet, side).center())
-        self.angle = -7.*blend
+        target = self.hand_position(pet, side)
+        self.angle = self.resting_angle*(1.-blend)-7.*blend
         self.place(self.anchor*(1.-blend) + target*blend)
 
     def paintEvent(self, event):
         painter = QPainter(self)
         frame = QRectF(QPointF(), self.packet_size)
         frame.moveCenter(QPointF(self.width()/2, self.height()/2))
-        paint_packet(painter, frame, self.angle)
+        if self.clipboard:
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            painter.translate(frame.center())
+            painter.rotate(self.angle)
+            frame.moveCenter(QPointF())
+            painter.drawImage(frame, self.image)
+        else:
+            paint_packet(painter, frame, self.angle)
