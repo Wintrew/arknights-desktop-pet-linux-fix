@@ -18,7 +18,7 @@ def main():
 
     os.chdir(ROOT)
     sys.path.insert(0, str(ROOT))
-    from rig import library_path
+    from deskpet.animation.rig import library_path
 
     library_path()
     subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], check=True)

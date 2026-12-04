@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QApplication
 
-from music import Rhythm
+from deskpet.animation.music import Rhythm
 from pet import Amiya
 
 

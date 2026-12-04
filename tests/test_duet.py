@@ -14,10 +14,10 @@ from PySide6.QtCore import QPoint, QSettings
 from PySide6.QtNetwork import QTcpSocket
 from PySide6.QtWidgets import QApplication
 
-from lan import Link
-from music import Rhythm
+from deskpet.network.lan import Link
+from deskpet.animation.music import Rhythm
 from pet import Amiya
-from roaming_ui import RoamingDesktop
+from deskpet.network.roaming_ui import RoamingDesktop
 from tests.test_displays import Display
 
 

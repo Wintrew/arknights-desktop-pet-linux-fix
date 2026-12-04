@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
-from music import BeatTracker, MusicPhrases, Rhythm, SOFT_MOVES, STAGE_MOVES, choose_move, schedule_move
+from deskpet.animation.music import BeatTracker, MusicPhrases, Rhythm, SOFT_MOVES, STAGE_MOVES, choose_move, schedule_move
 from pet import Amiya
 
 
@@ -153,8 +153,8 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(moods, ["沉稳", "轻快"])
 
     def test_cheer_holds_the_reach_and_nape_through_consecutive_jumps(self):
-        from rig import CHEST, Rig
-        from roster import ROSTER
+        from deskpet.animation.rig import CHEST, Rig
+        from deskpet.animation.roster import ROSTER
         for name in ROSTER:
             with self.subTest(name=name):
                 rig = Rig(name)
@@ -179,7 +179,7 @@ class MusicTest(unittest.TestCase):
                     rig.close()
 
     def test_reference_phrases_keep_stance_and_finish_the_jump(self):
-        from rig import Rig
+        from deskpet.animation.rig import Rig
         rig = Rig()
         self.addCleanup(rig.close)
         rig.walk(False)
@@ -200,8 +200,8 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(frame(6.58, (0, 0, 1)), 0.)
 
     def test_roster_smiles_during_airtime_and_restores_the_landing_face(self):
-        from rig import DANCE_AUTO_FACE, Rig
-        from roster import ROSTER
+        from deskpet.animation.rig import DANCE_AUTO_FACE, Rig
+        from deskpet.animation.roster import ROSTER
         for name in ROSTER:
             with self.subTest(name=name):
                 rig = Rig(name)
@@ -267,8 +267,8 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(pet.dance_move, "轻轻摇头")
 
     def test_supporting_boot_stays_planted(self):
-        from rig import Rig
-        from roster import ROSTER
+        from deskpet.animation.rig import Rig
+        from deskpet.animation.roster import ROSTER
         for name in ROSTER:
             with self.subTest(name=name):
                 rig = Rig(name)

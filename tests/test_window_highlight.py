@@ -7,7 +7,7 @@ from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QWidget
 
-from window_highlight import WindowHighlight
+from deskpet.desktop.window_highlight import WindowHighlight
 
 
 class WindowHighlightTest(unittest.TestCase):

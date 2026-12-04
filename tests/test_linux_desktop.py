@@ -12,7 +12,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya, configure_linux_display, pet_window_flags, visible_region
-from roaming_ui import RoamingDesktop
+from deskpet.network.roaming_ui import RoamingDesktop
 
 
 class LinuxDesktopTest(unittest.TestCase):
@@ -86,11 +86,11 @@ class LinuxDesktopTest(unittest.TestCase):
             settings = QSettings(str(Path(tmp) / "test.ini"), QSettings.IniFormat)
             with patch("pet.QSettings", return_value=settings):
                 home = Amiya()
-            with patch("roaming_ui.sys", SimpleNamespace(platform="linux")):
+            with patch("deskpet.network.roaming_ui.sys", SimpleNamespace(platform="linux")):
                 desktop = RoamingDesktop(home)
             self.addCleanup(desktop.close)
             self.addCleanup(home.hide)
-            with patch("roaming_ui.QSystemTrayIcon.isSystemTrayAvailable") as tray:
+            with patch("deskpet.network.roaming_ui.QSystemTrayIcon.isSystemTrayAvailable") as tray:
                 for close in (True, False):
                     visiting = Mock(offer={"direction": 1})
                     visiting.close.side_effect = lambda: desktop.net.ended(visiting)

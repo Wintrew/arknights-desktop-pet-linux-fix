@@ -2,8 +2,8 @@ import ctypes as ct
 import re
 import unittest
 
-from rig import ROOT, Rig
-from roster import ROSTER
+from deskpet.animation.rig import ROOT, Rig
+from deskpet.animation.roster import ROSTER
 
 
 class NativeRasterTest(unittest.TestCase):

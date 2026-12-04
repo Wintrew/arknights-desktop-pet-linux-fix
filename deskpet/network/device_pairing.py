@@ -7,8 +7,8 @@ import uuid
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QHostAddress
 
-from file_transfer import _close, _recv, _reply_and_close, _secure_client, _send, _thread
-from lan import clean_name, node_id
+from deskpet.network.file_transfer import _close, _recv, _reply_and_close, _secure_client, _send, _thread
+from deskpet.network.lan import clean_name, node_id
 
 
 @dataclass

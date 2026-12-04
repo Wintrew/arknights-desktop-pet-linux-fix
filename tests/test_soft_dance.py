@@ -1,8 +1,8 @@
 import math
 import unittest
 
-from rig import CHEST, DANCE_AUTO_FACE, Rig
-from roster import ROSTER
+from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, Rig
+from deskpet.animation.roster import ROSTER
 
 
 class SoftDanceTest(unittest.TestCase):

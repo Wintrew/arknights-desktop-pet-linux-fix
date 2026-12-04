@@ -10,11 +10,11 @@ from PySide6.QtCore import QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QContextMenuEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QMenu
 
-from music import Rhythm
+from deskpet.animation.music import Rhythm
 from pet import Amiya
-from rig import CHEST, LEG, Rig
-from roster import ROSTER
-from window_seat import find_seat
+from deskpet.animation.rig import CHEST, LEG, Rig
+from deskpet.animation.roster import ROSTER
+from deskpet.desktop.window_seat import find_seat
 
 
 def window(rect, native_id=1, seatable=True):

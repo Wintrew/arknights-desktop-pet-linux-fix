@@ -13,8 +13,8 @@ from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya, visible_region
-from rig import CHEST, Rig, ROOT
-from roster import ROSTER
+from deskpet.animation.rig import CHEST, Rig, ROOT
+from deskpet.animation.roster import ROSTER
 
 
 class RenderingTest(unittest.TestCase):

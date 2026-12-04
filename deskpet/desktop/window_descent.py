@@ -3,7 +3,7 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QPainter
-from roster import ROSTER
+from deskpet.animation.roster import ROSTER
 
 
 def ease(value):
@@ -19,7 +19,7 @@ class WindowDescent:
     release_turn_time = .29
 
     def __init__(self, pet):
-        from window_hang import WindowHang
+        from deskpet.desktop.window_hang import WindowHang
         self.back = WindowHang(pet.rig.name)
         hips = pet.root + pet.basis().map(pet.rig.hip())
         hands = [pet.basis().map(pet.rig.palm(i)) for i in ROSTER[pet.rig.name].hand_sides]

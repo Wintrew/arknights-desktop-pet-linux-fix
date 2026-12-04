@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-import autostart
+from deskpet.desktop import autostart
 
 
 class LoginItemTest(unittest.TestCase):
@@ -61,7 +61,7 @@ class LoginItemTest(unittest.TestCase):
         if os.name != "nt":
             exe.symlink_to(self.root / "system-python")
         self.patch(patch.object(sys, "executable", str(exe)))
-        self.assertEqual(autostart._command(), [str(exe), str(Path(autostart.__file__).with_name("pet.py"))])
+        self.assertEqual(autostart._command(), [str(exe), str(Path(__file__).resolve().parents[1] / "pet.py")])
 
     def test_xdg_entry_can_be_disabled_or_retargeted(self):
         self.patch(patch.object(sys, "platform", "linux"))

@@ -11,7 +11,7 @@ cc -O2 -std=c99 -dynamiclib -arch arm64 -arch x86_64 -mmacosx-version-min=14.4 \
 from pathlib import Path
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QImage, QPainter
-from rig import Rig
+from deskpet.animation.rig import Rig
 rig = Rig()
 rig.step(.2, 0, 0, 0)
 icon = QImage(512, 512, QImage.Format_ARGB32_Premultiplied)

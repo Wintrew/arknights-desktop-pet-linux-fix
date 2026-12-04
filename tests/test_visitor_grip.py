@@ -10,10 +10,10 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtNetwork import QTcpSocket
 from PySide6.QtWidgets import QApplication, QWidget
 
-from file_hand import packet_rect
+from deskpet.network.file_hand import packet_rect
 from pet import Amiya
-from rig import CHEST
-from roaming_ui import RoamingDesktop
+from deskpet.animation.rig import CHEST
+from deskpet.network.roaming_ui import RoamingDesktop
 
 
 class VisitorGripTest(unittest.TestCase):

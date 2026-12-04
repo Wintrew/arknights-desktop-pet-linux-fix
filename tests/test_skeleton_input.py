@@ -1,8 +1,8 @@
 import ctypes
 import unittest
 
-from rig import ROOT, load_library
-from roster import ROSTER
+from deskpet.animation.rig import ROOT, load_library
+from deskpet.animation.roster import ROSTER
 
 
 class SkeletonInputTest(unittest.TestCase):

@@ -4,8 +4,8 @@ import time
 from PySide6.QtWidgets import QSystemTrayIcon
 from PySide6.QtDBus import QDBusConnection
 
-from roaming_ui import RoamingDesktop
-from roster import ROSTER
+from deskpet.network.roaming_ui import RoamingDesktop
+from deskpet.animation.roster import ROSTER
 
 
 def check_desktop(app, pet_type):

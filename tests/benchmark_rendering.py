@@ -78,9 +78,8 @@ def main():
         parser.error("--seconds must be positive")
     sys.path.insert(0, str(args.root.resolve()))
     import pet as pet_module
-    from music import Rhythm
-    from rig import DENSITY
-    from roster import ROSTER
+    # Read these from the selected checkout, including pre-package baselines.
+    Rhythm, DENSITY, ROSTER = pet_module.Rhythm, pet_module.DENSITY, pet_module.ROSTER
 
     if any(name not in ROSTER or ROSTER[name].motion_asset for name in args.roles):
         parser.error("--roles must be Spine characters with an atlas")

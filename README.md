@@ -6,6 +6,10 @@
 
 **2.0 正式版**支持局域网设备互信、加密送件，以及所有角色倒提掉件、松手捡回和送达后自动返程。这一版也改善了角色轮廓的毛边，降低了多人同屏和背身跳舞时的渲染开销。[下载 2.0 正式版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0) · [在线阅读中文手册](output/pdf/桌宠使用说明.pdf) · [下载手册 PDF](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/download/v2.0.0/Arknights-Desktop-Pet-2.0.0-User-Guide-zh-CN.pdf)
 
+| 干员在桌面散步 | 串门后一起跳舞 | 帮忙送文件 |
+| :---: | :---: | :---: |
+| ![缪尔赛思、阿米娅和塞雷娅](docs/manual/images/cover.webp) | ![缪尔赛思和阿米娅面对面跳舞](docs/manual/images/duet.webp) | ![选择接收设备，阿米娅准备送件](docs/manual/images/delivery.webp) |
+
 ## 安装 Linux 版
 
 从 [2.0 正式版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
@@ -108,6 +112,8 @@ macOS 首次开启需要允许录制系统音频，可在系统设置的「隐�
 接收文件保存在系统「下载」目录下的「明日方舟桌宠」文件夹，保留 `.env`、`.gitignore` 等隐藏文件名，同名文件自动编号。整批校验失败时会清理该批暂存，下次发送需重新投递。对方桌面访客已满或串门中断时，已送达的文件也可以在接收电脑上取走。
 
 ## 从源码运行
+
+[pet.py](pet.py) 是桌宠的启动入口。[deskpet/animation](deskpet/animation) 负责角色、骨骼和音乐编舞，[deskpet/desktop](deskpet/desktop) 负责窗口、显示器和系统集成，[deskpet/network](deskpet/network) 负责局域网串门、设备互信和文件收发。
 
 双击 macOS 的 `启动阿米娅.command`。首次启动需要 Python 3.10+、C 编译器（macOS 可用 Xcode Command Line Tools）和网络来安装 PySide6。脚本在项目内创建虚拟环境，首次运行或 C 源码更改后编译 Spine 模块。之后可以离线运行。
 

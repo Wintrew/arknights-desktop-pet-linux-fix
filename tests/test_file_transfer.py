@@ -15,9 +15,9 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtWidgets import QApplication
 
-import file_transfer as ft
-from file_identity import FileIdentity
-from lan import Roaming
+from deskpet.network import file_transfer as ft
+from deskpet.network.file_identity import FileIdentity
+from deskpet.network.lan import Roaming
 
 
 class Network(QObject):
@@ -138,7 +138,7 @@ class FileTransferTest(unittest.TestCase):
         incoming.write_text("第二份", encoding="utf-8")
         self.shelf.mkdir()
         (self.shelf / incoming.name).write_text("第一份", encoding="utf-8")
-        with patch("file_transfer.os.link", side_effect=OSError(errno.ENOTSUP, "no hard links")):
+        with patch("deskpet.network.file_transfer.os.link", side_effect=OSError(errno.ENOTSUP, "no hard links")):
             key = self.tx.send(self.right.identity, [incoming])
             self.until(lambda: self.offers)
             self.rx.accept(key, self.shelf)
@@ -160,7 +160,7 @@ class FileTransferTest(unittest.TestCase):
                 raise TimeoutError()
             return digest(path, job)
 
-        with patch("file_transfer._digest", side_effect=delayed_digest):
+        with patch("deskpet.network.file_transfer._digest", side_effect=delayed_digest):
             key = self.tx.send(self.right.identity, [p])
             self.until(hashing.is_set)
             # Discovery still has the chosen ID and address, but this listener
@@ -248,7 +248,7 @@ class FileTransferTest(unittest.TestCase):
                 sock.shutdown(socket.SHUT_WR)
                 raise ConnectionResetError("interrupt body")
             return msg
-        with patch("file_transfer._send", side_effect=cut_ack), patch("file_transfer._recv", side_effect=cut_body):
+        with patch("deskpet.network.file_transfer._send", side_effect=cut_ack), patch("deskpet.network.file_transfer._recv", side_effect=cut_body):
             key = self.send([p])
             self.until(lambda: key in self.sent and self.saved, 15)
         self.assertEqual(records, [0, ft.CHUNK+391])
@@ -308,7 +308,7 @@ class FileTransferTest(unittest.TestCase):
         path.touch()
         key = self.tx.send(self.right.identity, [path])
         self.until(lambda: self.offers)
-        with patch("file_transfer._secure_client", side_effect=ft.InvalidOffer("无法验证设备")) as handshake:
+        with patch("deskpet.network.file_transfer._secure_client", side_effect=ft.InvalidOffer("无法验证设备")) as handshake:
             self.right.fileStatusRequested.emit(self.left.identity)
             self.until(lambda: key not in self.rx._checking)
             handshake.assert_called_once()
@@ -338,7 +338,7 @@ class FileTransferTest(unittest.TestCase):
                 staged.set()
                 resume.wait(8)
             real_send(sock, msg)
-        with patch("file_transfer._send", side_effect=pause_at_first_part):
+        with patch("deskpet.network.file_transfer._send", side_effect=pause_at_first_part):
             key = self.send([p])
             try:
                 self.until(staged.is_set)
@@ -383,7 +383,7 @@ class FileTransferTest(unittest.TestCase):
                 sock.shutdown(socket.SHUT_WR)
                 raise ConnectionResetError()
             return msg
-        with patch("file_transfer._recv", side_effect=interrupt):
+        with patch("deskpet.network.file_transfer._recv", side_effect=interrupt):
             first = self.send([p])
             self.until(lambda: self.rx.jobs[first].state == "paused")
             self.rx.stop()
@@ -397,7 +397,7 @@ class FileTransferTest(unittest.TestCase):
             if msg.get("type") == "next":
                 offsets.append(msg["offset"])
             return real_send(sock, msg)
-        with patch("file_transfer._send", side_effect=observe):
+        with patch("deskpet.network.file_transfer._send", side_effect=observe):
             second = self.tx.send(self.right.identity, [p])
             self.until(lambda: self.offers)
             self.assertNotEqual(first, second)

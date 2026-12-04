@@ -10,19 +10,19 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QStandardPaths, Qt
 from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
-import autostart
-from operator_effects import OperatorEffects
-from displays import display_neighbor
-from file_portal import FilePortal
-from file_hand import draw_packet, packet_rect
-from media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
-from music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
-from rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
-from roster import ROSTER
-from window_edges import HostLayer, reveal_windows_overlay, visible_windows, window_exists
-from window_highlight import WindowHighlight
-from window_descent import WindowDescent
-from window_seat import find_seat
+from deskpet.desktop import autostart
+from deskpet.animation.operator_effects import OperatorEffects
+from deskpet.desktop.displays import display_neighbor
+from deskpet.network.file_portal import FilePortal
+from deskpet.network.file_hand import draw_packet, packet_rect
+from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
+from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
+from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
+from deskpet.animation.roster import ROSTER
+from deskpet.desktop.window_edges import HostLayer, reveal_windows_overlay, visible_windows, window_exists
+from deskpet.desktop.window_highlight import WindowHighlight
+from deskpet.desktop.window_descent import WindowDescent
+from deskpet.desktop.window_seat import find_seat
 
 
 @lru_cache(maxsize=1)
@@ -2049,7 +2049,7 @@ class Amiya(QWidget):
 
 
 def run_desktop(app, role=None):
-    from single_instance import acquire_instance
+    from deskpet.desktop.single_instance import acquire_instance
 
     directory = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
     try:
@@ -2062,7 +2062,7 @@ def run_desktop(app, role=None):
         return 0
 
     with lock:
-        from roaming_ui import RoamingDesktop
+        from deskpet.network.roaming_ui import RoamingDesktop
         app.setQuitOnLastWindowClosed(False)
         pet = Amiya(role)
         desktop = RoamingDesktop(pet)
@@ -2082,14 +2082,14 @@ if __name__ == "__main__":
             print(wayland_message, file=sys.stderr, flush=True)
     app = QApplication(sys.argv)
     if sys.argv[1:] == ["--check-linux-desktop"]:
-        from linux_desktop_check import check_desktop
+        from deskpet.desktop.linux_desktop_check import check_desktop
         sys.exit(check_desktop(app, Amiya))
     if (sys.platform.startswith("linux") and "--check-assets" not in sys.argv
             and app.platformName().startswith("wayland")):
         QMessageBox.information(None, "明日方舟桌宠 · 需要 X11 或 XWayland", wayland_message)
         sys.exit(1)
     if sys.argv[1:] == ["--check-assets"]:
-        from window_hang import WindowHang
+        from deskpet.desktop.window_hang import WindowHang
         bench_image()
         for role in ROSTER:
             model = Rig(role)

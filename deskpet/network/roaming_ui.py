@@ -7,10 +7,11 @@ from PySide6.QtCore import QStandardPaths, QTimer
 from PySide6.QtGui import QCursor, QIcon
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox, QPushButton, QSystemTrayIcon
 
-from displays import display_distance, display_neighbor
-from duet import Duet
-from file_courier import FileCourier
-from lan import Roaming, clean_name
+from deskpet import ROOT
+from deskpet.desktop.displays import display_distance, display_neighbor
+from deskpet.animation.duet import Duet
+from deskpet.network.file_courier import FileCourier
+from deskpet.network.lan import Roaming, clean_name
 
 
 class RecallButton(QPushButton):
@@ -63,7 +64,7 @@ class RoamingDesktop:
         self.courier_wait.setInterval(6000)
         self.courier_wait.timeout.connect(self.net.recall)
         home.walkedOut.connect(self.courier_exited)
-        icon = QIcon(str(Path(__file__).resolve().parent / "packaging" / "Amiya.ico"))
+        icon = QIcon(str(ROOT / "packaging" / "Amiya.ico"))
         self.tray = QSystemTrayIcon(icon, home)
         self.tray_menu = QMenu()
         self.tray_recall = self.add_recall_action(self.tray_menu)

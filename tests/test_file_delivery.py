@@ -14,13 +14,13 @@ from PySide6.QtNetwork import QHostAddress
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from file_courier import FileCourier
-from file_identity import FileIdentity
-from file_trust import TrustedDevices, TRUST_LIFETIME
+from deskpet.network.file_courier import FileCourier
+from deskpet.network.file_identity import FileIdentity
+from deskpet.network.file_trust import TrustedDevices, TRUST_LIFETIME
 from pet import Amiya
-from rig import LEG
-from roaming_ui import RoamingDesktop
-from roster import ROSTER
+from deskpet.animation.rig import LEG
+from deskpet.network.roaming_ui import RoamingDesktop
+from deskpet.animation.roster import ROSTER
 
 
 class CourierDeliveryTest(unittest.TestCase):
@@ -351,7 +351,7 @@ class CourierDeliveryTest(unittest.TestCase):
 
             self.drop(desk.home, [other])
             local, = desk.files.parcels
-            from file_hand import packet_rect
+            from deskpet.network.file_hand import packet_rect
             from PySide6.QtGui import QContextMenuEvent
             from PySide6.QtWidgets import QMenu
 
@@ -462,7 +462,7 @@ class CourierDeliveryTest(unittest.TestCase):
         sender, receiver = self.desk("发件"), self.desk("收件")
         path = self.root / "文件.txt"
         path.write_bytes(b"wall handshake")
-        with patch("lan.random.random", return_value=0.):
+        with patch("deskpet.network.lan.random.random", return_value=0.):
             sender.home.wallHit.emit(1)
         self.assertIsNotNone(sender.net.pending)
         self.drop(sender.home, [path])
@@ -474,7 +474,7 @@ class CourierDeliveryTest(unittest.TestCase):
             sender.home.wallHit.emit(1)
             self.assertIsNone(sender.net.pending)
             return Qt.IgnoreAction
-        with patch.object(QDrag, "exec", hit_wall_while_dragging), patch("lan.random.random", return_value=0.):
+        with patch.object(QDrag, "exec", hit_wall_while_dragging), patch("deskpet.network.lan.random.random", return_value=0.):
             item.shelf.start_drag()
         self.until(lambda: item.state == "dispatch" and receiver.guests)
         link, = receiver.guests
@@ -494,7 +494,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.finish_portal(guest)
         messages = []
         sender.net.active.packet.connect(lambda link, message: messages.append(message["type"]))
-        with patch("lan.random.random", return_value=0.), patch("lan.random.choice", return_value=third.net.identity):
+        with patch("deskpet.network.lan.random.random", return_value=0.), patch("deskpet.network.lan.random.choice", return_value=third.net.identity):
             receiver.net.guest_wall(guest.visit_link, 1, phase=.5)
             self.until(lambda: "wall" in messages)
         self.assertIsNone(sender.net.pending)
@@ -556,7 +556,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertIsNone(sender.net.active)
 
     def test_opt_in_autoaccepts_only_authenticated_sender_until_revoked(self):
-        clock = self.enterContext(patch("file_trust.time", return_value=1_800_000_000.))
+        clock = self.enterContext(patch("deskpet.network.file_trust.time", return_value=1_800_000_000.))
         sender, receiver, other = (self.desk(name, paired=False) for name in ("博士", "收件", "博士"))
         source = self.root / "note.txt"
         source.write_bytes(b"notes")

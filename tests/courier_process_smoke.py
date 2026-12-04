@@ -161,10 +161,10 @@ def run_peer(folder, sender, mode):
     from PySide6.QtWidgets import QApplication, QWidget
 
     sys.path.insert(0, str(ROOT))
-    from file_courier import FileCourier
+    from deskpet.network.file_courier import FileCourier
     from pet import Amiya
-    from rig import CHEST
-    from roaming_ui import RoamingDesktop
+    from deskpet.animation.rig import CHEST
+    from deskpet.network.roaming_ui import RoamingDesktop
 
     app = QApplication([])
     probes = {"cocoa": cocoa_window_probe, "windows": windows_window_probe}
@@ -180,7 +180,7 @@ def run_peer(folder, sender, mode):
     own, peer = ("sender", "receiver") if sender else ("receiver", "sender")
     store = QSettings(str(folder / (own + ".ini")), QSettings.IniFormat)
     payload = folder / "送件测试.bin"
-    with (patch("pet.QSettings", return_value=store), patch("lan.random", wraps=random) as travel_random,
+    with (patch("pet.QSettings", return_value=store), patch("deskpet.network.lan.random", wraps=random) as travel_random,
           patch.object(FileCourier, "directory", property(lambda _: folder / "inbox"))):
         home = Amiya("缪尔赛思" if sender else "阿米娅")
         desk = RoamingDesktop(home, identity_directory=folder / own)

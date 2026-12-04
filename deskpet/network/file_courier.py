@@ -10,13 +10,13 @@ from PySide6.QtCore import QObject, QStandardPaths, Qt, QThreadPool, QTimer, Sig
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QToolTip
 
-from displays import display_distance
-from file_hand import FallenPacket
-from file_transfer import FileTransfer, MAX_FILES, MAX_FILE_SIZE, publish_file
-from device_pairing import DevicePairing
-from file_trust import TrustedDevices
-from window_edges import HostLayer
-from file_widgets import DevicePicker, FileShelf, PairInvitation, TrustList
+from deskpet.desktop.displays import display_distance
+from deskpet.network.file_hand import FallenPacket
+from deskpet.network.file_transfer import FileTransfer, MAX_FILES, MAX_FILE_SIZE, publish_file
+from deskpet.network.device_pairing import DevicePairing
+from deskpet.network.file_trust import TrustedDevices
+from deskpet.desktop.window_edges import HostLayer
+from deskpet.network.file_widgets import DevicePicker, FileShelf, PairInvitation, TrustList
 
 
 @dataclass(eq=False)

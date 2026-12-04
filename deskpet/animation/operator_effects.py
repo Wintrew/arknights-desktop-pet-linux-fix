@@ -2,13 +2,14 @@
 import math
 import time
 from functools import lru_cache
-from pathlib import Path
 
 from PySide6.QtCore import QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-ASSETS = Path(__file__).resolve().parent/"assets/effects"
+from deskpet import ROOT
+
+ASSETS = ROOT / "assets/effects"
 ANGEL = "新约能天使"
 TALULAH = "塔露拉（友方）"
 

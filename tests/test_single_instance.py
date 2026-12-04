@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from single_instance import acquire_instance
+from deskpet.desktop.single_instance import acquire_instance
 
 
 class SingleInstanceTest(unittest.TestCase):
@@ -14,7 +14,7 @@ class SingleInstanceTest(unittest.TestCase):
             directory = Path(temp)
             child = subprocess.Popen(
                 [sys.executable, "-c",
-                 "from pathlib import Path\nfrom single_instance import acquire_instance\n"
+                 "from pathlib import Path\nfrom deskpet.desktop.single_instance import acquire_instance\n"
                  "import sys\nlock = acquire_instance(Path(sys.argv[1]))\n"
                  "print(bool(lock), flush=True)\nsys.stdin.read()",
                  temp], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)

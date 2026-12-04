@@ -7,8 +7,8 @@ import time
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QAbstractSocket, QHostAddress, QNetworkInterface, QTcpServer, QTcpSocket, QUdpSocket
 
-from file_identity import FileIdentity
-from roster import ROSTER
+from deskpet.network.file_identity import FileIdentity
+from deskpet.animation.roster import ROSTER
 
 
 DISCOVERY_PORT = 45932

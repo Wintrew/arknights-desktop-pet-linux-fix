@@ -17,7 +17,7 @@ from pathlib import Path
 from PIL import Image
 
 from bake import HD_REAR_ATLASES, MODELS, SCALE, library, load_model
-from roster import ROSTER
+from deskpet.animation.roster import ROSTER
 
 
 def render_figure(api, model, reset, draw, key, sway, move):

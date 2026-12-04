@@ -8,10 +8,10 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
-from music import Rhythm
+from deskpet.animation.music import Rhythm
 from pet import Amiya
-from rig import CHEST, DANCE_AUTO_FACE, Rig
-from roster import ROSTER
+from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, Rig
+from deskpet.animation.roster import ROSTER
 
 
 class StageDanceTest(unittest.TestCase):

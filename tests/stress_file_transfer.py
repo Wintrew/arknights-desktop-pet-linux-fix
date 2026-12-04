@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from tests import test_file_transfer as fixture
-import file_transfer as ft
+from deskpet.network import file_transfer as ft
 
 
 def digest(path):
@@ -66,7 +66,7 @@ class TransferStress(unittest.TestCase):
                     raise ConnectionResetError("simulated link loss")
             return msg
 
-        with patch("file_transfer._recv", interrupt_once):
+        with patch("deskpet.network.file_transfer._recv", interrupt_once):
             key = link.send([path])
             link.until(lambda: key in link.sent and link.saved, 320)
         self.assertEqual(offsets, [0, 8*ft.CHUNK])

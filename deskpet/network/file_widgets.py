@@ -13,11 +13,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLa
                                QListWidget, QListWidgetItem, QPushButton, QStyle, QStyledItemDelegate,
                                QVBoxLayout, QWidget)
 
-from roster import ROSTER
+from deskpet import ROOT
+from deskpet.animation.roster import ROSTER
 
 
 FILE_SHELF_MIME = "application/x-ark-desktop-pet-file-shelf"
-PORTRAITS = Path(__file__).resolve().parent / "assets" / "portraits"
+PORTRAITS = ROOT / "assets" / "portraits"
 INK = QColor("#eff6f8")
 MUTED = QColor("#acc3c8")
 ACCENT = QColor("#81e1dc")
@@ -442,7 +443,7 @@ def file_glyph(p, rect):
 
 def mac_file_drag(paths, token):
     import ctypes as ct
-    from rig import library_path
+    from deskpet.animation.rig import library_path
 
     lib = ct.CDLL(str(library_path()))
     lib.pet_begin_file_drag.argtypes = [ct.POINTER(ct.c_char_p), ct.c_int, ct.c_char_p]

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
-from music import Rhythm
+from deskpet.animation.music import Rhythm
 from pet import Amiya
 
 

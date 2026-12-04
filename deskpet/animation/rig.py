@@ -4,14 +4,13 @@ import math
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QImage, QPainter, QTransform
 
-from roster import ROSTER
+from deskpet import ROOT
+from deskpet.animation.roster import ROSTER
 
-ROOT = Path(__file__).resolve().parent
 SIZE = 576  # Leave room below the origin for Amiya's seated boots.
 BASE = QPointF(256, 456)
 SCALE = 0.94
@@ -150,7 +149,7 @@ class Rig:
         self.carry_side = 0
         self.costume = None
         if profile.motion_asset:
-            from whale_costume import WhaleCostume
+            from deskpet.animation.whale_costume import WhaleCostume
             self.costume = WhaleCostume(self)
         self.set_scale(factor)
         self.frame = QImage()
@@ -258,7 +257,7 @@ class Rig:
             self.draw_front()
             return
         if self.turn_view is None:
-            from dance_turn import DanceTurn
+            from deskpet.animation.dance_turn import DanceTurn
             self.turn_view = DanceTurn(self.name)
         multiplier = self.frame.width() / self.size
         self.turn_projection = self.turn_view.composite(

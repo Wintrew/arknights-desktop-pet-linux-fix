@@ -3,9 +3,9 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import QPointF, QRect
 
-from roster import ROSTER
-from window_descent import WindowDescent
-from window_hang import WindowHang
+from deskpet.animation.roster import ROSTER
+from deskpet.desktop.window_descent import WindowDescent
+from deskpet.desktop.window_hang import WindowHang
 
 
 class WindowHangFramesTest(unittest.TestCase):

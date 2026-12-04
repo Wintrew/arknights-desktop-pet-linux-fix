@@ -1,15 +1,15 @@
 """Rear-view window descent frames anchored at the hands and the bottom of the boots."""
 import json
 from functools import cached_property, lru_cache
-from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtGui import QImage
 
-from roster import ROSTER
+from deskpet import ROOT
+from deskpet.animation.roster import ROSTER
 
 
-ASSETS = Path(__file__).resolve().parent / "assets" / "hang"
+ASSETS = ROOT / "assets" / "hang"
 
 
 @lru_cache(maxsize=1)

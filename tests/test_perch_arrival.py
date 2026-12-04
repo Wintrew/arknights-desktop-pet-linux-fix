@@ -11,9 +11,9 @@ from PySide6.QtCore import QPointF, QRect, QSettings
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya
-from rig import HAND, CHEST, LEG
-from roster import ROSTER
-from window_seat import Seat
+from deskpet.animation.rig import HAND, CHEST, LEG
+from deskpet.animation.roster import ROSTER
+from deskpet.desktop.window_seat import Seat
 
 
 class PerchArrivalTest(unittest.TestCase):

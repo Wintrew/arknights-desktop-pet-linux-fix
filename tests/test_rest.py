@@ -12,7 +12,7 @@ from PySide6.QtGui import QContextMenuEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from pet import Amiya, ROSTER
-from rig import CHEST, HAND, LEG
+from deskpet.animation.rig import CHEST, HAND, LEG
 
 
 class RestTest(unittest.TestCase):

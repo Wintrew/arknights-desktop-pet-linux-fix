@@ -2,7 +2,7 @@
 import json
 from time import time
 
-from lan import node_id
+from deskpet.network.lan import node_id
 
 
 # Receive-only grants from older versions never authorize sending files.

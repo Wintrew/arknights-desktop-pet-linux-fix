@@ -1,11 +1,11 @@
 """Foot-centred rear-view frames rendered from the default Spine outfits."""
 import math
-from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
-from roster import ROSTER
+from deskpet import ROOT
+from deskpet.animation.roster import ROSTER
 
 
 class BackView:
@@ -13,7 +13,7 @@ class BackView:
 
     def __init__(self, name, move=None):
         profile = ROSTER[name]
-        assets = Path(__file__).resolve().parent / "assets"
+        assets = ROOT / "assets"
         self.columns, self.rows = (6, 4) if move else (4, 2)
         if move:
             suffix = {"背身踏拍": "step", "背身回望": "glance"}[move]

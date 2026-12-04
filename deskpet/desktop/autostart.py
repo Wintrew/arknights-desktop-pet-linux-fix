@@ -9,6 +9,8 @@ import sys
 from tempfile import NamedTemporaryFile
 from xml.parsers.expat import ExpatError
 
+from deskpet import ROOT
+
 APP_ID = "io.github.tangjiewei0336.arknights-desktop-pet"
 AGENT_LABEL = APP_ID + ".login"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -24,7 +26,7 @@ def _command():
         return [str(exe)]
     if sys.platform == "win32" and exe.with_name("pythonw.exe").is_file():
         exe = exe.with_name("pythonw.exe")
-    return [str(exe), str(Path(__file__).resolve().with_name("pet.py"))]
+    return [str(exe), str(ROOT / "pet.py")]
 
 
 def _entry_path():

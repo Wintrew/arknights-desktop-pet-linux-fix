@@ -5,7 +5,7 @@ from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from file_widgets import overlay_flags, prepare_overlay
+from deskpet.network.file_widgets import overlay_flags, prepare_overlay
 
 
 def packet_rect(pet, side=None):

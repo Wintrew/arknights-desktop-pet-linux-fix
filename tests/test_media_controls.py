@@ -12,7 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya
-from rig import CHEST
+from deskpet.animation.rig import CHEST
 
 
 class MediaControlsTest(unittest.TestCase):

@@ -10,8 +10,8 @@ from PySide6.QtGui import QDrag, QDropEvent, QFontMetrics, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from file_widgets import DevicePicker, DiscardCorner, FILE_SHELF_MIME, FileShelf, font_px, portrait
-from roster import ROSTER
+from deskpet.network.file_widgets import DevicePicker, DiscardCorner, FILE_SHELF_MIME, FileShelf, font_px, portrait
+from deskpet.animation.roster import ROSTER
 
 
 class FileWidgetTest(unittest.TestCase):

@@ -10,7 +10,7 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya
-from window_edges import WindowEdge
+from deskpet.desktop.window_edges import WindowEdge
 
 
 class DragToWindowTest(unittest.TestCase):

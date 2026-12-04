@@ -7,7 +7,7 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
-from file_portal import FilePortal
+from deskpet.network.file_portal import FilePortal
 from pet import Amiya
 
 

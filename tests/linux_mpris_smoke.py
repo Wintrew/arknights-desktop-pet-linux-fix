@@ -47,7 +47,7 @@ def fake_players():
 def check():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from PySide6.QtCore import QCoreApplication
-    from media_controls import LinuxMediaControls, mpris_command
+    from deskpet.desktop.media_controls import LinuxMediaControls, mpris_command
 
     app = QCoreApplication([])
     assert "MPRIS" in mpris_command(1)[1]

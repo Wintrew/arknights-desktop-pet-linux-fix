@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QRect, Qt
 
-from window_edges import HostLayer, WindowEdge, _win_order, _on_screen, _WindowCache, _windows_windows
+from deskpet.desktop.window_edges import HostLayer, WindowEdge, _win_order, _on_screen, _WindowCache, _windows_windows
 
 
 class WindowEdgesTest(unittest.TestCase):
@@ -62,8 +62,8 @@ class WindowEdgesTest(unittest.TestCase):
                 widget.isVisible.return_value = True
                 widget.winId.return_value = 72
                 layer = HostLayer()
-                with (patch("window_edges.QGuiApplication.platformName", return_value="xcb"),
-                      patch("window_edges._x11_order") as order):
+                with (patch("deskpet.desktop.window_edges.QGuiApplication.platformName", return_value="xcb"),
+                      patch("deskpet.desktop.window_edges._x11_order") as order):
                     layer.sync(widget, 18)
                     layer.sync(widget, 18)
                     layer.sync(widget, 0)

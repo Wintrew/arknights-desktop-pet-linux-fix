@@ -3,7 +3,7 @@ import math
 import random
 import unittest
 
-from music import BeatTracker, MusicPhrases, Rhythm, choose_move
+from deskpet.animation.music import BeatTracker, MusicPhrases, Rhythm, choose_move
 
 
 class AnalysisTest(unittest.TestCase):

@@ -1,8 +1,8 @@
 import math
 import unittest
 
-from rig import Rig
-from roster import ROSTER
+from deskpet.animation.rig import Rig
+from deskpet.animation.roster import ROSTER
 
 
 class DanceLegTest(unittest.TestCase):

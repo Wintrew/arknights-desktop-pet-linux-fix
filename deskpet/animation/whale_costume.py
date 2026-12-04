@@ -2,15 +2,16 @@
 import ctypes as ct
 import math
 from functools import lru_cache
-from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QTransform
 
+from deskpet import ROOT
+
 
 @lru_cache(maxsize=1)
 def parts():
-    root = Path(__file__).resolve().parent / "assets/dafeiyu"
+    root = ROOT / "assets/dafeiyu"
     images = {}
     for name in ("head", "back", "hair", "tail", "dress", "dress_back",
                  "upper_arm", "sleeve", "hand", "thigh", "sock", "shoe"):

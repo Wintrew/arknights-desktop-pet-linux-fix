@@ -2,7 +2,7 @@
 import math
 import random
 
-from music import schedule_move
+from deskpet.animation.music import schedule_move
 
 
 class Duet:

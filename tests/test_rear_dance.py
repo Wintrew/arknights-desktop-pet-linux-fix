@@ -4,10 +4,10 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
-from backview import BackView
-from music import REAR_MOVES, Rhythm, choose_move
+from deskpet.animation.backview import BackView
+from deskpet.animation.music import REAR_MOVES, Rhythm, choose_move
 from pet import Amiya
-from roster import ROSTER
+from deskpet.animation.roster import ROSTER
 
 
 class RearDanceTest(unittest.TestCase):

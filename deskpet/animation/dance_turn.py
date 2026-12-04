@@ -4,7 +4,7 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QTransform
 
-from backview import BackView
+from deskpet.animation.backview import BackView
 
 
 class DanceTurn:

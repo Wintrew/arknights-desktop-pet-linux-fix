@@ -24,7 +24,7 @@ class _MacWindow(ct.Structure):
 
 @lru_cache(maxsize=1)
 def _mac_reader():
-    from rig import library_path
+    from deskpet.animation.rig import library_path
     read = ct.CDLL(str(library_path())).pet_visible_windows
     read.argtypes = [ct.POINTER(_MacWindow), ct.c_int]
     read.restype = ct.c_int
@@ -253,7 +253,7 @@ def visible_windows(wait=False, screen=None):
 
 @lru_cache(maxsize=1)
 def _mac_layer_api():
-    from rig import library_path
+    from deskpet.animation.rig import library_path
     lib = ct.CDLL(str(library_path()))
     lib.pet_host_layer.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_int]
     lib.pet_host_layer.restype = ct.c_int

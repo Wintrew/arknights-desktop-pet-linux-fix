@@ -19,7 +19,7 @@ import time
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from music import MusicInput
+from deskpet.animation.music import MusicInput
 
 
 def wait_for(check, description, timeout=5):

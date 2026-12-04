@@ -6,11 +6,11 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
-from backview import BackView
-from music import Rhythm
+from deskpet.animation.backview import BackView
+from deskpet.animation.music import Rhythm
 from pet import Amiya
-from rig import DANCE_AUTO_FACE, Rig
-from roster import ROSTER
+from deskpet.animation.rig import DANCE_AUTO_FACE, Rig
+from deskpet.animation.roster import ROSTER
 
 
 class DanceTurnTest(unittest.TestCase):

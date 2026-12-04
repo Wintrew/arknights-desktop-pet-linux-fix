@@ -14,10 +14,10 @@ from PySide6.QtCore import QPoint, QRect, QSettings
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtWidgets import QApplication
 
-from lan import Roaming
-from music import Rhythm
+from deskpet.network.lan import Roaming
+from deskpet.animation.music import Rhythm
 from pet import Amiya, display_neighbor
-from roaming_ui import RoamingDesktop
+from deskpet.network.roaming_ui import RoamingDesktop
 
 
 class RoamingTest(unittest.TestCase):
@@ -79,10 +79,10 @@ class RoamingTest(unittest.TestCase):
         self.fail("Edge animation did not finish")
 
     def choose(self, desk):
-        return patch("lan.random.choice", return_value=desk.net.identity)
+        return patch("deskpet.network.lan.random.choice", return_value=desk.net.identity)
 
     def visit(self):
-        with self.choose(self.host), patch("lan.random.random", return_value=.249):
+        with self.choose(self.host), patch("deskpet.network.lan.random.random", return_value=.249):
             self.walk_to_wall(self.owner.home)
             self.until(lambda: len(self.host.guests) == 1)
         return next(iter(self.host.guests.values()))
@@ -171,7 +171,7 @@ class RoamingTest(unittest.TestCase):
 
     def test_wall_rename_hop_and_tray_recall(self):
         self.discover_mesh()
-        with patch("lan.random.random", return_value=.25):
+        with patch("deskpet.network.lan.random.random", return_value=.25):
             self.walk_to_wall(self.owner.home)
             self.assertIsNone(self.owner.net.pending)
         self.owner.home.switch_role("缪尔赛思")
@@ -185,10 +185,10 @@ class RoamingTest(unittest.TestCase):
         self.assertTrue(self.host.home.isVisible() and visitor.isVisible())
         self.assertEqual((visitor.rig.name, visitor.size_percent, visitor.owner), ("缪尔赛思", 80, "博士"))
         self.assertFalse(visitor.name_rect.isEmpty())
-        with patch("roaming_ui.QInputDialog.getText", return_value=("小兔", True)):
+        with patch("deskpet.network.roaming_ui.QInputDialog.getText", return_value=("小兔", True)):
             self.owner.edit_name()
         self.until(lambda: visitor.owner == "小兔")
-        with self.choose(self.third), patch("lan.random.random", return_value=.1):
+        with self.choose(self.third), patch("deskpet.network.lan.random.random", return_value=.1):
             self.walk_to_wall(visitor)
             self.until(lambda: self.third.guests and not self.host.guests)
         self.owner.tray_actions()
@@ -293,7 +293,7 @@ class RoamingTest(unittest.TestCase):
         mac.net.server.close()
         mac.net.pulse()
         self.until(lambda: mac.net.identity in windows.net.invited)
-        with patch("lan.random.random", return_value=0.):
+        with patch("deskpet.network.lan.random.random", return_value=0.):
             with self.choose(windows):
                 self.walk_to_wall(mac.home)
                 self.until(lambda: len(windows.guests) == 1)
@@ -331,7 +331,7 @@ class RoamingTest(unittest.TestCase):
         self.visit()
         self.host.set_enabled(False)
         self.until(lambda: self.owner.net.active is None and self.owner.home.mode == "walk" and not self.host.guests)
-        with self.choose(self.third), patch("lan.random.random", return_value=0.):
+        with self.choose(self.third), patch("deskpet.network.lan.random.random", return_value=0.):
             self.walk_to_wall(self.owner.home)
             self.assertIsNotNone(self.owner.net.pending)
             self.owner.cancel_departure()
