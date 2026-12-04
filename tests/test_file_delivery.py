@@ -605,5 +605,7 @@ class CourierDeliveryTest(unittest.TestCase):
             self.assertEqual(item.state, "draft")
             self.assertFalse(sender.files.transport.jobs)
             item.picker.choose(item.picker.devices.item(0))
-            self.until(lambda: receiver.files.parcels)
+            self.until(lambda: receiver.files.parcels and receiver.files.parcels[0].state == "received")
         self.assertEqual(item.peer, receiver.net.identity)
+        received, = receiver.files.parcels[0].paths
+        self.assertEqual(received.read_bytes(), path.read_bytes())
