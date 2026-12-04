@@ -336,9 +336,13 @@ class Amiya(QWidget):
         if self.owner:
             self.show()
             return
+        platform = QApplication.platformName()
+        if platform == "windows" and self.isVisible() and not self.windowHandle().isExposed():
+            # A native hide can unexpose a layered HWND while Qt still marks
+            # its widget visible. A Qt show transition resubmits the full frame.
+            self.hide()
         self.showNormal()
         self.raise_()
-        platform = QApplication.platformName()
         if platform == "cocoa":
             self.rig.api.pet_reveal_here(int(self.winId()))
         elif platform == "windows":

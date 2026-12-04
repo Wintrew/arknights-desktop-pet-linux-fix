@@ -91,9 +91,13 @@ def windows_window_probe():
 
 
 def visible_body_pixel(pet, screen, native_hit):
-    from PySide6.QtCore import QPoint
     if not pet.isVisible() or not pet.windowHandle().isExposed() or pet.display != screen:
         return False
+    return any(native_hit(pet, pos) for pos in opaque_body_samples(pet, screen))
+
+
+def opaque_body_samples(pet, screen):
+    from PySide6.QtCore import QPoint
     region = pet.body_region
     box = region.boundingRect().intersected(screen.availableGeometry().translated(-pet.pos()))
     frame = pet.logical_hit_image()
@@ -102,9 +106,52 @@ def visible_body_pixel(pet, screen, native_hit):
     for y in range(box.top(), box.bottom() + 1, 8):
         for x in range(box.left(), box.right() + 1, 8):
             pos = QPoint(x, y)
-            if region.contains(pos) and frame.pixelColor(pos).alpha() >= 200 and native_hit(pet, pos):
-                return True
-    return False
+            if region.contains(pos) and frame.pixelColor(pos).alpha() >= 200:
+                yield pos
+
+
+def window_diagnostics(pet, screen):
+    points = list(opaque_body_samples(pet, screen))
+    handle = pet.windowHandle()
+    state = dict(mode=pet.mode, qtVisible=pet.isVisible(), exposed=handle.isExposed(),
+                 qtState=handle.windowState().name, qtRect=pet.geometry().getRect(),
+                 body=pet.body_region.boundingRect().getRect(), sampledPixels=len(points),
+                 display=pet.display.name(), expected=screen.name(), available=screen.availableGeometry().getRect(),
+                 handleScreen=handle.screen().name(), scale=pet.devicePixelRatioF())
+    if sys.platform != "win32":
+        return state
+
+    from ctypes import wintypes as wt
+    user = ct.windll.user32
+    user.GetWindowRect.argtypes = [wt.HWND, ct.POINTER(wt.RECT)]
+    user.GetWindowLongW.argtypes = [wt.HWND, ct.c_int]
+    user.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
+    user.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
+
+    def describe(hwnd):
+        bounds = wt.RECT()
+        pid = wt.DWORD()
+        name = ct.create_unicode_buffer(160)
+        user.GetWindowRect(hwnd, ct.byref(bounds))
+        user.GetWindowThreadProcessId(hwnd, ct.byref(pid))
+        user.GetClassNameW(hwnd, name, len(name))
+        cloak = wt.DWORD()
+        result = ct.windll.dwmapi.DwmGetWindowAttribute(hwnd, 14, ct.byref(cloak), ct.sizeof(cloak))
+        return dict(hwnd=hwnd, pid=pid.value, cls=name.value, rect=(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                    visible=user.IsWindowVisible(hwnd), iconic=user.IsIconic(hwnd), cloak=(result, cloak.value),
+                    exStyle=hex(user.GetWindowLongW(hwnd, -20) & 0xffffffff))
+
+    hwnd = int(pet.winId())
+    state["sender"] = describe(hwnd)
+    state["hits"] = []
+    if points:
+        for point in (points[0], points[len(points)//2], points[-1]):
+            pos = wt.POINT(round(point.x() * state["scale"]), round(point.y() * state["scale"]))
+            converted = bool(user.ClientToScreen(hwnd, ct.byref(pos)))
+            hit = user.WindowFromPoint(pos) if converted else None
+            state["hits"].append(dict(local=point.toTuple(), desktop=(pos.x, pos.y), converted=converted,
+                                      top=describe(user.GetAncestor(hit, 2)) if hit else None))
+    return state
 
 
 def run_peer(folder, sender, mode):
@@ -218,7 +265,8 @@ def run_peer(folder, sender, mode):
                     elif visibility_deadline is None:
                         visibility_deadline = now + 3
                     elif now >= visibility_deadline:
-                        raise AssertionError(f"{app.platformName()} could not see the sender on {return_screen.name()}")
+                        detail = window_diagnostics(home, return_screen)
+                        raise AssertionError(f"{app.platformName()} could not see the sender: {json.dumps(detail)}")
             elif desk.guests:
                 guest, = desk.guests.values()
                 if not guest.visit_link.offer.get("delivery"):
