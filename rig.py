@@ -159,7 +159,11 @@ class Rig:
     def set_render_density(self, device_ratio):
         # Keep the source denser than the physical display. At a 1:1 ratio
         # Qt snaps the image to a whole pixel instead of filtering subpixel motion.
-        density = max(DENSITY, device_ratio * (1.5 if self.costume is None else 1.))
+        density = max(DENSITY, device_ratio)
+        if self.costume is None:
+            # At 150% zoom the extra half-sample smooths fine hair and outlines.
+            # Above that, taper the oversampling cost for multiple animated pets.
+            density = max(DENSITY, min(2.5, 1.5*device_ratio), 1.25*device_ratio)
         pixels = round(self.size * density / DENSITY)
         if self.frame.width() == pixels and getattr(self, "device_ratio", None) == device_ratio:
             return False
