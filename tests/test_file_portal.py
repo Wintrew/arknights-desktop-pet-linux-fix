@@ -21,6 +21,7 @@ class FilePortalTest(unittest.TestCase):
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)
+        self.addCleanup(pet.timer.stop)  # Entry and return can restart the animation.
         return pet
 
     def test_two_sides_of_the_same_stride_and_verified_visit_lifetime(self):
