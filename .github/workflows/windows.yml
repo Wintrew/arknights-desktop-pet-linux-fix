@@ -59,12 +59,13 @@ jobs:
           foreach ($scale in '1', '1.25', '1.5', '2') {
             $env:QT_SCALE_FACTOR = $scale
             foreach ($count in 1, 2) {
-              $roles = if ($count -eq 1) { '阿米娅' } else { '缪尔赛思', '霍尔海雅' }
+              $roleArgs = @()
+              if ($count -eq 2) { $roleArgs = @('--pair') }
               $motions = if ($scale -eq '1.5' -and $count -eq 2) { 'walk', 'rear' } else { 'walk' }
               foreach ($motion in $motions) {
                 foreach ($variant in 'baseline', 'candidate') {
                   $root = if ($variant -eq 'baseline') { 'baseline' } else { '.' }
-                  python tests/benchmark_rendering.py --root $root --roles @roles --motion $motion |
+                  python tests/benchmark_rendering.py --root $root --motion $motion @roleArgs |
                     Tee-Object "reports/$variant-$motion-scale-$scale-pets-$count.json"
                   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 }

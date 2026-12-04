@@ -11,7 +11,7 @@ from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPaint
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
 
 import autostart
-from operator_effects import OperatorEffects, TALULAH
+from operator_effects import OperatorEffects
 from displays import display_neighbor
 from file_portal import FilePortal
 from file_hand import draw_packet, packet_rect
@@ -471,21 +471,25 @@ class Amiya(QWidget):
             self._logical_hit_image = self.frame.scaled(self.size(), Qt.IgnoreAspectRatio, Qt.FastTransformation)
         return self._logical_hit_image
 
-    def measure_body_region(self):
-        if self._body_bounds.isEmpty():
-            return QRegion()
-        image = self.logical_hit_image()
-        if self._body_bounds != self.rect():
-            image = image.copy(self._body_bounds)
-        mask = image.createAlphaMask(Qt.ThresholdDither)
-        mask.setDevicePixelRatio(1.)
-        return QRegion(QBitmap.fromImage(mask)).translated(self._body_bounds.topLeft())
-
-    @property
-    def body_region(self):
-        if self._body_region is None:
-            self._body_region = self.measure_body_region()
+    def capture_body_region(self):
+        if self._body_region is not None:
+            return self._body_region
+        self._body_region = QRegion()
+        if not self._body_bounds.isEmpty():
+            image = self.logical_hit_image()
+            if self._body_bounds != self.rect():
+                image = image.copy(self._body_bounds)
+            mask = image.createAlphaMask(Qt.ThresholdDither)
+            mask.setDevicePixelRatio(1.)
+            self._body_region = QRegion(QBitmap.fromImage(mask)).translated(self._body_bounds.topLeft())
         return self._body_region
+
+    body_region = property(capture_body_region)
+
+    def overlay_painter(self):
+        # Preserve the character silhouette before painting into the same frame.
+        self.capture_body_region()
+        return QPainter(self.frame)
 
     @property
     def input_region(self):
@@ -550,10 +554,7 @@ class Amiya(QWidget):
         painter.end()
         self._body_bounds = body_bounds
         self._logical_hit_image = None
-        # Freeze the body before the badge, portal or skill icon paints into
-        # the frame. Ordinary cursor checks can sample the image directly.
-        has_overlay = self.owner or self.portal or self.rig.name == TALULAH
-        self._body_region = self.measure_body_region() if has_overlay else None
+        self._body_region = None
         if refresh_hover_area and self.mode == "hover":
             self.hover_area = self.body_region
         self.effects.layout(self)
@@ -572,11 +573,13 @@ class Amiya(QWidget):
         self._input_extras = None if self.portal else (
             QRegion(self.name_rect) | QRegion(self.effects.target.toAlignedRect()) | media_region)
         if self.owner or self.portal:
-            painter = QPainter(self.frame)
+            painter = self.overlay_painter()
             self.paint_overlays(painter)
             painter.end()
-        self._painted_bounds = self.rect() if self.owner or self.portal else body_bounds
-        self._painted_bounds = self._painted_bounds.united(self.effects.target.toAlignedRect()).intersected(self.rect())
+        painted = body_bounds.united(self.effects.target.toAlignedRect())
+        if self.owner:
+            painted = painted.united(self.name_rect.adjusted(-1, -1, 1, 1))
+        self._painted_bounds = painted.intersected(self.rect())
         # Windows layered windows already pass through zero-alpha pixels.
         # Cocoa and X11 need an explicit shape for native pointer routing.
         if self.native_shape:
@@ -1788,8 +1791,7 @@ class Amiya(QWidget):
             self.name_rect = self.edge_badge.translated(self.origin.toPoint())
         # The crossing has no interaction. Keep the last body silhouette for
         # any file shelf still positioned from the departing pet.
-        if self._body_region is None:
-            self._body_region = self.measure_body_region()
+        self.capture_body_region()
         self._input_extras = None
         self._painted_bounds = self.rect()
         self.draw_edge_frame(self, self.origin)

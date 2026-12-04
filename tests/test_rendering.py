@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
@@ -116,7 +116,7 @@ class RenderingTest(unittest.TestCase):
                 pet.redraw()
                 backing = pet.frame.copy()
                 pet.owner = ""
-                pet.name_rect = pet.name_rect.__class__()
+                pet.name_rect = QRect()
                 for facing, angle in ((-1, -.2), (1, 0.), (-1, .7)):
                     pet.facing, pet.angle = facing, angle
                     pet.root.setX(pet.root.x()+12.25)

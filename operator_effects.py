@@ -116,7 +116,7 @@ class OperatorEffects:
         elif role == TALULAH:
             self.target = self.skill_rect(pet, pet.origin, pet.descent or pet.rig.turn_projection)
             if not self.target.isEmpty():
-                p = QPainter(pet.frame)
+                p = pet.overlay_painter()
                 if pet.portal:
                     p.setClipRect(pet.portal.clip(pet))
                 self.paint_skill(p, self.target)

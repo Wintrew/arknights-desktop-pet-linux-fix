@@ -66,11 +66,14 @@ def times_ms(values):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--roles", nargs="+", default=["阿米娅"])
+    roles = parser.add_mutually_exclusive_group()
+    roles.add_argument("--roles", nargs="+")
+    roles.add_argument("--pair", action="store_true", help="Measure Muelsyse and Ho'olheyak together")
     parser.add_argument("--size", type=int, choices=(60, 80, 100), default=100)
     parser.add_argument("--seconds", type=int, default=5)
     parser.add_argument("--motion", choices=("walk", "rear"), default="walk")
     args = parser.parse_args()
+    args.roles = args.roles or (["缪尔赛思", "霍尔海雅"] if args.pair else ["阿米娅"])
     if args.seconds <= 0:
         parser.error("--seconds must be positive")
     sys.path.insert(0, str(args.root.resolve()))
