@@ -8,7 +8,7 @@ import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTip, QWidget
 
 from deskpet.desktop import autostart
 from deskpet.animation.operator_effects import OperatorEffects
@@ -19,6 +19,7 @@ from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, Medi
 from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
 from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
 from deskpet.animation.roster import ROSTER
+from deskpet.desktop.role_picker import RolePicker
 from deskpet.desktop.window_edges import HostLayer, reveal_windows_overlay, visible_windows, window_exists
 from deskpet.desktop.window_highlight import WindowHighlight
 from deskpet.desktop.window_descent import WindowDescent
@@ -257,7 +258,8 @@ class Amiya(QWidget):
         self.hover_area = QRegion()
         self.media_hover_bridge = QRect()
         self.leave_time = 0.
-        self.menu_open = False
+        self._menu_open = False
+        self.role_picker = None
         self.hover_time = self.hands = 0.
         self.buttons = [MediaButton(i, self) for i in range(len(MEDIA_LABELS))]
         for i, button in enumerate(self.buttons):
@@ -901,6 +903,29 @@ class Amiya(QWidget):
         if self.rig.name == name:
             self.settings.setValue("role", name)
 
+    @property
+    def menu_open(self):
+        return self._menu_open or self.role_picker is not None
+
+    @property
+    def can_switch_role(self):
+        return self.descent is None and self.mode not in ("flip", "rise")
+
+    def show_role_picker(self):
+        if self.role_picker is not None or not self.can_switch_role:
+            return
+        picker = RolePicker(self.rig.name, self.display.availableGeometry(), self)
+        self.role_picker = picker
+
+        def finish(result):
+            self.role_picker = None
+            if result == QDialog.Accepted and self.can_switch_role:
+                self.select_home_role(picker.role)
+            picker.deleteLater()
+
+        picker.finished.connect(finish)
+        picker.show()
+
     def update_hover(self, cursor, dt):
         if self.mode not in ("walk", "hover"):
             return
@@ -948,7 +973,7 @@ class Amiya(QWidget):
         if self.mode == "dance":
             self.mode = "hover"
             self.dance_blend = 0.
-        self.menu_open = True
+        self._menu_open = True
         menu = QMenu(self)
         rest = menu.addAction("坐下休息")
         flip = menu.addAction("后空翻")
@@ -965,7 +990,7 @@ class Amiya(QWidget):
             self.add_pet_settings(menu.addMenu("设置"))
             menu.addAction("退出桌宠", QApplication.quit)
         selected = menu.exec(event.globalPos())
-        self.menu_open = False
+        self._menu_open = False
         if selected == rest:
             self.start_rest()
         elif selected == flip:
@@ -989,13 +1014,9 @@ class Amiya(QWidget):
                 menu.addAction(label).setEnabled(False)
 
     def add_pet_settings(self, menu):
-        roles = menu.addMenu("切换角色")
-        roles.setEnabled(self.descent is None and self.mode not in ("flip", "rise"))
-        for name in ROSTER:
-            action = roles.addAction(name)
-            action.setCheckable(True)
-            action.setChecked(name == self.rig.name)
-            action.triggered.connect(lambda checked, role=name: self.select_home_role(role))
+        roles = menu.addAction("切换干员…")
+        roles.setEnabled(self.can_switch_role)
+        roles.triggered.connect(self.show_role_picker)
         sizes = menu.addMenu("人物大小")
         sizes.setEnabled(self.descent is None)
         group = QActionGroup(sizes)

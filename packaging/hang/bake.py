@@ -48,11 +48,41 @@ MODELS = {
                     ("F_Weapon",), -1),
     "4247_oxi": ([("B_Arm_R", "B_Forearm_R", "B_Hand_R_Close")], SUFFIX_LEGS,
                  ("F_Weapon", "B_Weapon", "F_Light", "B_Hand_R_Open"), 1),
+    "4037_demetr": ([("B_L_Arm", "B_L_Forearm", "B_L_Hand_1"),
+                     ("B_R_Arm", "B_R_Forearm", "B_R_Palm_1")],
+                    [("B_L_Leg", "B_L_Calf", "B_L_Foot"), ("B_R_Leg", "B_R_Calf", "B_R_Foot_")],
+                    ("B_C_Weapon",), 1),
+    "4133_logos": ([("B_L_Arm", "B_L_Forearm", "B_La_Hand"),
+                    ("B_R_Arm", "B_R_Forearm", "B_R_Fist")],
+                   LEGS, ("F_Weapon", "B_Ball_b"), -1),
+    "1028_texas2": (sides("B_Arm_{s} B_Forearm_{s} B_Hand_{s}_II_F"),
+                    sides("B_Thigh_{s} B_Calf_{s} B_Foot_{s}"),
+                    ("B_Weapon",), -1),
+    # Both of Mon3tr's palms are inside the long sleeves in the rear idle.
+    "4179_monstr": ([("B_L_Upperarm2", "B_SleeveL_B2", "B_SleeveL_C2"),
+                     ("B_R_Upperarm4", "B_R_Forearm3", "B_New_SleeveR_C2")],
+                    sides("B_{s}_Thigh2 B_{s}_Shank2 B_{s}_Foot2"), ("C_Weapon",), -1),
+    "472_pasngr": ([("B_Arm_A", "B_Forearm_B", "F_Hand_C2"),
+                    ("B_R_Arm", "B_R_Forearm", "B_R_Hand_A_a")],
+                   sides("B_{s}_Leg B_{s}_Calf B_{s}_Foot_a"), ("F_Weapon", "F_Annex"), -1),
+    "1035_wisdel": ([("B_L_Arm_1", "B_L_Forearm_1", "B_L_Hand2"),
+                     ("B_R_Arm_1", "B_R_Forearm_1", "B_R_Hand_3")],
+                    [("B_L_Leg_1", "B_L_CalB_01_1", "B_L_Foot_10"),
+                     ("B_R_Leg_1", "B_R_CalB_1", "B_R_Foot_10")],
+                    ("C_Weapon", "B_Knife"), -1),
+    "4121_zuole": ([("B_L_Shoulder2", "B_L_Forearm", "B_L_Hand_quantou"),
+                    ("B_R_Shoulder2", "b_R_Forearm", "B_R_A_Hand")],
+                   LEGS, ("B_Weapon", "B_Scabbard"), -1),
+    "4195_radian": (sides("B_{s}_Arm_I2 B_{s}_Forearm_I2 B_{s}_Hand_I2"),
+                    sides("B_{s}_Leg_I2 B_{s}_Calf_I2 B_{s}_Foot_I3"), ("B_Card",), -1),
+    "1016_agoat2": ([("B_L_Arm", "B_L_Forearm", "B_L_Hand_B"),
+                     ("B_R_Arm", "B_R_Forearm", "B_R_Handclose")],
+                    sides("B_{s}_Thigh B_{s}_Leg B_{s}_Foot"), ("C_Weapon", "C_Ling", "C_Leaf"), -1),
 }
 DIM, SCALE, COUNT, COLS = 1000, 1.3, 25, 5
 # These base atlases contain all regions referenced by the battle Back skeleton
 # at twice the battle atlas's texel density, including the trimmed offsets.
-HD_REAR_ATLASES = {"1041_angel2", "4247_oxi"}
+HD_REAR_ATLASES = {"1041_angel2", "4247_oxi", "1028_texas2"}
 
 
 def library(path):
@@ -255,5 +285,7 @@ if __name__ == "__main__":
     target.mkdir(parents=True,exist_ok=True)
     args.turn_output.mkdir(parents=True,exist_ok=True)
     api=library(args.library)
-    manifest=dict(bake(api,args.source,key,target,args.turn_output) for key in MODELS)
-    (target/"frames.json").write_text(json.dumps(manifest,separators=(",",":"))+"\n", encoding="utf-8")
+    manifest_path = target / "frames.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+    manifest.update(bake(api,args.source,key,target,args.turn_output) for key in MODELS)
+    manifest_path.write_text(json.dumps(manifest,separators=(",",":"))+"\n", encoding="utf-8")

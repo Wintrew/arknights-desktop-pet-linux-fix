@@ -1,4 +1,4 @@
-"""Bake two unarmed dance loops from the nine default battle Back skeletons.
+"""Bake two unarmed dance loops from the default battle Back skeletons.
 
 Run at the repository root, using the same source triplets as bake.py and
 a library built from dance.c instead of pose.c. For example on macOS:
@@ -19,6 +19,18 @@ from PIL import Image
 from bake import HD_REAR_ATLASES, MODELS, SCALE, library, load_model
 from deskpet.animation.roster import ROSTER
 
+TORSO = {
+    "4031_liesel": "B_Body_E", "249_mlyss": "B_Breast", "4247_oxi": "B_Breast",
+    "4037_demetr": "B_Chest3", "4133_logos": "B_Chest3", "4179_monstr": "B_Chest5",
+    "472_pasngr": "B_Chest_b", "1035_wisdel": "B_Chest_3",
+    "4195_radian": "B_Chest_I4",
+}
+HEAD = {
+    "4031_liesel": "B_Head_B", "4037_demetr": "B_Head4", "1028_texas2": "B_Hand",
+    "4179_monstr": "B_Head13", "1035_wisdel": "B_Head_3",
+    "4121_zuole": "F_Face2", "4195_radian": "B_Head_I2", "1016_agoat2": "B_Face",
+}
+
 
 def render_figure(api, model, reset, draw, key, sway, move):
     arm_bones = [pair[:2] for pair in MODELS[key][0]]
@@ -28,8 +40,8 @@ def render_figure(api, model, reset, draw, key, sway, move):
         arm_bones = [(upper, None) for upper, fore in arm_bones]
     if key == "4247_oxi":
         arm_bones.insert(0, (None, None))
-    torso = {"4031_liesel": "B_Body_E", "249_mlyss": "B_Breast", "4247_oxi": "B_Breast"}.get(key, "B_Chest")
-    head = "B_Head_B" if key == "4031_liesel" else "B_Head"
+    torso = TORSO.get(key, "B_Chest")
+    head = HEAD.get(key, "B_Head")
 
     def rotate(bone, degrees):
         if bone and not api.dance_turn_bone(model, bone.encode(), degrees):
@@ -96,6 +108,8 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     for profile in ROSTER.values():
         key = profile.asset.removeprefix("build_char_")
+        if key not in MODELS:
+            continue
         model, reset, draw = load_model(api, args.source, key)
         try:
             names = (ct.c_char_p*6)(*(part.encode() for chain in MODELS[key][1] for part in chain))

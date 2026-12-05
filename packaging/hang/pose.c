@@ -132,7 +132,7 @@ void hang_draw(Model *m, unsigned char *out, int dim, const unsigned char *tex, 
         if (feetOnly && !strstr(s->data->name,"Foot") && !strstr(s->data->name,"Shoes")) continue;
         if (s->bone->active && a) {
             if (a->type==SP_ATTACHMENT_CLIPPING) spSkeletonClipping_clipStart(m->clipper,s,(spClippingAttachment*)a);
-            else draw_slot(m,s,&eyes,1.f,out,dim,tex,tw,th,scale,dim*.5f,dim*.72f);
+            else draw_slot(m,s,&eyes,1.f,out,dim,dim,dim,tex,tw,th,scale,dim*.5f,dim*.72f);
         }
         spSkeletonClipping_clipEnd(m->clipper,s);
     }

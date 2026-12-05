@@ -111,7 +111,8 @@ class Rig:
         self.texture = bytes(texture.constBits())
         bindings = None
         if profile.left:
-            names = (profile.walk, profile.idle, *profile.left, *profile.right)
+            names = (profile.walk, profile.idle, *profile.left, *profile.right, profile.head,
+                     profile.waist, *profile.elbows, *profile.ankles)
             bindings = (ct.c_char_p * len(names))(*(n.encode() for n in names))
         g = profile.gait
         gait = (ct.c_float * 12)(g.cycles, g.left_midstance, g.stride, g.floor, *g.left, *g.right)

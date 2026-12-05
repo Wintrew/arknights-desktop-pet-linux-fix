@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>明日方舟桌宠使用指南 · v2.0.0 正式版</title><style>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>明日方舟桌宠使用指南 · v2.1.0 正式版</title><style>
 @page{size:A4;margin:0}
 *{box-sizing:border-box}
 html,body{padding:0;margin:0}
@@ -117,17 +117,17 @@ body{font-size:11.5pt;line-height:1.62}
 .pairing{display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:5mm;margin:4mm 0 6mm}.pairing img{display:block;width:100%;border-radius:2mm}.pairing figcaption{margin-top:2mm;font-size:10pt;line-height:1.55}</style>
 <!-- 在 Chrome 打开此页，选择“打印 → 另存为 PDF”，选 A4、100% 缩放、开启背景图形并关闭页眉页脚。 -->
 <body>
-<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>v2.0.0 正式版</span></header>
+<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>v2.1.0 正式版</span></header>
 
 <div class="hero"><div><p class="eyebrow">安装与启动</p><h1>明日方舟桌宠</h1><p class="lead">和干员一起听歌、串门，也可以请她把文件送到朋友的电脑。</p></div><figure><img src="images/cover.webp" alt="缪尔赛思、阿米娅和塞雷娅"></figure></div>
-<div class="sectionhead"><h3>按系统和文件名后缀选安装包</h3><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0">下载 v2.0.0 正式版 ↗</a></div>
+<div class="sectionhead"><h3>按系统和文件名后缀选安装包</h3><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.1.0">下载 v2.1.0 正式版 ↗</a></div>
 <div class="rows">
 <div class="row"><div class="os">macOS<span class="sub">14.4 或更高</span></div><p>下载 <b>macOS-universal.dmg</b>，打开后把 <b>Arknights Desktop Pet</b> 拖进「应用程序」，再从那里启动。Intel 和 Apple 芯片使用同一份。</p></div>
 
 <div class="row"><div class="os">Windows<span class="sub">Intel / AMD 64 位</span></div><p>下载 <b>Windows-x64.zip</b>，选择「全部解压缩」。打开解压出的 <b>ArknightsDesktopPet</b> 文件夹，双击 <b>ArknightsDesktopPet.exe</b>。</p></div>
 
 <div class="row"><div class="os">Linux<span class="sub">X11 / XWayland</span></div><p>在终端运行 <code>uname -m</code> 查看架构，再选对应的 <b>.tar.gz</b>。<br><b>x86_64</b> 对应 Intel / AMD（glibc 2.35 起）。<br><b>aarch64</b> 对应 ARM64（glibc 2.39 起）。</p></div></div>
-<div class="tagline"><h3>在 Linux 上启动</h3><p>在存放安装包的文件夹中打开终端，执行以下两行命令。</p><div class="cmd">tar -xzf "Arknights-Desktop-Pet-2.0.0-Linux-$(uname -m).tar.gz"
+<div class="tagline"><h3>在 Linux 上启动</h3><p>在存放安装包的文件夹中打开终端，执行以下两行命令。</p><div class="cmd">tar -xzf "Arknights-Desktop-Pet-2.1.0-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet</div><p class="small">也可以在文件管理器里双击同名程序。Linux 和 Windows 用户移动桌宠时，请保留解压后的整个文件夹，包括里面的 <code>_internal</code>。</p></div>
 <div class="startup"><h3>首次启动</h3><p><b>Mac</b>　此版尚未经过 Apple 公证。如果确认下载自本项目，遇到拦截时，可按苹果说明在「隐私与安全性」中选择「仍要打开」。<a href="https://support.apple.com/zh-cn/102445">苹果操作说明 ↗</a></p><p><b>Linux</b>　如果提示需要 X11，在 Wayland 桌面启用 XWayland，或在登录界面选用 X11 会话后再启动。</p></div><nav class="toc"><a href="#interact">02　鼠标与设置</a><a href="#perch">03　坐上窗沿</a><a href="#music">04　音乐与舞步</a><a href="#visit">05　跨屏与串门</a><a href="#delivery">06　暂存与发送</a><a href="#receive">07　接收与续传</a></nav>
 
@@ -140,7 +140,7 @@ body{font-size:11.5pt;line-height:1.62}
 <div><b><span class="key">3</span> 小腿</b><p>抓住任一小腿倒提，手里的文件会掉下，传输照常进行。松手后她会走过去捡回。缪尔赛思也会掉自己的文件夹。</p></div></div></div>
 <div class="rest"><div><h3>让她坐一会儿</h3><p>右键选「坐下休息」，她会一直坐到你轻点角色或板凳。平时走动约 2–4 分钟后，她也会自己找凳子，休息 1–5 分钟再起身。</p></div><img src="images/sit.webp" alt="坐在板凳一端的阿米娅"></div>
 <h3>右键自己的角色，打开「设置」</h3>
-<div class="data"><div><b>切换角色</b><span>可选阿米娅、缪尔赛思、塞雷娅、淬羽赫默、新约能天使、霍尔海雅、万顷、塔露拉（友方）、复奏和大肥鱼。</span></div>
+<div class="data"><div><b>切换干员…</b><span>打开头像面板，从 19 位角色中点选。窗口较小时可向下滚动，当前角色的头像右上角带有勾选标记。</span></div>
 <div><b>人物大小</b><span>大为 100%，中为 80%，小为 60%。重启后会记住。</span></div>
 <div><b>表情</b><span>选「随互动变化」，或固定为微笑、紧张、闭眼。</span></div>
 <div><b>开机启动</b><span>先把程序放到固定位置，再勾选。每次登录会自动启动一只桌宠。</span></div></div>
@@ -228,5 +228,5 @@ body{font-size:11.5pt;line-height:1.62}
 <div class="panel soft recovery"><h3>传到一半断线了？</h3><p>网络恢复后会尝试续传。如果停在等待状态，发送方可右键头顶文件名，选「继续发送」。重启程序后，重新投递同一批未改动的文件，双方信任仍有效时可复用已传的部分。</p><p>连续 7 天没有成功收发文件，信任会自动到期。要提前撤回，可在「设置 → 文件传输信任」中操作。</p></div>
 
 
-<footer><span><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0">下载 v2.0.0 正式版 ↗</a></span><span class="pg">07 / 07</span></footer></section>
+<footer><span><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.1.0">下载 v2.1.0 正式版 ↗</a></span><span class="pg">07 / 07</span></footer></section>
 </body></html>

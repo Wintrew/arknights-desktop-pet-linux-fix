@@ -31,6 +31,7 @@ class DanceStyle(NamedTuple):
     smile: float = 1.
     bounce: float = 0.
     ready_dip: float = 0.  # Extra knee flexion for planted-foot phrases.
+    cheer_pitch: float = 0.  # Raise or lower the forward hand in degrees.
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,10 @@ class Character:
     foreground_dance_arm: bool = False
 
     motion_asset: str = ""
+    head: str = ""
+    waist: str = ""
+    elbows: tuple[str, str] = ("", "")
+    ankles: tuple[str, str] = ("", "")
 
     @property
     def hand_sides(self):
@@ -138,6 +143,101 @@ ROSTER = {
         ("F_R_C_Hand_B", "F_R_C_Hand_B", "F_R_Foot", "F_R_Leg_C", "F_R_Leg_D"),
         foreground_dance_arm=True,
         dance=DanceStyle(stance=28., sway=.88, dip=1., jump=.94, arm_open=-4., smile=.80),
+    ),
+    "贝洛内（德米特里）": Character(
+        "build_char_4037_demetr",
+        Gait(2, .1667, 139.8, 3.5,
+             Sole(25.69, 23.37, 6.37, -89.17), Sole(8.83, 27.12, 15.38, -91.08)),
+        limb("L", palm="Palm_1"),
+        limb("R", wrist="Hand_1", palm="Hand_1"),
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=34., sway=.90, dip=.95, jump=.95, arm_open=4.),
+    ),
+    "逻各斯": Character(
+        "build_char_4133_logos",
+        Gait(1, .75, 123.5, .25,
+             Sole(-6.1, 21.4, -15.8, -32.05), Sole(15.6, 22.8, -16.4, -30.96)),
+        limb("L", palm="Fist"),
+        limb("R", palm="Fist"),
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=25., sway=.85, dip=.92, jump=.90, arm_open=-3.),
+    ),
+    "缄默德克萨斯": Character(
+        "build_char_1028_texas2",
+        Gait(1, .76, 220.5, .25,
+             Sole(-11., 32.5, 11.2, -92.48), Sole(26.5, 36.7, 20.1, -88.59)),
+        ("F_Hand_L_II_A", "F_Hand_L_II_E", "F_Foot_L", "F_Thigh_L", "F_Calf_L"),
+        ("F_R_Hand_II_F", "F_R_Hand_II_F", "F_Foot_R", "F_Thigh_R", "F_Calf_R"),
+        head="F_Hand",
+        elbows=("F_Forearm_L", "F_Forearm_R"),
+        ankles=("F_Foot_L", "F_Foot_R"),
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=27., sway=.90, dip=.95, jump=1., arm_open=3., ready_dip=6.),
+    ),
+    "Mon3tr": Character(
+        "build_char_4179_monstr",
+        Gait(1, .7396, 268.4, .5,
+             Sole(-9.66, 21.54, -15.91, -32.61), Sole(5.82, 21.45, -17.72, -34.69)),
+        # The base skin has one articulated hand; the other sleeve has no wrist.
+        ("F_R_Hand_Plam", "F_New_SleeveR_C", "F_L_Foot", "F_L_Thigh", "F_L_Shank"),
+        ("F_R_Hand_Plam", "F_New_SleeveR_C", "F_R_Foot", "F_R_Thigh", "F_R_Shank"),
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=31., sway=.78, dip=.87, jump=.90, arm_open=2.),
+    ),
+    "异客": Character(
+        "build_char_472_pasngr",
+        Gait(8, .667, 175., -.9,
+             Sole(6.6, 22.59, 7.92, -93.29), Sole(7.4, 24.04, 3.93, -90.08)),
+        limb("L", palm="Hand_A_a"),
+        limb("R", wrist="Hand_A_b", palm="Hand_A_a"),
+        head="F_Head_a",
+        waist="F_Waist_b",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=26., sway=.84, dip=.92, jump=.90, arm_open=2.),
+    ),
+    "维什戴尔": Character(
+        "build_char_1035_wisdel",
+        Gait(6, .6875, 205.75, .75,
+             Sole(-18.86, 26.9, 7.76, -88.49), Sole(-2.98, 22.31, 9.66, -88.3)),
+        limb("L", shoe="Foot_01", thigh="Leg_01", shin="Calf_01_01"),
+        limb("R", "Hand_01", "Hand_01", "Foot_01", "Leg_01", "Calf_01"),
+        head="F_Head_02",
+        waist="F_Waist_01",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=34., sway=.95, dip=.98, jump=1.05, arm_open=5.),
+    ),
+    "左乐": Character(
+        "build_char_4121_zuole",
+        Gait(2, .7708, 191.7, 1.,
+             Sole(.98, 27.69, -9.19, -59.67), Sole(10.65, 23.45, -7.75, -57.67)),
+        limb("L", wrist="B_Hand", palm="B_Hand"),
+        ("F_L_Hand", "F_R_A_Hand", "F_R_Foot", "F_R_Leg", "F_R_Calf"),
+        head="F_Face",
+        waist="F_Hip",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=29., sway=.87, dip=.95, jump=.94, arm_open=1.),
+    ),
+    "电弧": Character(
+        "build_char_4195_radian",
+        Gait(3, .75, 142.1, -1.25,
+             Sole(-19.53, 28.78, -7.54, -89.04), Sole(10.84, 25.27, 14.43, -88.66)),
+        limb("L", "Hand_I", "Hand_I", "Foot_I", "Leg_I", "Calf_I"),
+        limb("R", "Hand_I", "Hand_II", "Foot_I", "Leg_I", "Calf_I"),
+        head="F_Head_I",
+        waist="F_Waist_I_Y",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=30., sway=.88, dip=.96, jump=.96, arm_open=2., ready_dip=6., cheer_pitch=3.),
+    ),
+    "纯烬艾雅法拉": Character(
+        "build_char_1016_agoat2",
+        Gait(1, .6667, 167.3, .75,
+             Sole(-21.87, 33.71, -10.64, -91.26), Sole(-3.96, 33.09, -5.65, -90.09)),
+        limb("L", palm="Handclose", shoe="Shoe", thigh="Thigh", shin="Leg"),
+        limb("R", palm="Hand_F", shoe="Shoe", thigh="Thigh", shin="Leg"),
+        head="F_Face",
+        waist="F_Hip",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=26., sway=.83, dip=.90, jump=.90, arm_open=0.),
     ),
 }
 

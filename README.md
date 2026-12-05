@@ -2,9 +2,9 @@
 
 **源码公开，仅限非商业使用。** 可以自用、学习、修改和免费分享。禁止出售、收费代装、广告变现，以及将本项目代码用于商业产品、服务或经营活动。[项目非商业许可证](LICENSE)
 
-九位干员和新伙伴大肥鱼会沿桌面下沿行走。右键可以直接选择「坐下休息」「后空翻」或「随音乐起舞」。切换角色、人物大小和舞步等选项都在「设置」里。按住手掌、头部、胸口或任意一条小腿，可以用不同的姿势拎起角色。
+干员们和大肥鱼会沿桌面下沿行走。右键可以直接选择「坐下休息」「后空翻」或「随音乐起舞」。切换干员、人物大小和舞步等选项都在「设置」里。按住手掌、头部、胸口或任意一条小腿，可以用不同的姿势拎起角色。
 
-**2.0 正式版**支持局域网设备互信、加密送件，以及所有角色倒提掉件、松手捡回和送达后自动返程。这一版也改善了角色轮廓的毛边，降低了多人同屏和背身跳舞时的渲染开销。[下载 2.0 正式版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0) · [在线阅读中文手册](output/pdf/桌宠使用说明.pdf) · [下载手册 PDF](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/download/v2.0.0/Arknights-Desktop-Pet-2.0.0-User-Guide-zh-CN.pdf)
+**2.1 正式版**新增 9 位干员，并加入带头像和姓名的选择面板。现在可以从 18 位干员和大肥鱼中选择桌宠。[下载 2.1 正式版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.1.0) · [在线阅读中文手册](output/pdf/桌宠使用说明.pdf) · [下载手册 PDF](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/download/v2.1.0/Arknights-Desktop-Pet-2.1.0-User-Guide-zh-CN.pdf)
 
 | 干员在桌面散步 | 串门后一起跳舞 | 帮忙送文件 |
 | :---: | :---: | :---: |
@@ -12,7 +12,7 @@
 
 ## 安装 Linux 版
 
-从 [2.0 正式版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
+从 [2.1 正式版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.1.0) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
 
 | 架构 | 下载文件后缀 | 构建环境 |
 | --- | --- | --- |
@@ -22,7 +22,7 @@
 在下载目录执行以下命令，将示例版本号换成你下载的版本。解压后也可以在文件管理器里打开 `ArknightsDesktopPet` 目录，双击同名程序。程序自带 Python、Qt 和角色资源，移动时请保留整个目录。
 
 ```sh
-tar -xzf "Arknights-Desktop-Pet-2.0.0-Linux-$(uname -m).tar.gz"
+tar -xzf "Arknights-Desktop-Pet-2.1.0-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet
 ```
 
@@ -32,11 +32,11 @@ tar -xzf "Arknights-Desktop-Pet-2.0.0-Linux-$(uname -m).tar.gz"
 
 ## 安装 Windows 版
 
-从 [2.0 正式版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。应用内置角色模型和运行环境，可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
+从 [2.1 正式版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.1.0) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。应用内置角色模型和运行环境，可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
 
 ## 安装 macOS 版
 
-从 [2.0 正式版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.0.0) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。应用自带角色模型、Python、Qt 和 Spine 运行时，安装后可离线使用。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
+从 [2.1 正式版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.1.0) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。应用自带角色模型、Python、Qt 和 Spine 运行时，安装后可离线使用。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
 
 ## 开机启动
 
@@ -117,9 +117,9 @@ macOS 首次开启需要允许录制系统音频，可在系统设置的「隐�
 
 双击 macOS 的 `启动阿米娅.command`。首次启动需要 Python 3.10+、C 编译器（macOS 可用 Xcode Command Line Tools）和网络来安装 PySide6。脚本在项目内创建虚拟环境，首次运行或 C 源码更改后编译 Spine 模块。之后可以离线运行。
 
-- 鼠标移到角色身上，她会停步举起双手。贴近头顶的位置依次弹出「上一首」「播放 / 暂停」「下一首」，随后她放下双手回到待机。把指针移到按钮上即可控制当前响应系统媒体键的播放器。移开后按钮收起，角色恢复行走。macOS 推荐先将应用拖入「应用程序」再启动。首次点击媒体按钮时，桌宠会向系统申请辅助功能权限，按系统提示打开桌宠的开关后再次点击即可。若曾关闭提示，再点媒体按钮会打开对应设置页。从源码运行时，授权条目可能显示为 Python 或启动它的终端。右键打开「设置 → 切换角色」，再选择干员。
+- 鼠标移到角色身上，她会停步举起双手。贴近头顶的位置依次弹出「上一首」「播放 / 暂停」「下一首」，随后她放下双手回到待机。把指针移到按钮上即可控制当前响应系统媒体键的播放器。移开后按钮收起，角色恢复行走。macOS 推荐先将应用拖入「应用程序」再启动。首次点击媒体按钮时，桌宠会向系统申请辅助功能权限，按系统提示打开桌宠的开关后再次点击即可。若曾关闭提示，再点媒体按钮会打开对应设置页。从源码运行时，授权条目可能显示为 Python 或启动它的终端。右键打开「设置 → 切换干员…」，点击想切换的干员头像。头像下方显示名字，当前干员的卡片带有勾选标记。
 - 右键打开「设置 → 人物大小」，可选大（100%）、中（80%）、小（60%）。所有角色共用此设置，重启后会记住。
-- 可选阿米娅、缪尔赛思、塞雷娅、淬羽赫默、新约能天使、霍尔海雅、万顷、塔露拉（友方）和复奏。全部使用默认服装的基建行走和待机动画。
+- 可选阿米娅、缪尔赛思、塞雷娅、淬羽赫默、新约能天使、霍尔海雅、万顷、塔露拉（友方）、复奏、贝洛内（德米特里）、逻各斯、缄默德克萨斯、Mon3tr、异客、维什戴尔、左乐、电弧、纯烬艾雅法拉和大肥鱼。干员使用默认服装的基建行走和待机动画。
 - 右键选择「坐下休息」，角色会坐到板凳上。坐着时可以改大小和表情，拖动角色会继续休息。左键单击角色或板凳，她就起身继续走。走动时每隔约 2–4 分钟会自动坐下，休息 1–5 分钟后继续走。手动让自己的角色坐下时，会一直坐到你点击起身。
 - 串门时，走动的角色会走向当前屏幕上有空位的板凳，两人朝相反方向坐。每张板凳最多两人，访客每次随机坐 1–5 分钟，可以提前点她起身。每台电脑为自己的桌宠保留一个位置，最多同时接待四名访客。
 - 角色走路或悬停时，右键选择「后空翻」。她会先屈髋下蹲、向后摆臂，蹬地时就开始向后旋转。离地后弯腰收膝，收团越紧转得越快，落地前展体减速，脚触地后再下蹲缓冲并接回走路。

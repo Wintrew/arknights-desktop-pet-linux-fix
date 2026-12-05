@@ -16,7 +16,7 @@ typedef struct {
 } Sole;
 
 typedef struct {
-    float stance, sway, dip, jump, armOpen, smile, bounce, readyDip;
+    float stance, sway, dip, jump, armOpen, smile, bounce, readyDip, cheerPitch;
 } DanceStyle;
 
 typedef struct {
@@ -83,6 +83,9 @@ void model_close(Model *m) {
     free(m);
 }
 
+// Keep this order in sync with Rig's packed Character bindings.
+enum { BIND_HEAD = 12, BIND_WAIST, BIND_ELBOW, BIND_ANKLE = BIND_ELBOW + 2 };
+
 // Each pair of slots in the roster refers to the visible palm and shoe.
 static int bind_variant(Model *m, const char *const *names) {
     m->variant = 1;
@@ -96,7 +99,8 @@ static int bind_variant(Model *m, const char *const *names) {
         m->thigh[i] = spSkeleton_findBone(m->s, b[3]);
         m->shin[i] = spSkeleton_findBone(m->s, b[4]);
         if (!m->hand[i] || !m->glove[i] || !m->shoe[i] || !m->thigh[i] || !m->shin[i]) return 0;
-        m->forearm[i] = m->hand[i]->parent;
+        const char *elbow = names[BIND_ELBOW+i];
+        m->forearm[i] = *elbow ? spSkeleton_findBone(m->s, elbow) : m->hand[i]->parent;
         m->arm[i] = m->forearm[i] ? m->forearm[i]->parent : NULL;
         if (!m->arm[i]) return 0;
     }
@@ -108,6 +112,14 @@ static int bind_variant(Model *m, const char *const *names) {
         for (char *c = name; *c; c++) *c = (char)tolower((unsigned char)*c);
         if (strstr(name,"brow") || strstr(name,"eyebow")) m->facePart[i] = BROW;
         else if (strstr(name,"mouth")) m->facePart[i] = MOUTH;
+        // Passenger's eye, brow and mouth regions use lettered atlas names.
+        else if (!strncmp(name, "f_face_default_", 15) && strlen(name) == 16) {
+            const char part = name[15];
+            if (part == 'a') m->facePart[i] = MOUTH;
+            else if (part == 'b' || part == 'c') m->facePart[i] = BROW;
+            else if (strchr("dehkm", part)) m->facePart[i] = EYE_LEFT;
+            else if (strchr("fgiln", part)) m->facePart[i] = EYE_RIGHT;
+        }
         else if (strstr(name,"eye") || strstr(name,"white") || strstr(name,"eyelash")) {
             const char *right = strstr(name, "_r");
             m->facePart[i] = right && (right[2] == '_' || !right[2]) ? EYE_RIGHT : EYE_LEFT;
@@ -118,7 +130,7 @@ static int bind_variant(Model *m, const char *const *names) {
 
 // Some shoes contain layers attached to independent controller bones. Map
 // those layers to the same rigid foot motion as the ankle and its children.
-static int bind_legs(Model *m, const float *gait) {
+static int bind_legs(Model *m, const float *gait, const char *const *bindings) {
     m->cycles = gait[0]; m->leftPhase = gait[1]; m->stride = gait[2]; m->floor = gait[3];
     m->legGroup = calloc(m->s->bonesCount, 1);
     if (!m->legGroup) return 0;
@@ -133,10 +145,13 @@ static int bind_legs(Model *m, const float *gait) {
         m->legGroup[m->thigh[i]->data->index] = base+1;
         m->legGroup[m->shin[i]->data->index] = base+2;
         m->tread[i] = m->shoe[i]->bone;
-        m->ankle[i] = m->tread[i];
+        const char *ankle = bindings ? bindings[BIND_ANKLE+i] : "";
+        m->ankle[i] = *ankle ? spSkeleton_findBone(m->s, ankle) : m->tread[i];
+        if (!m->ankle[i]) return 0;
         const char *name = m->shoe[i]->data->name;
         const char *suffix = strrchr(name, '_');
-        size_t length = suffix && strlen(suffix) <= 3 ? (size_t)(suffix-name) : strlen(name);
+        size_t length = suffix && strcmp(suffix, "_L") && strcmp(suffix, "_R") && strlen(suffix) <= 3
+            ? (size_t)(suffix-name) : strlen(name);
         for (int j = 0; j < m->s->slotsCount; j++) {
             spSlot *slot = m->s->slots[j];
             const char *part = slot->data->name;
@@ -150,7 +165,9 @@ static int bind_legs(Model *m, const float *gait) {
                 }
                 if (slot == m->shoe[i]) m->tread[i] = foot;
                 m->legGroup[foot->data->index] = base+3;
-                if (foot->parent == m->shin[i]) m->ankle[i] = foot;
+                // Keep the real ankle when other calf decorations share the shoe prefix.
+                if (!*ankle && m->ankle[i]->parent != m->shin[i] && foot->parent == m->shin[i])
+                    m->ankle[i] = foot;
             }
         }
     }
@@ -227,9 +244,13 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
     m->halo = spSkeleton_findSlot(m->s, "F_Halo");
     m->armCount = m->hand[0] == m->hand[1] ? 1 : 2;
     m->sit = spSkeletonData_findAnimation(m->data, "Sit");
-    if (!m->vertices || !m->idle || !m->walk || !bind_legs(m, gait)) goto failed;
-    m->head = spSkeleton_findBone(m->s, "F_Head");
-    if (!m->head) m->head = spSkeleton_findBone(m->s, "F_Head_B");
+    if (!m->vertices || !m->idle || !m->walk || !bind_legs(m, gait, bindings)) goto failed;
+    if (bindings && *bindings[BIND_HEAD]) {
+        m->head = spSkeleton_findBone(m->s, bindings[BIND_HEAD]);
+    } else {
+        m->head = spSkeleton_findBone(m->s, "F_Head");
+        if (!m->head) m->head = spSkeleton_findBone(m->s, "F_Head_B");
+    }
     if (!m->head || !m->head->parent || !m->head->parent->parent) goto failed;
     // Include sleeves, individual fingers and accessories parented to a hand.
     // Cache layer membership by slot index; Spine may change the draw order.
@@ -267,8 +288,9 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
     if (m->smileSlot) m->smileMouth = spSkeleton_getAttachmentForSlotName(m->s, "F_S_Mouth", "F_S_Mouth");
     m->lowerBack = m->chest->parent;
     if (m->variant) {
-        m->waist = spSkeleton_findBone(m->s, "F_Waist");
-        if (!m->waist) m->waist = m->thigh[0]->parent;
+        const char *waist = bindings[BIND_WAIST];
+        m->waist = spSkeleton_findBone(m->s, *waist ? waist : "F_Waist");
+        if (!m->waist && !*waist) m->waist = m->thigh[0]->parent;
         if (!m->waist || !m->waist->parent) goto failed;
         // On Talulah the bone named waist only bends the upper body. Her
         // torso and both thighs meet one joint lower, at the true pelvis.
@@ -338,7 +360,8 @@ void model_head_bounds(Model *m, float *bounds) {
         spSlot *slot=m->s->slots[i];
         if (!slot->attachment || !slot->bone->active || slot->color.a < .05f) continue;
         const char *name=slot->attachment->name;
-        if (strcmp(name,"F_Face") && strcmp(name,"F_Head") && strncmp(name,"F_Head_",7) &&
+        int mainHeadSlot = slot->bone == m->head && !strcmp(slot->data->name, m->head->data->name);
+        if (!mainHeadSlot && strcmp(name,"F_Face") && strcmp(name,"F_Head") && strncmp(name,"F_Head_",7) &&
             strncmp(name,"F_Horn",6) && strncmp(name,"F_L_Horn",8) && strncmp(name,"F_R_Horn",8) &&
             strncmp(name,"F_L_Ear",7) && strncmp(name,"F_R_Ear",7) && strncmp(name,"F_Ear_",6) &&
             strcmp(name,"F_Hair_100")) continue;
@@ -635,6 +658,46 @@ void model_support(Model *m, float angle, float *out) {
     out[3] = m->leftSupport;
 }
 
+static int arm_joint(const Model *m, int side, const spBone *bone) {
+    if (bone == m->arm[side]) return 1;
+    // Some wrists sit below a secondary forearm controller with its own IK.
+    for (const spBone *joint = m->hand[side]->parent; joint && joint != m->arm[side]; joint = joint->parent)
+        if (joint == bone) return 1;
+    return 0;
+}
+
+static void release_dance_arm_ik(Model *m, float weight) {
+    if (weight <= .0001f) return;
+    for (int i = 0; i < m->s->ikConstraintsCount; ++i) {
+        spIkConstraint *ik = m->s->ikConstraints[i];
+        if (ik->mix <= 0.f) continue;
+        for (int j = 0; j < ik->bonesCount; ++j) {
+            spBone *joint = ik->bones[j];
+            int side = arm_joint(m, 0, joint) ? 0 : arm_joint(m, 1, joint) ? 1 : -1;
+            if (side < 0) continue;
+            if (m->hand[side]->parent == m->forearm[side]) {
+                ik->mix *= 1.f-weight;
+            } else {
+                // Preserve the solved pose before aiming a multi-stage arm.
+                // Live idle targets can pull the cuff across the elbow.
+                for (int k = 0; k < ik->bonesCount; ++k) {
+                    spBone *bone = ik->bones[k];
+                    if (!bone->appliedValid) spBone_updateAppliedTransform(bone);
+                    bone->x = bone->ax;
+                    bone->y = bone->ay;
+                    bone->rotation = bone->arotation;
+                    bone->scaleX = bone->ascaleX;
+                    bone->scaleY = bone->ascaleY;
+                    bone->shearX = bone->ashearX;
+                    bone->shearY = bone->ashearY;
+                }
+                ik->mix = 0.f;
+            }
+            break;
+        }
+    }
+}
+
 // Use the authored walk on each additional rig. In air, release only IK
 // constraints that drive the grabbed arm or the legs, then add the swing.
 static void pose_variant(Model *m, int side, float weight, float air, float lag, float impact) {
@@ -642,7 +705,7 @@ static void pose_variant(Model *m, int side, float weight, float air, float lag,
         spIkConstraint *ik = m->s->ikConstraints[i];
         for (int j = 0; j < ik->bonesCount; j++) {
             spBone *bone = ik->bones[j];
-            if (bone == m->arm[side] || bone == m->forearm[side]) {
+            if (arm_joint(m, side, bone)) {
                 ik->mix *= 1.f-weight;
                 break;
             }
@@ -956,7 +1019,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
             spIkConstraint *ik = m->s->ikConstraints[i];
             for (int j = 0; j < ik->bonesCount; j++) {
                 spBone *b = ik->bones[j];
-                if (b == m->arm[0] || b == m->arm[1] || b == m->forearm[0] || b == m->forearm[1]) {
+                if (arm_joint(m, 0, b) || arm_joint(m, 1, b)) {
                     ik->mix *= 1.f - freeArms;
                     break;
                 }
@@ -1093,7 +1156,7 @@ void model_carry(Model *m, int i, float mix) {
     for (int k=0; k<m->s->ikConstraintsCount; ++k) {
         spIkConstraint *ik = m->s->ikConstraints[k];
         for (int j=0; j<ik->bonesCount; ++j) {
-            if (ik->bones[j] == arm || ik->bones[j] == elbow) {
+            if (arm_joint(m, i, ik->bones[j])) {
                 ik->mix *= 1.f-mix;
                 break;
             }
@@ -1114,7 +1177,7 @@ static void cheer_arm(Model *m, int i, int rear, float extend,
     model_palm(m,i,palm);
     float px=palm[0]-elbow->worldX, py=palm[1]-elbow->worldY;
     float foreLength=hypotf(px,py);
-    float upperAngle=.52f+.06f*extend, foreAngle=upperAngle;
+    float upperAngle=.52f+.06f*extend+.017453293f*m->dance.cheerPitch, foreAngle=upperAngle;
     if (rear) {
         float dx=.50f*(m->head->worldX-shoulder->worldX);
         float dy=.92f*(m->head->worldY-shoulder->worldY);
@@ -1332,6 +1395,7 @@ float model_dance_stage(Model *m, float beats, float blend, float steps, float a
     bend_joint(m->head, ((-2.f*swing+3.f*pulse)*rhythmic+.36f*lean + counterTilt -
                         6.f*bow*courtesy + 7.f*bloom*flower)*blend + nod*quiet*groundBlend);
     spSkeleton_updateWorldTransform(m->s);
+    release_dance_arm_ik(m, armBlend);
     if (stageWeight > .0001f) {
         // Shoulder isolation is independent of the hip line. For the glance,
         // draw the near shoulder back and turn the head over that shoulder.
@@ -1342,15 +1406,6 @@ float model_dance_stage(Model *m, float beats, float blend, float steps, float a
                          sign*(1.04f*shoulderBeat+.31f*look)*unit*blend);
         }
         if (look > .0001f) offset_world(m->head,-.57f*look*unit*blend,.09f*look*unit*blend);
-    }
-    for (int j=0; j<m->s->ikConstraintsCount; ++j) {
-        spIkConstraint *ik=m->s->ikConstraints[j];
-        for (int k=0; k<ik->bonesCount; ++k)
-            if (ik->bones[k]==m->arm[0] || ik->bones[k]==m->arm[1] ||
-                ik->bones[k]==m->forearm[0] || ik->bones[k]==m->forearm[1]) {
-                ik->mix *= 1.f-armBlend;
-                break;
-            }
     }
     spSkeleton_updateWorldTransform(m->s);
     // At an almost antipodal target the shortest turn changes sign. During a

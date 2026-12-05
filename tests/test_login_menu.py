@@ -6,10 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QPoint, QSettings
+from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtGui import QContextMenuEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
+from deskpet.animation.roster import ROSTER
 from pet import Amiya
 
 
@@ -47,9 +49,21 @@ class LoginMenuTest(unittest.TestCase):
         self.assertEqual(home.rig.name, "阿米娅")
         def choose(actions):
             settings = self.items(actions["设置"])
-            roles = self.items(settings["切换角色"])
-            roles["万顷"].trigger()
+            settings["切换干员…"].trigger()
         self.with_menu(home, choose)
+        picker = home.role_picker
+        self.addCleanup(lambda: home.role_picker and home.role_picker.close())
+        self.assertTrue(home.menu_open)
+        self.app.processEvents()
+        roles = picker.roles
+        self.assertEqual(roles.count(), len(ROSTER))
+        self.assertEqual(roles.currentItem().text(), "阿米娅")
+        choice = roles.findItems("万顷", Qt.MatchExactly)[0]
+        self.assertFalse(choice.data(Qt.DecorationRole).isNull())
+        roles.scrollToItem(choice)
+        QTest.mouseClick(roles.viewport(), Qt.LeftButton, pos=roles.visualItemRect(choice).center())
+        self.assertIsNone(home.role_picker)
+        self.assertFalse(home.menu_open)
         self.assertEqual(home.windowTitle(), "万顷")
         self.assertEqual(self.pet().rig.name, "万顷")
         visitor = self.pet(role="塞雷娅", owner="访客")
@@ -71,6 +85,25 @@ class LoginMenuTest(unittest.TestCase):
         self.with_menu(home, choose)
         self.assertEqual(home.dance_choice, "背身踏拍")
         self.assertIsNone(home.music)
+
+    def test_role_picker_cancel_and_confirm_with_keyboard(self):
+        home = self.pet(role="阿米娅")
+        self.addCleanup(lambda: home.role_picker and home.role_picker.close())
+        home.show_role_picker()
+        self.app.processEvents()
+        QTest.keyClick(home.role_picker.roles, Qt.Key_Escape)
+        self.assertIsNone(home.role_picker)
+        self.assertEqual(home.rig.name, "阿米娅")
+
+        home.show_role_picker()
+        self.app.processEvents()
+        roles = home.role_picker.roles
+        QTest.keyClick(roles, Qt.Key_Right)
+        name = roles.currentItem().text()
+        self.assertNotEqual(name, "阿米娅")
+        QTest.keyClick(roles, Qt.Key_Return)
+        self.assertIsNone(home.role_picker)
+        self.assertEqual(home.rig.name, name)
 
     def test_each_menu_reads_registration_and_toggles_it(self):
         home = self.pet()

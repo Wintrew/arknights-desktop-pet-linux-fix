@@ -8,17 +8,15 @@ import uuid
 
 from PySide6.QtCore import QEventLoop, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDrag, QFont, QFontMetrics, QGuiApplication, QPainter, QPainterPath, QPen,
-                           QPixmap, QPolygon, QRegion)
+                           QPolygon, QRegion)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QPushButton, QStyle, QStyledItemDelegate,
                                QVBoxLayout, QWidget)
 
-from deskpet import ROOT
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.portraits import portrait
 
 
 FILE_SHELF_MIME = "application/x-ark-desktop-pet-file-shelf"
-PORTRAITS = ROOT / "assets" / "portraits"
 INK = QColor("#eff6f8")
 MUTED = QColor("#acc3c8")
 ACCENT = QColor("#81e1dc")
@@ -42,11 +40,6 @@ def font_px(base, size, bold=False):
     font.setPixelSize(size)
     font.setBold(bold)
     return font
-
-
-def portrait(role):
-    profile = ROSTER.get(role)
-    return QPixmap(str(PORTRAITS / (profile.asset + ".png"))) if profile else QPixmap()
 
 
 def draw_avatar(painter, box, image, fallback):
