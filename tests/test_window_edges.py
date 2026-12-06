@@ -2,11 +2,13 @@ import threading
 import time
 import unittest
 import ctypes as ct
+import json
 import os
 from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QRect, Qt
 
+from deskpet.desktop.kwin_windows import Tracker
 from deskpet.desktop.window_edges import HostLayer, WindowEdge, _win_order, _on_screen, _WindowCache, _windows_windows
 
 
@@ -105,3 +107,65 @@ class WindowEdgesTest(unittest.TestCase):
         self.assertEqual(cache.get(None, False), expected)
         # A window can close between the last drag frame and mouse-up.
         self.assertEqual(cache.get(lambda: [], True), [])
+
+    @staticmethod
+    def _kwin_payload(tracker, windows, desktop="d1", activity="a1", token=None):
+        return json.dumps({"token": tracker.token if token is None else token,
+                           "desktop": desktop, "activity": activity, "windows": windows})
+
+    @staticmethod
+    def _kwin_window(**changes):
+        window = {"id": "{window}", "x": 10, "y": 20, "w": 300, "h": 200, "pid": 1,
+                  "stack": 1, "normal": True, "dialog": False, "special": False,
+                  "desktop": False, "minimized": False, "hidden": False,
+                  "deleted": False, "all": False, "desks": ["d1"], "acts": ["a1"]}
+        window.update(changes)
+        return window
+
+    def test_kwin_tracker_sorts_frames_and_keeps_hidden_hosts_alive(self):
+        tracker = Tracker()
+        tracker.ready_to_serve = True
+        windows = [
+            self._kwin_window(id="behind", stack=2, x=240),
+            self._kwin_window(id="front", stack=9, x=200),
+            self._kwin_window(id="other-desk", stack=7, desks=["d2"]),
+            self._kwin_window(id="other-work", stack=7, acts=["a2"]),
+            self._kwin_window(id="minimized", minimized=True),
+            self._kwin_window(id="hidden", hidden=True),
+            self._kwin_window(id="panel", special=True, stack=10),
+            self._kwin_window(id="ours", pid=os.getpid(), stack=11),
+        ]
+        tracker.update(self._kwin_payload(tracker, windows))
+        self.assertTrue(tracker.ready())
+        expected = [(tracker.id_for("panel"), QRect(10, 20, 300, 200), False),
+                    (tracker.id_for("front"), QRect(200, 20, 300, 200), True),
+                    (tracker.id_for("behind"), QRect(240, 20, 300, 200), True)]
+        self.assertEqual([(w.id, w.rect, w.seatable) for w in tracker.snapshot()], expected)
+        self.assertTrue(tracker.exists(tracker.id_for("minimized")))
+        self.assertTrue(tracker.exists(tracker.id_for("other-desk")))
+        self.assertFalse(tracker.exists(tracker.id_for("ours")))
+        screen = Mock()
+        screen.geometry.return_value = QRect(0, 0, 100, 100)
+        self.assertEqual([w.id for w in tracker.snapshot(screen)], [expected[0][0]])
+        self.assertFalse(tracker.exists(-12345))
+
+    def test_kwin_reports_from_an_older_script_are_ignored(self):
+        tracker = Tracker()
+        tracker.ready_to_serve = True
+        tracker.update(self._kwin_payload(tracker, [self._kwin_window(id="kept")]))
+        tracker.update(self._kwin_payload(tracker, [], token="another-process"))
+        self.assertEqual([w.id for w in tracker.snapshot()], [tracker.id_for("kept")])
+
+    def test_x11_ordering_is_skipped_for_a_kwin_wayland_host(self):
+        widget = Mock()
+        widget.windowFlags.return_value = Qt.X11BypassWindowManagerHint
+        widget.isVisible.return_value = True
+        widget.winId.return_value = 72
+        layer = HostLayer()
+        with (patch("deskpet.desktop.window_edges.QGuiApplication.platformName", return_value="xcb"),
+              patch("deskpet.desktop.window_edges._x11_order") as order):
+            layer.sync(widget, -7)
+            self.assertEqual(layer.host, -7)
+            order.assert_not_called()
+            layer.sync(widget, 0)
+        order.assert_called_once_with(72, 0)

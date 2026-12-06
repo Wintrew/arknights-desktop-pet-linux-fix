@@ -726,29 +726,69 @@ static void pose_variant(Model *m, int side, float weight, float air, float lag,
 
 typedef struct {
     float upX, upY, center[2];
+    int valid;
 } EyeLine;
+
+static int under_head(const Model *m, const spBone *bone) {
+    for (; bone; bone = bone->parent) if (bone == m->head) return 1;
+    return 0;
+}
 
 // Use one line per eye for the full stack of white, pupil, glint, and lashes.
 static EyeLine eye_line(Model *m) {
-    EyeLine line = {0.f, 1.f, {0.f, 0.f}};
+    EyeLine line = {0.f, 1.f, {0.f, 0.f}, 0};
     if (!m->variant || !m->face) return line;
     float dx = m->head->worldX - m->chest->worldX, dy = m->head->worldY - m->chest->worldY;
     float length = hypotf(dx, dy);
     if (length > .001f) { line.upX = dx/length; line.upY = dy/length; }
-    float low[2] = {FLT_MAX, FLT_MAX}, high[2] = {-FLT_MAX, -FLT_MAX};
+    // Clothing such as white coats can carry "white" in its slot name. Only
+    // the head subtree holds the eye layers, whatever the rig calls them.
+    float minX = FLT_MAX, maxX = -FLT_MAX;
     for (int i = 0; i < m->s->slotsCount; ++i) {
-        int part = m->facePart[i], side = part == EYE_RIGHT;
+        int part = m->facePart[i];
         spSlot *slot = m->s->slots[i];
-        if ((part != EYE_LEFT && part != EYE_RIGHT) || !slot->bone->active || slot->color.a <= 0) continue;
+        if ((part != EYE_LEFT && part != EYE_RIGHT) || !under_head(m, slot->bone)
+                || !slot->bone->active || slot->color.a <= 0) continue;
         const float *uv; const unsigned short *tri; int count;
         int n = geometry(slot, m->vertices, &uv, &tri, &count);
+        for (int j = 0; j < n; j += 2) {
+            minX = fminf(minX, m->vertices[j]);
+            maxX = fmaxf(maxX, m->vertices[j]);
+        }
+    }
+    if (minX > maxX) return line;
+    // Separate the two eyes by their real position; suffixes such as _Re and
+    // _Rh are right-eye layers even though they are not "_r_" tokens.
+    float middle = (minX+maxX)*.5f;
+    float low[2] = {FLT_MAX, FLT_MAX}, high[2] = {-FLT_MAX, -FLT_MAX};
+    for (int i = 0; i < m->s->slotsCount; ++i) {
+        int part = m->facePart[i];
+        spSlot *slot = m->s->slots[i];
+        if ((part != EYE_LEFT && part != EYE_RIGHT) || !under_head(m, slot->bone)
+                || !slot->bone->active || slot->color.a <= 0) continue;
+        const float *uv; const unsigned short *tri; int count;
+        int n = geometry(slot, m->vertices, &uv, &tri, &count);
+        if (!n) continue;
+        float cx = 0.f;
+        for (int j = 0; j < n; j += 2) cx += m->vertices[j];
+        int side = cx/(n/2) >= middle;
         for (int j = 0; j < n; j += 2) {
             float projection = m->vertices[j]*line.upX + m->vertices[j+1]*line.upY;
             low[side] = fminf(low[side], projection);
             high[side] = fmaxf(high[side], projection);
         }
     }
-    for (int i = 0; i < 2; ++i) line.center[i] = (low[i]+high[i])*.5f;
+    for (int i = 0; i < 2; ++i) {
+        if (low[i] <= high[i]) {
+            line.center[i] = (low[i]+high[i])*.5f;
+            line.valid = 1;
+        }
+    }
+    // A single combined eye layer covers both eyes; share its center.
+    if (line.valid) {
+        if (low[0] > high[0]) line.center[0] = line.center[1];
+        if (low[1] > high[1]) line.center[1] = line.center[0];
+    }
     return line;
 }
 
@@ -757,6 +797,7 @@ static void expression_vertices(float *v, int n, int part, const Model *m, const
     float smile = m->danceSmile;
     if (!face || !part || !n) return;
     if (part == EYE_LEFT || part == EYE_RIGHT) {
+        if (!eyes->valid) return;
         float scale = face == DANCE_AUTO_FACE ? (1.f-.54f*smile)
                                                : face == 3 ? .075f : face == 2 ? 1.13f : .84f;
         for (int j = 0; j < n; j += 2) {
@@ -1642,7 +1683,7 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
         tri = m->clipper->clippedTriangles->items;
         count = m->clipper->clippedTriangles->size;
     }
-    int part = m->variant ? m->facePart[slot->data->index] : FACE_NONE;
+    int part = m->variant && under_head(m, slot->bone) ? m->facePart[slot->data->index] : FACE_NONE;
     if (part) expression_vertices(v, n, part, m, eyes);
     for (int j=0;j<n;j+=2) { v[j]=ox+v[j]*scale; v[j+1]=oy-v[j+1]*scale; }
     // Sample an upward curve into the original mouth art. Use the head's

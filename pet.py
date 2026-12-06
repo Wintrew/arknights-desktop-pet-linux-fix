@@ -20,7 +20,8 @@ from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput
 from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.role_picker import RolePicker
-from deskpet.desktop.window_edges import HostLayer, reveal_windows_overlay, visible_windows, window_exists
+from deskpet.desktop.window_edges import (HostLayer, reveal_windows_overlay, start_window_tracking,
+                                          visible_windows, window_exists)
 from deskpet.desktop.window_highlight import WindowHighlight
 from deskpet.desktop.window_descent import WindowDescent
 from deskpet.desktop.window_seat import find_seat
@@ -2085,6 +2086,7 @@ def run_desktop(app, role=None):
     with lock:
         from deskpet.network.roaming_ui import RoamingDesktop
         app.setQuitOnLastWindowClosed(False)
+        start_window_tracking(app)
         pet = Amiya(role)
         desktop = RoamingDesktop(pet)
         app.aboutToQuit.connect(desktop.close)

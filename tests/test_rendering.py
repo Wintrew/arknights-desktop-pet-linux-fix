@@ -8,12 +8,12 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya, visible_region
-from deskpet.animation.rig import CHEST, Rig, ROOT
+from deskpet.animation.rig import CHEST, DENSITY, Rig, ROOT
 from deskpet.animation.roster import ROSTER
 
 
@@ -102,6 +102,38 @@ class RenderingTest(unittest.TestCase):
         region = visible_region(image, QSize(3, 2))
         self.assertEqual([(x, y) for x in range(3) for y in range(2)
                           if region.contains(QPoint(x, y))], [(1, 1)])
+
+    def test_expression_layers_stay_on_the_head(self):
+        for role in ROSTER:
+            for face in (1, 2, 3):
+                with self.subTest(role=role, face=face):
+                    rig = Rig(role)
+                    try:
+                        for _ in range(10):
+                            rig.step(1/60, 0, 0., 0., face=0)
+                        # Sample expressions at one instant so only face art
+                        # differs; the idle animation must not move the body.
+                        rig.step(0., 0, 0., 0., face=0)
+                        neutral = rig.frame.copy()
+                        multiplier = neutral.width()/rig.size
+                        base = rig.base*multiplier
+                        head = rig.head_bounds()
+                        head_rect = QRectF(base.x()+head.left()*DENSITY*multiplier,
+                                           base.y()+head.top()*DENSITY*multiplier,
+                                           head.width()*DENSITY*multiplier,
+                                           head.height()*DENSITY*multiplier
+                                           ).toAlignedRect().adjusted(-3, -3, 3, 3)
+                        rig.step(0., 0, 0., 0., face=face)
+                        before = QRegion(QBitmap.fromImage(neutral.createAlphaMask(Qt.ThresholdDither)))
+                        after = QRegion(QBitmap.fromImage(rig.frame.createAlphaMask(Qt.ThresholdDither)))
+                        changed = before.xored(after).boundingRect()
+                        # Eye layers, brows and mouths are attached to the
+                        # head. Clothing that happens to contain "white" or
+                        # right-eye suffixes in its slot name must not warp.
+                        self.assertTrue(changed.isEmpty() or head_rect.contains(changed),
+                                        f"{role} face {face} changed {changed}, head {head_rect}")
+                    finally:
+                        rig.close()
 
     def test_layered_window_damage_and_hit_testing_match_full_frame(self):
         pet = Amiya("阿米娅", size=80)

@@ -189,6 +189,12 @@ class _WindowCache:
 _cache = _WindowCache()
 
 
+def start_window_tracking(app=None):
+    """Expose native Wayland window frames on Plasma before the first drag."""
+    from deskpet.desktop.kwin_windows import tracker
+    tracker.start(app or QGuiApplication.instance())
+
+
 def _on_screen(windows, displays, target):
     """Qt scales sizes around each display's native origin on Windows and X11."""
     result = []
@@ -225,7 +231,8 @@ def visible_windows(wait=False, screen=None):
 
     Pass the seat's QScreen for consistent coordinates on mixed-scale monitors.
     The first asynchronous call may be empty. Explicit interactions can request
-    a bounded wait. Pure Wayland clients are not exposed through XWayland.
+    a bounded wait. On Plasma Wayland the KWin bridge also reports native
+    Wayland clients; elsewhere only X11 windows are visible.
     """
     app = QGuiApplication.instance()
     if not app or app.platformName() in ("offscreen", "minimal"):
@@ -237,6 +244,12 @@ def visible_windows(wait=False, screen=None):
     if sys.platform == "win32":
         reader = _windows_windows
     elif sys.platform.startswith("linux") and app.platformName() == "xcb":
+        # Plasma's own window list also covers native Wayland clients, which
+        # XWayland cannot see. Its frames already use desktop logical pixels.
+        from deskpet.desktop.kwin_windows import tracker
+        if tracker.ready():
+            return [WindowEdge(frame.id, frame.rect, frame.seatable)
+                    for frame in tracker.snapshot(screen)]
         reader = _x11_windows
     else:
         return []
@@ -280,6 +293,9 @@ def window_exists(host):
         user.IsWindow.argtypes = [wt.HWND]
         return bool(user.IsWindow(host))
     if platform == "xcb":
+        from deskpet.desktop.kwin_windows import tracker
+        if host < 0:
+            return tracker.exists(host)
         from Xlib import error
         try:
             _layer_display().create_resource_object("window", host).get_attributes()
@@ -364,6 +380,11 @@ class HostLayer:
             # Managed utility windows can float above ordinary windows even
             # when the WM acknowledges _NET_RESTACK_WINDOW. Exact sibling
             # order requires an override-redirect surface on the root.
+            if host < 0:
+                # A KWin Wayland host has no X11 sibling. Its compositor layer
+                # already keeps this override-redirect surface above it.
+                self.host = host
+                return
             if host and not self.host:
                 self.added_bypass = not bool(widget.windowFlags() & Qt.X11BypassWindowManagerHint)
             if self.added_bypass and bool(self.host) != bool(host):
