@@ -190,13 +190,22 @@ class PetFrameDisplay(QObject):
         else:
             self.widget.setWindowOpacity(value)
 
+    @staticmethod
+    def _input_near(dirty, corner, pointer):
+        return dirty.translated(corner).adjusted(-_INPUT_MARGIN, -_INPUT_MARGIN,
+                                                _INPUT_MARGIN, _INPUT_MARGIN).contains(pointer)
+
+    def can_reuse_input(self, bounds, corner, pointer):
+        """Only a distant pet with a recently refreshed walking mask can reuse it."""
+        return (self.shared and perf_counter() < self._input_deadline
+                and not self._input_near(self._input_dirty.united(bounds), corner, pointer))
+
     def update_input(self, dirty, corner, pointer, *, immediate=False):
         """Pace distant walking masks and refresh them on every frame near the pointer."""
         self._input_dirty = self._input_dirty.united(dirty)
         now = perf_counter()
         if self._canvas and not immediate:
-            margin = _INPUT_MARGIN
-            nearby = self._input_dirty.translated(corner).adjusted(-margin, -margin, margin, margin).contains(pointer)
+            nearby = self._input_near(self._input_dirty, corner, pointer)
             if not nearby and now < self._input_deadline:
                 return
             if nearby or not self._input_deadline:

@@ -263,6 +263,7 @@ class Rig:
         self.frame = QImage()
         self.mesh_enabled = False
         self.mesh_frame = None
+        self.mesh_only = False
         self._mesh_buffer = None
         self.device_ratio = 1.
         self.set_scale(factor)
@@ -423,6 +424,7 @@ class Rig:
         """按当前动作选择正面渲染或正背面合成。"""
         self.turn_projection = None
         self.mesh_frame = None
+        self.mesh_only = False
         if self.mesh_enabled:
             self.set_render_density(self.device_ratio)
         if self.turn_phase is None and self.rear_pose is None:
@@ -437,7 +439,17 @@ class Rig:
             self.support(), DENSITY*multiplier, self.rear_pose[:2] if self.rear_pose else None)
         self.paint_region = self.frame.rect()
 
-    def draw_front(self):
+    def draw_mesh(self):
+        """更新 GPU 网格，保留上一次提交给输入窗体的像素。"""
+        if not self.paints_mesh():
+            self.draw()
+            return
+        self.draw_front(rasterize=False)
+        self.mesh_only = self.mesh_frame is not None
+        if not self.mesh_only:
+            self.draw()
+
+    def draw_front(self, *, rasterize=True):
         """生成正面画面。GPU 路径仅在 CPU 生成一倍命中帧，同时导出网格。"""
         self.mesh_frame = None
         pixels = self.frame.width()
@@ -448,16 +460,19 @@ class Rig:
         else:
             # Clear the old footprint too, so that moving or switching poses
             # cannot leave stray pixels for hit tests or a later turn.
-            painter = QPainter(self.frame)
-            painter.setCompositionMode(QPainter.CompositionMode_Source)
-            painter.fillRect(self.paint_region, Qt.transparent)
-            painter.end()
-            self.paint_region = rect = self.front_region(multiplier)
+            rect = self.front_region(multiplier)
+            if rasterize:
+                painter = QPainter(self.frame)
+                painter.setCompositionMode(QPainter.CompositionMode_Source)
+                painter.fillRect(self.paint_region, Qt.transparent)
+                painter.end()
+                self.paint_region = rect
             if rect.isEmpty():
                 return
             x, y = rect.x(), rect.y()
             stride = self.frame.bytesPerLine()
-            address = ct.addressof(ct.c_ubyte.from_buffer(self.frame.bits())) + y*stride + x*4
+            offset = y*stride + x*4
+            address = int(VoidPtr(self.frame.bits())) + offset if rasterize else None
             args = (self.handle, address, rect.width(), rect.height(), stride//4,
                     self.texture, self.width, self.height, self.scale*multiplier,
                     self.base.x()*multiplier-x, self.base.y()*multiplier-y)
@@ -469,11 +484,12 @@ class Rig:
             mesh = self._mesh_buffer
             if not mesh.draw(self.api.model_draw_mesh_tile, args):
                 mesh.grow()
-                painter = QPainter(self.frame)
-                painter.setCompositionMode(QPainter.CompositionMode_Source)
-                painter.fillRect(rect, Qt.transparent)
-                painter.end()
-                args = (args[0], int(VoidPtr(self.frame.bits())) + y*stride + x*4, *args[2:])
+                if rasterize:
+                    painter = QPainter(self.frame)
+                    painter.setCompositionMode(QPainter.CompositionMode_Source)
+                    painter.fillRect(rect, Qt.transparent)
+                    painter.end()
+                    args = (args[0], int(VoidPtr(self.frame.bits())) + offset, *args[2:])
                 if not mesh.draw(self.api.model_draw_mesh_tile, args):
                     return
             self.mesh_frame = mesh

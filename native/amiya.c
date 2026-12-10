@@ -2338,6 +2338,7 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
         const float tint[] = {red, green, blue, alpha};
         mesh_slot(mesh, v, n, uv, tri, count, ox, oy, tile, tint, slot == m->halo ? m->haloMode : 0,
                   eyes, curl, mouthCenter, mouthRadius);
+        if (!dst) return;
     }
     int untinted = alpha == 1.f && slot->color.r == 1.f && slot->color.g == 1.f && slot->color.b == 1.f;
     for (int j=0;j<count;j+=3) {

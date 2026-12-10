@@ -7,6 +7,31 @@ from deskpet.animation.roster import ROSTER
 
 
 class NativeRasterTest(unittest.TestCase):
+    def test_mesh_only_keeps_input_frame_until_next_raster(self):
+        rig = Rig()
+        self.addCleanup(rig.close)
+        rig.mesh_enabled = True
+        rig.walk(True)
+        rig.draw()
+        previous = bytes(rig.frame.constBits())
+        rig.step(.14, 0, 0, 0, redraw=False)
+        rig.draw_mesh()
+        mesh = rig.mesh_frame
+        vertex_count, index_count = mesh.counts
+        self.assertGreater(vertex_count, 0)
+        self.assertGreater(index_count, 0)
+        vertices = mesh.vertices[:vertex_count * mesh.vertex_stride]
+        indices = mesh.indices[:index_count * mesh.index_stride]
+        self.assertTrue(rig.mesh_only)
+        self.assertEqual(bytes(rig.frame.constBits()), previous)
+
+        rig.draw()
+        self.assertFalse(rig.mesh_only)
+        self.assertNotEqual(bytes(rig.frame.constBits()), previous)
+        self.assertEqual(tuple(mesh.counts), (vertex_count, index_count))
+        self.assertEqual(mesh.vertices[:len(vertices)], vertices)
+        self.assertEqual(mesh.indices[:len(indices)], indices)
+
     def test_translucent_hair_over_opaque_head(self):
         """验证半透明头发叠在不透明头部时的混合与输出颜色。"""
         rig = Rig()

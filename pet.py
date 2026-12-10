@@ -1,4 +1,4 @@
-from functools import lru_cache
+from functools import lru_cache, partial
 import math
 import os
 from pathlib import Path
@@ -632,7 +632,7 @@ class Amiya(QWidget):
             corner.setY(clamp(corner.y(), area.top(), area.bottom()+1-height))
         return corner.toPoint()
 
-    def redraw(self, refresh_hover_area=False):
+    def redraw(self, refresh_hover_area=False, *, reuse_input=False):
         """根据姿态和当前屏幕摆放窗体，绘制角色与覆盖内容并同步命中区域。
 
         切换角色或体型时可传入 refresh_hover_area，使媒体控件使用更新后的悬停轮廓。
@@ -656,9 +656,13 @@ class Amiya(QWidget):
                             and (self.rig.name != TALULAH or time.monotonic() < self.effects.ready_at))
         mesh_changed = self.rig.mesh_enabled != mesh_enabled
         self.rig.mesh_enabled = mesh_enabled
-        if self.rig.set_render_density(ratio) or mesh_changed:
+        if self.rig.set_render_density(ratio) or mesh_changed or (self.rig.mesh_only and not reuse_input):
             self.rig.draw()
         mesh = self.rig.mesh_frame
+        if self.rig.mesh_only:
+            pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y())
+            self.gpu_display.present(self.frame, mesh=mesh, pose=pose, badge=self.name_rect if self.owner else None)
+            return
         painter = self.begin_frame(self, 1. if mesh is not None else ratio)
         previous_bounds = self._painted_bounds
         if self.bench and next(iter(self.bench.occupants.values())) is self:
@@ -2489,7 +2493,13 @@ class Amiya(QWidget):
             if self.mode == "walk":
                 width, height = self.viewport_size(area)
                 if width == self.width() and height == self.height():
-                    if self.timer.defer_draw(self.rig.draw, self.redraw, self.frame_corner(area, width, height)):
+                    corner = self.frame_corner(area, width, height)
+                    reuse_input = (not self.rig.carrying and self.descent is None
+                                   and self.rig.name != TALULAH
+                                   and self.gpu_display.can_reuse_input(self._painted_bounds, corner, cursor.toPoint()))
+                    draw = self.rig.draw_mesh if reuse_input else self.rig.draw
+                    present = partial(self.redraw, reuse_input=True) if reuse_input else self.redraw
+                    if self.timer.defer_draw(draw, present, corner):
                         return
             self.rig.draw()
         self.redraw()
