@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QRectF, QSettings, Qt
-from PySide6.QtGui import QContextMenuEvent, QMouseEvent
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
@@ -984,6 +984,42 @@ class LocalVisitsTest(unittest.TestCase):
                     self.assertAlmostEqual(sampled[-1][1], 0., delta=.07)
                     self.assertLess(abs(sampled[-1][2]-(pair.floor+guest.rig.support()[2])), 3.)
                     self.assertEqual((actor.mode, guest.mode), ("walk", "walk"))
+
+    def test_transport_keeps_the_rotated_passenger_visible_above_the_floor(self):
+        """验证两种搬运的窗口保留横躺乘员，并在起身后恢复走路视口。"""
+        actor = self.home
+        area = self.use_wide_display(actor)
+        guest = self.pair_on_desktop("大肥鱼")
+        actor.set_character_size(100)
+        guest.set_character_size(100)
+        for action in ("drag", "carry"):
+            with self.subTest(action=action):
+                actor.root.setX(area.center().x()-45.)
+                guest.root.setX(area.center().x()+45.)
+                self.assertTrue(self.desk.start_pair_contact(actor, action, guest))
+                pair = self.desk.pair_contact
+                for _ in range(math.ceil((pair.travel_time+5.)/.04)):
+                    self.desk.advance_pair_contact(actor, .04)
+                    if pair.elapsed is not None and pair.elapsed >= pair.lift_time+pair.travel_time*.48:
+                        break
+                self.assertIs(self.desk.pair_contact, pair)
+                self.assertGreater(abs(guest.angle), 1.)
+                body = guest.basis().map(guest.silhouette()).translated(guest.root.toPoint())
+                above_floor = QRect(area.left(), area.top(), area.width(), pair.floor+1-area.top())
+                body = body.intersected(above_floor)
+                self.assertFalse(body.isEmpty())
+                missing = body - QRegion(guest.geometry())
+                visible = visible_region(guest.frame, guest.size()).translated(guest.pos())
+
+                for _ in range(math.ceil((pair.travel_time+3.)/.04)):
+                    self.desk.advance_pair_contact(actor, .04)
+                    if self.desk.pair_contact is None:
+                        break
+                self.assertIsNone(self.desk.pair_contact)
+                self.assertEqual((actor.mode, guest.mode), ("walk", "walk"))
+                self.assertEqual((guest.width(), guest.height()), guest.viewport_size(area))
+                self.assertTrue(missing.isEmpty(), missing.boundingRect())
+                self.assertTrue(visible.boundingRect().adjusted(-2, -2, 2, 2).contains(body.boundingRect()))
 
     def test_menu_starts_pair_and_mouse_grab_releases_other_pet(self):
         """验证右键能启动双人动作，抓起一人会及时释放另一人。"""

@@ -6,7 +6,7 @@ import random
 import sys
 import time
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QStandardPaths, Qt, Signal, qWarning
+from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QSize, QStandardPaths, Qt, Signal, qWarning
 from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QPixmap, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTip, QWidget
 
@@ -968,6 +968,28 @@ class Amiya(QWidget):
             set_visible_shape(self, visible_region(self.frame, self.size()))
         self.update()
 
+    def transport_viewport(self, viewport, root, area=None):
+        """将搬运窗体移到旋转姿态的外缘，保持桌面上的骨骼根节点位置。"""
+        if self.rig.costume:
+            # The composited costume renders into a full square with transparent margins.
+            side = self.rig.size // DENSITY
+            pixels = visible_region(self.rig.frame, QSize(side, side)).boundingRect()
+            bounds = QRectF(pixels).translated(-self.rig.base/DENSITY)
+        else:
+            bounds = self.rig.paint_rect()
+        if bounds.isEmpty():
+            return viewport
+        bounds = self.basis().mapRect(bounds).translated(root).toAlignedRect()
+        bounds.adjust(-2, -self.badge_size()[1]-5, 2, 2)
+        if area is not None:
+            bounds = bounds.intersected(area)
+        if bounds.isEmpty():
+            return viewport
+        width, height = max(viewport.width(), bounds.width()), max(viewport.height(), bounds.height())
+        x = clamp(viewport.x(), bounds.right()+1-width, bounds.left())
+        y = clamp(viewport.y(), bounds.bottom()+1-height, bounds.top())
+        return QRect(x, y, width, height)
+
     def redraw(self, refresh_hover_area=False, *, reuse_input=False):
         """根据姿态和当前屏幕摆放窗体，绘制角色与覆盖内容并同步命中区域。
 
@@ -979,14 +1001,21 @@ class Amiya(QWidget):
             return
         area = self.display.availableGeometry()
         width, height = self.viewport_size(area)
-        if width != self.width() or height != self.height():
-            self.resize(width, height)
-        corner = self.frame_corner(area, width, height)
-        if self.pos() != corner:
-            self.move(corner)
+        pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
+        if pair is not None and pair.action in ("drag", "carry"):
+            corner = self.frame_corner(area, width, height)
+            geometry = self.transport_viewport(QRect(corner.x(), corner.y(), width, height), self.root)
+            if self.geometry() != geometry:
+                self.setGeometry(geometry)
+            corner = geometry.topLeft()
+        else:
+            if width != self.width() or height != self.height():
+                self.resize(width, height)
+            corner = self.frame_corner(area, width, height)
+            if self.pos() != corner:
+                self.move(corner)
         self.origin = self.root - QPointF(corner)
         ratio = self.devicePixelRatioF()
-        pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
         # The shared seat uses each sitter's full-density frame, including labels.
         mesh_enabled = bool(self.gpu_display and self.gpu_display.supports_mesh
                             and not self.bench and not self.portal and self.descent is None
@@ -3033,7 +3062,7 @@ class Amiya(QWidget):
     def draw_pair_viewports(self, primary, preview):
         """Paint both halves of a moving pair member without changing its solver coordinates."""
         _, area, root = primary
-        self.origin = self.place_view(self, area, root)
+        self.origin = self.place_view(self, area, root, transport=True)
         if self.rig.set_render_density(self.devicePixelRatioF()):
             self.rig.draw()
         self._painted_bounds = self._body_bounds = self.rect()
@@ -3047,13 +3076,13 @@ class Amiya(QWidget):
             if self.edge_view is None:
                 self.edge_view = EdgeView(self)
             other_screen, other, other_root = preview
-            origin = self.place_view(self.edge_view, other, other_root)
+            origin = self.place_view(self.edge_view, other, other_root, transport=True)
             self.draw_edge_frame(self.edge_view, origin, paired=True)
             self.edge_view.setVisible(not self.desktop or other_screen not in self.desktop.hidden_screens)
         else:
             self.clear_crossing()
 
-    def place_view(self, widget, area, root):
+    def place_view(self, widget, area, root, *, transport=False):
         """在指定屏幕中为跨屏窗体定位，并返回根节点的局部坐标。"""
         width, height = self.viewport_size(area)
         # A guest can start leaving well inside the screen. Follow it with
@@ -3064,7 +3093,10 @@ class Amiya(QWidget):
         else:
             corner = self.rotated_corner(area, root, width, height).toPoint()
             x, y = corner.x(), corner.y()
-        widget.setGeometry(x, y, width, height)
+        geometry = QRect(x, y, width, height)
+        if transport:
+            geometry = self.transport_viewport(geometry, root, area)
+        widget.setGeometry(geometry)
         return root-QPointF(widget.pos())
 
     def draw_crossing(self):
