@@ -500,6 +500,30 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertGreater(walker.next_rest, now)
         self.assertEqual(self.desk.benches_on(display), [self.home.bench])
 
+    def test_rise_can_finish_when_the_other_sitter_cannot_redraw(self):
+        self.desk.set_local_visits(True)
+        guest = self.spawn_bench_guest()
+        home = self.home
+        area = home.rest_area()
+        home.start_rest()
+        home.advance_rest(.3, area)
+        bench = home.bench
+        guest.start_rest(bench)
+        guest.advance_rest(.3, area)
+        guest.redraw()
+        home.start_rise()
+        with patch.object(guest, "redraw", side_effect=RuntimeError("partner rig unavailable")):
+            home.advance_rest(.3, area)
+        self.assertEqual(home.mode, "walk")
+        self.assertIsNone(home.bench)
+        self.assertTrue(home.can_switch_role)
+        self.assertEqual(list(bench.occupants.values()), [guest])
+        self.assertTrue(guest.background_layer.isVisible())
+        self.assertTrue(home.background_layer.isHidden())
+        home.select_home_role(guest.rig.name)
+        self.assertEqual(home.rig.name, guest.rig.name)
+        self.assertFalse(bench.occupants)
+
     def test_shared_bench_stays_in_one_layer_and_passes_to_remaining_sitter(self):
         """验证共坐角色层级相邻，首位角色离开后由另一位绘制板凳。"""
         self.desk.set_local_visits(True)

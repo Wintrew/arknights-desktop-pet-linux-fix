@@ -236,7 +236,7 @@ class PetFrameDisplay(QObject):
         if bounds is None or bounds.isEmpty():
             self.badge_item.setVisible(False)
             return
-        size = bounds.size()
+        size = bounds.size().toSize() if isinstance(bounds, QRectF) else bounds.size()
         ratio = self.window.devicePixelRatio()
         font = self.widget.font()
         key = (self.widget.owner, self.widget.badge_arrow, self.widget.show_head_labels,

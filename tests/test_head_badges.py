@@ -128,6 +128,33 @@ class HeadBadgeTest(unittest.TestCase):
             self.assertGreater(image.pixelColor(self.friend.name_rect.center()-rect.topLeft()).alpha(), 200)
         self.assertEqual(display.badge_item.submit.call_count, 3)
 
+    def test_three_gpu_arrows_move_on_mesh_frames_without_repainting_the_mask(self):
+        self.local.control_target = True
+        for pet, kind in ((self.home, "home"), (self.friend, "friend"), (self.local, "target")):
+            gpu = Mock(available=True, supports_mesh=True)
+            with self.subTest(kind=kind), patch.object(pet, "gpu_display", gpu):
+                pet.redraw()
+                self.assertEqual(pet.badge_arrow, kind)
+                old_frame = pet.frame.cacheKey()
+                old_rect = pet.badge_rect
+                first = gpu.present.call_args.kwargs["badge"]
+                pet.root.setX(pet.root.x()+.25)
+                pet.root.setY(pet.root.y()-4.)
+                pet.rig.draw_mesh()
+                pet.redraw(reuse_input=True)
+                current = gpu.present.call_args.kwargs["badge"]
+                self.assertTrue(pet.rig.mesh_only)
+                self.assertEqual(pet.frame.cacheKey(), old_frame)
+                self.assertEqual(pet.badge_rect, old_rect)
+                self.assertAlmostEqual(current.x()-first.x(), .25, places=3)
+                self.assertAlmostEqual(current.y()-first.y(), -4., places=3)
+                display = SimpleNamespace(widget=pet, window=Mock(), badge_item=Mock(), _badge_key=None)
+                display.window.devicePixelRatio.return_value = 2.
+                for rect in (first, current):
+                    PetFrameDisplay._present_badge(display, rect)
+                display.badge_item.submit.assert_called_once()
+                display.badge_item.setPosition.assert_called_with(current.topLeft())
+
     def test_stacked_badge_fits_near_top_and_on_ceiling(self):
         pet = self.friend
         area = pet.display.availableGeometry()

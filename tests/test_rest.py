@@ -149,6 +149,55 @@ class RestTest(unittest.TestCase):
             self.assertNotEqual(old_x, p.root.x())
         self.assertEqual(p.rest_progress, 0.)
 
+    def test_role_picker_works_during_rise_and_can_restore_a_hidden_picker(self):
+        pet = self.pet
+        pet.show()
+        self.select_rest()
+        self.step()
+        pet.start_rise()
+        dialog = pet.show_settings()
+        self.addCleanup(dialog.close)
+        self.addCleanup(lambda: pet.role_picker and pet.role_picker.close())
+        self.assertTrue(dialog.role.isEnabled())
+        dialog.role.click()
+        picker = pet.role_picker
+        self.assertIsNotNone(picker)
+        picker.hide()
+        dialog.role.click()
+        self.assertIs(pet.role_picker, picker)
+        self.assertTrue(picker.isVisible())
+        picker.search.setText("新约能天使")
+        picker.apply_button.click()
+        self.assertEqual(pet.rig.name, "新约能天使")
+        self.assertEqual(pet.mode, "walk")
+        self.assertIsNone(pet.bench)
+        self.assertTrue(pet.background_layer.isHidden())
+        self.assertTrue(dialog.role.isEnabled())
+
+    def test_seated_paint_stall_releases_the_pet_but_a_healthy_bench_can_stay(self):
+        pet = self.pet
+        pet.show()
+        self.select_rest()
+        self.step()
+        pet.timer.start()
+        self.app.processEvents()
+        pet.check_bench_progress()
+        self.assertEqual(pet.mode, "rest")
+        stalled_layer = pet.background_layer
+        stalled_layer.setUpdatesEnabled(False)
+        with patch("pet.time.monotonic", return_value=pet.last_time+3.), patch("pet.log_render_error"):
+            pet.check_bench_progress()
+        self.assertIsNone(pet.bench)
+        self.assertEqual(pet.mode, "walk")
+        self.assertTrue(pet.can_switch_role)
+        self.assertTrue(stalled_layer.isHidden())
+        old_x = pet.root.x()
+        self.step(4)
+        self.assertNotEqual(old_x, pet.root.x())
+        pet.start_rest()
+        self.assertIsNot(pet.background_layer, stalled_layer)
+        self.assertTrue(pet.background_layer.updatesEnabled())
+
     def test_roles_sizes_and_visitor(self):
         """验证不同干员、体型和访客身份都能正确入座。"""
         p = self.pet

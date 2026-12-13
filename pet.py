@@ -6,7 +6,7 @@ import random
 import sys
 import time
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QSize, QStandardPaths, Qt, Signal, qWarning
+from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QSize, QStandardPaths, Qt, QTimer, Signal, qWarning
 from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QPixmap, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTip, QWidget
 
@@ -350,6 +350,9 @@ class Amiya(QWidget):
         self.rear_move, self.rear_depth = None, 0.
         self.move_weights = [0.]*len(WEIGHTED_MOVES)
         self.bench = None
+        self._bench_watch = QTimer(self)
+        self._bench_watch.setInterval(500)
+        self._bench_watch.timeout.connect(self.check_bench_progress)
         self.window_seat = None
         self.host_layer = HostLayer()
         self.perch_suspended = False
@@ -362,6 +365,7 @@ class Amiya(QWidget):
         self._show_head_labels = self.settings.value("showHeadLabels", True, type=bool)
         self.badge_rect = QRect()
         self.badge_below = False
+        self._badge_head_y = None
         self.native_shape = QApplication.platformName() == "cocoa" or sys.platform not in ("darwin", "win32")
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -1032,7 +1036,8 @@ class Amiya(QWidget):
             pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y())
             # New geometry reuses the input image. Count it once on framePresented.
             self._last_rendered_frame = None
-            self.gpu_display.present(self.frame, mesh=mesh, pose=pose, badge=self.badge_rect)
+            clip = area.translated(-corner).intersected(self.rect())
+            self.gpu_display.present(self.frame, mesh=mesh, pose=pose, badge=self.mesh_badge(clip))
             self.redraw_background(self, self.origin, self.basis(), self.rect())
             return
         painter = self.begin_frame(self, 1. if mesh is not None else ratio)
@@ -1085,7 +1090,8 @@ class Amiya(QWidget):
         dirty = previous_bounds.united(self._painted_bounds)
         if self.gpu_display is not None and self.gpu_display.available:
             pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y()) if mesh else None
-            self.gpu_display.present(self.frame, self.buttons, mesh=mesh, pose=pose, badge=self.badge_rect)
+            badge = self.mesh_badge(area) if mesh else self.badge_rect
+            self.gpu_display.present(self.frame, self.buttons, mesh=mesh, pose=pose, badge=badge)
         # Windows layered windows already pass through zero-alpha pixels.
         # Cocoa and X11 need an explicit shape for native pointer routing.
         if self.native_shape:
@@ -1280,6 +1286,22 @@ class Amiya(QWidget):
             return clamp(below, low, high), True
         return clamp(above, low, high), False
 
+    def mesh_badge(self, clip):
+        """按当前骨骼更新 GPU 标记，命中区域仍与上一次栅格化的图像一致。"""
+        if self.badge_rect.isEmpty() or self.mode != "walk":
+            self._badge_head_y = None
+            return self.badge_rect
+        bounds = QRectF(self.badge_rect)
+        head = self.basis().mapRect(self.rig.head_bounds())
+        y = self.origin.y() + (head.bottom() if self.badge_below else head.top())
+        if not self.rig.mesh_only or self._badge_head_y is None:
+            self._badge_head_y = y
+        bounds.moveLeft(clamp(self.overlay_center_x()-bounds.width()/2,
+                              clip.left(), clip.right()+1-bounds.width()))
+        bounds.moveTop(clamp(bounds.top()+y-self._badge_head_y,
+                             clip.top()+1, clip.bottom()-bounds.height()))
+        return bounds
+
     def layout_media(self, area):
         """在角色及其特效上方布局媒体按钮，返回这些按钮的命中区域。
 
@@ -1332,7 +1354,7 @@ class Amiya(QWidget):
     def paintEvent(self, event):
         """将已经合成的角色帧画到桌面窗体。"""
         painted = self.blit_frame(self)
-        if painted and (self.gpu_display is None or not self.gpu_display.available):
+        if painted and not self.bench and (self.gpu_display is None or not self.gpu_display.available):
             self.record_rendered_frame()
 
     def record_rendered_frame(self):
@@ -1679,6 +1701,8 @@ class Amiya(QWidget):
                 replacement.set_mount_visible(self.settings.value("showEyjaMount", True, type=bool))
             if self.rig.wheelchair and name == self.rig.name:
                 replacement.set_wheelchair(True)
+            if self.mode == "rise":
+                self.finish_rise()
             if uses_wheelchair(replacement) and self.mode in ("rest", "perch"):
                 if self.mode == "rest":
                     self.leave_bench()
@@ -1755,11 +1779,16 @@ class Amiya(QWidget):
     @property
     def can_switch_role(self):
         """判断当前动作是否允许用户切换角色。"""
-        return self.descent is None and self.mode not in ("flip", "rise")
+        return self.descent is None and self.mode != "flip"
 
     def show_role_picker(self):
         """打开头像选择界面，复用已经显示的选择器。"""
-        if self.role_picker is not None or not self.can_switch_role:
+        if self.role_picker is not None:
+            self.role_picker.showNormal()
+            self.role_picker.raise_()
+            self.role_picker.activateWindow()
+            return
+        if not self.can_switch_role:
             return
         from deskpet.desktop.role_picker import RolePicker
 
@@ -2296,17 +2325,20 @@ class Amiya(QWidget):
 
     def leave_bench(self):
         """移除角色的板凳占用，将显示板凳的职责转交给仍在座的角色。"""
+        self._bench_watch.stop()
+        self.rest_until = None
         if self.bench:
             bench = self.bench
             self.rest_press = None
-            del bench.occupants[self.facing]
+            side = next((side for side, pet in bench.occupants.items() if pet is self), None)
+            if side is not None:
+                del bench.occupants[side]
             self.bench = None
-            if bench.occupants:
-                # The remaining sitter takes over the bench in the same frame.
-                next(iter(bench.occupants.values())).redraw()
             if self.background_layer is not None:
                 self.background_layer.hide()
-        self.rest_until = None
+            if bench.occupants:
+                # Reuse the other sitter's completed frame. Its rig may be mid-update.
+                bench.redraw()
 
     def seat_margins(self):
         """计算当前角色坐在窗沿时所需的左右和垂直空间。"""
@@ -2575,11 +2607,51 @@ class Amiya(QWidget):
         if self.rest_progress == 1.:
             self.sit_start_x = self.rest_x
         self.mode = "rise"
+        self._rise_started = time.monotonic()
         self.rest_until = None
         self.rest_press = None
         self.rig.walk(True)
         self.skip_hover = True
         self.unsetCursor()
+
+    def finish_rise(self):
+        """先完成本人的状态切换，再把长椅交给同座角色。"""
+        self.mode = "walk"
+        self.rest_progress = 0.
+        now = time.monotonic()
+        self.join_after = now+30
+        self.next_rest = now+random.uniform(120, 240)
+        self.leave_bench()
+
+    def check_bench_progress(self):
+        """长椅由独立窗口合成，没有 GPU 换帧信号，检查实际绘制和起身进度。"""
+        if self.mode not in ("rest", "rise") or not self.bench:
+            self._bench_watch.stop()
+            return
+        now = time.monotonic()
+        if not self.timer.isActive() or not self.isVisible() or self.isMinimized() or self.fullscreen_hidden:
+            self._bench_progress = now, self.rendered_frame_count
+            return
+        last, count = self._bench_progress
+        if count != self.rendered_frame_count:
+            last = now
+            self._bench_progress = now, self.rendered_frame_count
+        if now-last < 2. and (self.mode != "rise" or now-self._rise_started < 2.):
+            return
+        log_render_error(self, "bench", "长椅连续 2 秒未绘制新帧或未能完成起身，恢复行走")
+        self.finish_rise()
+        if self.background_layer is not None and self.background_layer.seated:
+            self.background_layer.deleteLater()
+            self.background_layer = None
+        self.unsetCursor()
+        self.skip_hover = True
+        self.rig.walk(True)
+        self.align_to_surface(self.display.availableGeometry(), self.ground_offset())
+        self.timer.start()
+        if self.exit_direction is not None:
+            self.start_exit(self.exit_direction)
+        else:
+            self.timer.render(self.rig.draw, self.redraw, immediate=True)
 
     def walk_to_rest(self, now, area, stride):
         """推进角色走向可坐板凳的过程，到位后尝试坐下。"""
@@ -2659,6 +2731,8 @@ class Amiya(QWidget):
         self.angle = self.spin = self.hover_time = 0.
         self.sit_start_x = self.root.x()
         self.rest_x = bench.seat_x(self.facing)
+        self._bench_progress = time.monotonic(), self.rendered_frame_count
+        self._bench_watch.start()
         self.rig.sit()
         self.setCursor(Qt.PointingHandCursor)
         self.advance_rest(0., area)
@@ -2709,11 +2783,7 @@ class Amiya(QWidget):
         self.rig.step(dt, self.side, 0., 0., face=face, hands=smooth(self.hands), redraw=redraw)
         self.place_on_bench(area)
         if self.mode == "rise" and self.rest_progress == 0.:
-            self.leave_bench()
-            self.mode = "walk"
-            now = time.monotonic()
-            self.join_after = now+30
-            self.next_rest = now+random.uniform(120, 240)
+            self.finish_rise()
             if self.exit_direction is not None:
                 if not redraw:
                     self.rig.draw()

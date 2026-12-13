@@ -161,8 +161,8 @@ class FrameTimer(QObject):
         if self._clock is None:
             self._clock = _clock(self.frame_rate)
             self._clock.frame.connect(self.timeout)
-            if not self._clock.isActive():
-                self._clock.start()
+        if not self._clock.isActive():
+            self._clock.start()
 
     def stop(self):
         if self._clock is not None:
