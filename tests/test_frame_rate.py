@@ -89,6 +89,21 @@ class FrameRateTest(unittest.TestCase):
             self.assertEqual(widget.update.call_count, 4)
             self.assertEqual(display._input_deadline, 0.)
 
+    def test_walk_reuses_input_only_for_small_steps_away_from_the_pointer(self):
+        widget = Mock(mode="walk", menu_open=False)
+        widget.pos.return_value = QPoint(300, 200)
+        display = SimpleNamespace(widget=widget, draws_mesh=True, _input_dirty=QRect(),
+                                  _input_deadline=1.05, _input_near=PetFrameDisplay._input_near)
+        bounds = QRect(50, 100, 40, 70)
+        corner, far = QPoint(304, 200), QPoint(-500, -500)
+        with patch("deskpet.desktop.quick_display.perf_counter", return_value=1.) as clock:
+            reuse = PetFrameDisplay.can_reuse_input
+            self.assertTrue(reuse(display, bounds, corner, far))
+            self.assertFalse(reuse(display, bounds, corner, corner + bounds.center()))
+            self.assertFalse(reuse(display, bounds, QPoint(550, 200), far))
+            clock.return_value += .06
+            self.assertFalse(reuse(display, bounds, corner, far))
+
     def test_shared_layer_failures_count_until_success_without_blocking_other_frames(self):
         actor, other = self.pet(), self.pet()
         actor.start_rest()
@@ -338,7 +353,7 @@ class FrameRateTest(unittest.TestCase):
     def test_gpu_presentation_failure_falls_back_to_this_widget_only(self):
         actor = self.pet()
         actor.show()
-        display = Mock(available=True, supports_mesh=False, widget=actor, opacity=.8, backend="D3D11")
+        display = Mock(available=True, supports_mesh=False, widget=actor, opacity=.8, backend="D3D11", _corner=None)
         display.present.side_effect = RuntimeError("unavailable GPU")
         display.use_software.side_effect = lambda message: PetFrameDisplay.use_software(display, message)
         with (patch.object(actor, "gpu_display", display), patch("sys.excepthook"),

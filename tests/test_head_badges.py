@@ -138,6 +138,7 @@ class HeadBadgeTest(unittest.TestCase):
                 old_frame = pet.frame.cacheKey()
                 old_rect = pet.badge_rect
                 first = gpu.present.call_args.kwargs["badge"]
+                start = first.topLeft() + QPointF(pet.pos())
                 pet.root.setX(pet.root.x()+.25)
                 pet.root.setY(pet.root.y()-4.)
                 pet.rig.draw_mesh()
@@ -146,8 +147,9 @@ class HeadBadgeTest(unittest.TestCase):
                 self.assertTrue(pet.rig.mesh_only)
                 self.assertEqual(pet.frame.cacheKey(), old_frame)
                 self.assertEqual(pet.badge_rect, old_rect)
-                self.assertAlmostEqual(current.x()-first.x(), .25, places=3)
-                self.assertAlmostEqual(current.y()-first.y(), -4., places=3)
+                end = current.topLeft() + QPointF(gpu.present.call_args.kwargs["corner"])
+                self.assertAlmostEqual(end.x()-start.x(), .25, places=3)
+                self.assertAlmostEqual(end.y()-start.y(), -4., places=3)
                 display = SimpleNamespace(widget=pet, window=Mock(), badge_item=Mock(), _badge_key=None)
                 display.window.devicePixelRatio.return_value = 2.
                 for rect in (first, current):
@@ -167,23 +169,32 @@ class HeadBadgeTest(unittest.TestCase):
         pet.redraw()
         return pet
 
-    def test_gpu_walk_tracks_root_and_badge_inside_a_stationary_window(self):
+    def test_gpu_walk_never_batches_visible_steps_across_mask_refreshes(self):
         pet = self.gpu_walker()
-        start, window = QPointF(pet.root), pet.pos()
-        key = pet.frame.cacheKey()
-        area = pet.display.availableGeometry()
-        for distance in (3.25, -4.25, 10., 11.):
-            with self.subTest(distance=distance):
-                pet.root = start + QPointF(distance, 0)
-                pet.rig.draw_mesh()
-                pet.redraw(reuse_input=True)
-                ideal = pet.frame_corner(area, pet.width(), pet.height())
-                self.assertNotEqual(ideal, window)
-                self.assertEqual(pet.pos(), window if abs(distance) <= 10 else ideal)
-                self.assertEqual(pet.frame.cacheKey(), key)
-                submission = pet.gpu_display.present.call_args.kwargs
-                self.assertEqual(submission["pose"].map(QPointF()) + QPointF(pet.pos()), pet.root)
-                self.assertAlmostEqual(submission["badge"].center().x() + pet.x(), pet.root.x())
+        previous = pet.pos()
+        for direction in (1, -1):
+            for step in range(1, 41):
+                with self.subTest(direction=direction, step=step):
+                    window, key = pet.pos(), pet.frame.cacheKey()
+                    pet.root.setX(pet.root.x()+direction*.75)
+                    reuse = step % 5 != 0
+                    if reuse:
+                        pet.rig.draw_mesh()
+                    pet.redraw(reuse_input=reuse)
+                    submission = pet.gpu_display.present.call_args.kwargs
+                    corner = submission.get("corner", pet.pos())
+                    # A native move can show the preceding frame for one refresh.
+                    # Its displacement must never include several earlier steps.
+                    self.assertIn(direction*(corner.x()-previous.x()), (0, 1))
+                    self.assertEqual(submission["pose"].map(QPointF()) + QPointF(corner), pet.root)
+                    self.assertAlmostEqual(submission["badge"].center().x() + corner.x(), pet.root.x())
+                    self.assertEqual(pet.origin + QPointF(pet.pos()), pet.root)
+                    if reuse:
+                        self.assertEqual(pet.pos(), window)
+                        self.assertEqual(pet.frame.cacheKey(), key)
+                    else:
+                        self.assertEqual(pet.pos(), corner)
+                    previous = corner
 
     def test_gpu_walk_refreshes_the_hit_shape_at_the_new_position(self):
         pet = self.gpu_walker()
@@ -191,21 +202,18 @@ class HeadBadgeTest(unittest.TestCase):
         self.assertFalse(body.isEmpty())
         pet.root.setX(pet.root.x()+6.)
         pet.redraw()
-        self.assertEqual(pet.pos(), window)
-        self.assertEqual(pet.body_region, body.translated(6, 0))
+        self.assertEqual(pet.x(), window.x()+6)
+        self.assertEqual(pet.body_region, body)
         self.assertFalse(pet.input_contains(pet.arrow_rect.center()))
 
-    def test_gpu_walk_moves_the_window_when_a_short_step_would_clip_the_sprite(self):
+    def test_gpu_walk_updates_input_when_mesh_reuse_falls_back_to_a_full_frame(self):
         pet = self.gpu_walker()
         previous = pet.pos()
-        # Refresh the input mask six pixels off center, then reverse. A wide
-        # costume touching the left edge now needs room even on a short step.
-        pet.root.setX(pet.root.x()+6.)
-        pet.redraw()
-        self.assertEqual(pet.pos(), previous)
-        pet._painted_bounds.setLeft(0)
-        pet.root.setX(pet.root.x()-3.)
+        pet.root.setX(pet.root.x()+3.)
         pet.rig.draw_mesh()
+        pet.redraw(reuse_input=True)
+        self.assertEqual(pet.pos(), previous)
+        pet.rig.draw()
         pet.redraw(reuse_input=True)
         self.assertEqual(pet.x(), previous.x()+3)
         self.assertEqual(pet.origin + QPointF(pet.pos()), pet.root)

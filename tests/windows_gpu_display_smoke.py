@@ -97,13 +97,21 @@ def check(actor, backdrop):
     actor.set_character_opacity(100)
     wait_for(lambda: desktop_pixels(sample_points) == expected, "The sprite did not return to full opacity")
 
-    # Exercise a step within the same window and a step that moves both
-    # windows. A fixed pose must reach the new desktop and input coordinates.
+    # Each visible step must move the native canvas, even while a distant
+    # actor's hit image is reused. Refreshing input must not move it again.
     start = QPointF(actor.root)
-    for step in (8, 12, 0):
+    initial = window.position()
+    for step in (*range(1, 14), *range(12, -1, -1)):
         actor.root = start + QPointF(step, 0)
+        actor.rig.draw_mesh()
+        actor.redraw(reuse_input=True)
+        assert window.position() == initial + QPoint(step, 0), "GPU window accumulated walking steps"
+        if step % 4:
+            continue
+        position = desktop.rect(canvas).topLeft()
         actor.redraw(refresh_hover_area=True)
-        point = origin + physical(body + QPoint(step, 0))
+        assert desktop.rect(canvas).topLeft() == position, "Input refresh displaced the visible sprite"
+        point = position + physical(body)
         wait_for(lambda: desktop.rect(canvas) == desktop.rect(pet)
                  and desktop.hit(pet, point.x(), point.y())
                  and desktop_pixels((point,))[0] == foreground,
@@ -146,8 +154,16 @@ def check(actor, backdrop):
     actor.show()
     wait_for(window.isVisible, "The GPU viewport did not restore with the pet")
     assert display.draws_mesh
+    actor.root = start + QPointF(3, 0)
+    actor.rig.draw_mesh()
+    actor.redraw(reuse_input=True)
+    assert actor.pos() == initial and window.position() == initial + QPoint(3, 0)
+    with patch("deskpet.desktop.quick_display.log_render_error"):
+        display.use_software("simulated lost GPU surface")
+    assert actor.pos() == initial + QPoint(3, 0) and not actor.rig.mesh_only
+    assert not window.isVisible() and actor.input_contains(body)
     print(f"{display.backend} ({display.adapter}): {silhouette_overlap:.2%} silhouette overlap. "
-          "Desktop pixels, native input, media, menu, and visibility passed.")
+          "Desktop pixels, native input, media, menu, visibility, walking and fallback passed.")
 
 
 def main():

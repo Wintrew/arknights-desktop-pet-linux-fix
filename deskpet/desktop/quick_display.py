@@ -92,6 +92,7 @@ class PetFrameDisplay(QObject):
         self._frame = QImage()
         self._mesh = None
         self._pose = None
+        self._corner = None
         self._badge = None
         self._badge_key = None
         self._mesh_failed = False
@@ -161,6 +162,7 @@ class PetFrameDisplay(QObject):
         """Only a distant pet with a recently refreshed walking mask can reuse it."""
         return (self.draws_mesh and self.widget.mode == "walk" and not self.widget.menu_open
                 and perf_counter() < self._input_deadline
+                and (corner-self.widget.pos()).manhattanLength() <= 10
                 and not self._input_near(self._input_dirty.united(bounds), corner, pointer))
 
     def update_input(self, dirty, corner, pointer, *, immediate=False):
@@ -195,11 +197,12 @@ class PetFrameDisplay(QObject):
             self._sync_timer.start(0)
         return False
 
-    def present(self, frame, controls=(), *, mesh=None, pose=None, badge=None):
+    def present(self, frame, controls=(), *, mesh=None, pose=None, badge=None, corner=None):
         if not self.available:
             return
         self._frame = frame
         self._mesh, self._pose = mesh, pose
+        self._corner = corner
         self._badge = badge
         self._controls = controls
         self._sync_timer.stop()
@@ -219,6 +222,8 @@ class PetFrameDisplay(QObject):
         if owner is None:
             return
         geometry = self.widget.geometry()
+        if self._corner is not None:
+            geometry.moveTopLeft(self._corner)
         window = self.window
         if window.transientParent() != owner:
             window.setTransientParent(owner)
@@ -350,6 +355,10 @@ class PetFrameDisplay(QObject):
         self.available = False
         self._sync_timer.stop()
         self.window.hide()
+        if self._corner is not None:
+            # The last visible mesh may be ahead of the cached hit image.
+            self._corner = None
+            self.widget.redraw()
         self.widget.setWindowOpacity(self.opacity)
         self.widget.update()
         qWarning(f"桌宠显示已切换到 Qt Widgets：{message}")

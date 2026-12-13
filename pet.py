@@ -434,7 +434,6 @@ class Amiya(QWidget):
         self.apply_gravity_after_crossing = False
         self.wall_attempt = 0
         self.frame = QImage()
-        self._painted_origin = QPointF()
         self.rendered_frame_count = 0
         self._last_rendered_frame = None
         self.background_layer = None
@@ -964,7 +963,8 @@ class Amiya(QWidget):
             self.timer.render(draw, self.present_basic_frame, immediate=True)
             return
         if (self.mode == "walk" and self.gpu_display and self.rig.paints_mesh()
-                and not self.rig.carrying and self.descent is None and self.rig.name != TALULAH):
+                and not self.rig.carrying and self.descent is None and self.rig.name != TALULAH
+                and not self.rig.has_walk_broom):
             area = self.display.availableGeometry()
             if not self.wall_badge_progress(area) and self.viewport_size(area) == (self.width(), self.height()):
                 corner = self.frame_corner(area, self.width(), self.height())
@@ -1032,22 +1032,13 @@ class Amiya(QWidget):
                 self.setGeometry(geometry)
             corner = geometry.topLeft()
         else:
-            resized = width != self.width() or height != self.height()
-            if resized:
+            if width != self.width() or height != self.height():
                 self.resize(width, height)
             corner = self.frame_corner(area, width, height)
-            previous = self.pos()
-            if previous != corner:
-                # Keep both native windows still for small steps. The pose and
-                # input image use the exact root relative to the actual window.
-                if (not resized and self.mode == "walk" and self.gpu_display and self.gpu_display.draws_mesh
-                        and not self.portal and self.descent is None and not self.bench
-                        and (corner-previous).manhattanLength() <= 10 and area.contains(self.geometry())
-                        and QRectF(self.rect()).contains(QRectF(self._painted_bounds).translated(
-                            self.root - QPointF(previous) - self._painted_origin))):
-                    corner = previous
-                else:
-                    self.move(corner)
+            # Windows can move the previous GPU frame before swapping in the
+            # new one. Only the invisible hit window may wait for a mask refresh.
+            if not reuse_input and self.pos() != corner:
+                self.move(corner)
         self.origin = self.root - QPointF(corner)
         ratio = self.devicePixelRatioF()
         # The shared seat uses each sitter's full-density frame, including labels.
@@ -1067,9 +1058,15 @@ class Amiya(QWidget):
             # New geometry reuses the input image. Count it once on framePresented.
             self._last_rendered_frame = None
             clip = area.translated(-corner).intersected(self.rect())
-            self.gpu_display.present(self.frame, mesh=mesh, pose=pose, badge=self.mesh_badge(clip))
+            badge = self.mesh_badge(clip)
+            # Input and background coordinates still belong to the QWidget.
+            self.origin = self.root - QPointF(self.pos())
+            self.gpu_display.present(self.frame, mesh=mesh, pose=pose, badge=badge, corner=corner)
             self.redraw_background(self, self.origin, self.basis(), self.rect())
             return
+        if reuse_input and self.pos() != corner:
+            # Mesh generation fell back to a full input frame.
+            self.move(corner)
         painter = self.begin_frame(self, 1. if mesh is not None else ratio)
         previous_bounds = self._painted_bounds
         body_bounds = self.rect()
@@ -1121,7 +1118,6 @@ class Amiya(QWidget):
         if badge_width:
             painted = painted.united(self.badge_rect.adjusted(-1, -1, 1, 1))
         self._painted_bounds = painted.intersected(self.rect())
-        self._painted_origin = self.origin
         dirty = previous_bounds.united(self._painted_bounds)
         if self.gpu_display is not None and self.gpu_display.available:
             pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y()) if mesh else None
