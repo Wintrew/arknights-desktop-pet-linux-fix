@@ -2,12 +2,13 @@
 import ctypes as ct
 from functools import lru_cache
 from pathlib import Path
+import sys
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QMargins, QPoint, QPointF, QSettings, Qt, QTimer
+from PySide6.QtCore import QMargins, QPoint, QPointF, QProcess, QSettings, Qt, QTimer
 from PySide6.QtGui import QContextMenuEvent, QImage, QPainter, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QWidget
 from deskpet.animation.contacts import world_anchor
 from deskpet.animation.rig import CHEST
 from deskpet.desktop.pinned_pose import PinnedPose
+from deskpet.desktop.window_edges import raise_overlay
 from pet import Amiya, pet_window_flags, visible_region
 
 
@@ -48,6 +50,31 @@ def cocoa_ignores_mouse(widget):
     return cocoa_message(cocoa_window(widget), b"ignoresMouseEvents", ct.c_bool)
 
 
+def cocoa_app():
+    objc, _ = cocoa_api()
+    return cocoa_message(objc.objc_getClass(b"NSApplication"), b"sharedApplication", ct.c_void_p)
+
+
+def post_cocoa_key(text, code, down):
+    """Send to AppKit's current key window, without selecting a Qt widget or posting system-wide."""
+    objc, _ = cocoa_api()
+    app = cocoa_app()
+    window = cocoa_message(app, b"keyWindow", ct.c_void_p)
+    if not window:
+        raise AssertionError("No native key window")
+    number = cocoa_message(window, b"windowNumber", ct.c_long)
+    chars = cocoa_message(objc.objc_getClass(b"NSString"), b"stringWithUTF8String:", ct.c_void_p,
+                          (ct.c_char_p, text.encode()))
+    event = cocoa_message(
+        objc.objc_getClass(b"NSEvent"),
+        b"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:"
+        b"characters:charactersIgnoringModifiers:isARepeat:keyCode:",
+        ct.c_void_p, (ct.c_ulong, 10 if down else 11), (NSPoint, NSPoint()), (ct.c_ulong, 0),
+        (ct.c_double, time.monotonic()), (ct.c_long, number), (ct.c_void_p, None),
+        (ct.c_void_p, chars), (ct.c_void_p, chars), (ct.c_bool, False), (ct.c_ushort, code))
+    cocoa_message(app, b"postEvent:atStart:", None, (ct.c_void_p, event), (ct.c_bool, False))
+
+
 def cocoa_mouse_target(point):
     """Find the actual AppKit mouse-down target across window levels."""
     objc, _ = cocoa_api()
@@ -69,8 +96,7 @@ def post_cocoa_mouse_move(widget, point):
         ct.c_void_p, (ct.c_ulong, 5), (NSPoint, position), (ct.c_ulong, 0), (ct.c_double, time.monotonic()),
         (ct.c_long, number), (ct.c_void_p, None), (ct.c_long, 0), (ct.c_long, 0), (ct.c_float, 0.),
     )
-    app = cocoa_message(objc.objc_getClass(b"NSApplication"), b"sharedApplication", ct.c_void_p)
-    cocoa_message(app, b"postEvent:atStart:", None, (ct.c_void_p, event), (ct.c_bool, False))
+    cocoa_message(cocoa_app(), b"postEvent:atStart:", None, (ct.c_void_p, event), (ct.c_bool, False))
 
 
 class MacOSInputSmoke(unittest.TestCase):
@@ -104,7 +130,7 @@ class MacOSInputSmoke(unittest.TestCase):
         self.center_over_back_window()
         self.back.show()
         self.pet.show()
-        self.pet.raise_()
+        raise_overlay(self.pet)
         self.assertTrue(QTest.qWaitForWindowExposed(self.pet, 3000))
 
     def center_over_back_window(self):
@@ -129,6 +155,67 @@ class MacOSInputSmoke(unittest.TestCase):
         self.cursor = QPoint(point)
         self.pet.cocoa_pointer.refresh()
         QTest.mouseMove(self.pet.windowHandle(), self.pet.mapFromGlobal(point), 0)
+
+    def enter_control(self):
+        pet = self.pet
+        self.cursor = world_anchor(pet, "chest").toPoint()
+        pet.cocoa_pointer.refresh()
+        QTest.mouseDClick(pet, Qt.LeftButton, pos=pet.mapFromGlobal(self.cursor))
+        self.release_actor()
+        self.assertTrue(pet.control.active)
+        hint = pet.control.hint
+        self.until(lambda: cocoa_message(cocoa_window(hint), b"isKeyWindow", ct.c_bool),
+                   "操作提示未获得 macOS 键盘焦点")
+        self.assertTrue(cocoa_ignores_mouse(hint))
+        self.assertFalse(cocoa_message(cocoa_window(pet), b"canBecomeKeyWindow", ct.c_bool))
+        return pet.control
+
+    def test_native_key_dispatch_to_click_through_guide(self):
+        control = self.enter_control()
+        x = self.pet.root.x()
+        for text, code, key in (("d", 2, Qt.Key_D), ("\uf701", 125, Qt.Key_Down),
+                                ("1", 18, Qt.Key_1), (" ", 49, Qt.Key_Space)):
+            post_cocoa_key(text, code, True)
+            self.until(lambda: key in control.keys, f"{key} 按下未送达")
+            control.advance(.04)
+            post_cocoa_key(text, code, False)
+            self.until(lambda: not control.keys, f"{key} 松开未送达")
+        self.assertGreater(self.pet.root.x(), x)
+        self.assertIsNotNone(control.jump)
+        post_cocoa_key("\x1b", 53, True)
+        self.until(lambda: not control.active, "Esc 未退出操作模式")
+        self.assertIsNone(control.hint)
+
+    def test_switching_apps_stops_control_and_restacking_stays_in_background(self):
+        control = self.enter_control()
+        post_cocoa_key("a", 0, True)
+        self.until(lambda: Qt.Key_A in control.keys, "控制模式未收到 A")
+        # Give another process focus without selecting any of the user's windows.
+        other = QProcess()
+        other.start(sys.executable, ["-c", """
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication, QWidget
+app = QApplication([])
+window = QWidget(None, Qt.FramelessWindowHint)
+window.resize(32, 32)
+window.show()
+window.raise_()
+window.activateWindow()
+QTimer.singleShot(10000, app.quit)
+app.exec()
+"""])
+        self.addCleanup(other.waitForFinished, 3000)
+        self.addCleanup(other.terminate)
+        self.until(lambda: not control.active and self.app.applicationState() == Qt.ApplicationInactive,
+                   "切换应用后未停止控制")
+        self.assertFalse(control.keys)
+        self.pet.reveal_on_desktop()
+        raise_overlay(self.back)
+        raise_overlay(self.pet)
+        QTest.qWait(200)
+        self.assertEqual(other.state(), QProcess.Running)
+        self.assertFalse(cocoa_message(cocoa_app(), b"isActive", ct.c_bool))
+        self.assertFalse(cocoa_message(cocoa_window(self.pet), b"hasShadow", ct.c_bool))
 
     def press_actor(self):
         point = world_anchor(self.pet, "chest").toPoint()

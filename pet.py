@@ -44,7 +44,7 @@ from deskpet.animation.role_assets import BUILTIN_ROLES, installed_roles, role_a
 from deskpet.animation.roster import ROSTER
 from deskpet.animation.wheelchair import LEMUEN, RUNNING_PUSHERS, pair_allowed, uses_wheelchair
 from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
-from deskpet.desktop.window_edges import HostLayer, reveal_windows_overlay, visible_windows, window_exists
+from deskpet.desktop.window_edges import HostLayer, raise_overlay, reveal_windows_overlay, visible_windows, window_exists
 from deskpet.desktop.window_hang import WindowHang
 from deskpet.desktop.window_highlight import WindowHighlight
 from deskpet.desktop.window_descent import WindowDescent
@@ -134,6 +134,10 @@ def set_cocoa_paint_bounds(widget, bounds):
 def pet_window_flags():
     """返回桌宠窗口所用的无边框、置顶及平台兼容标志。"""
     kind = Qt.Tool
+    if QApplication.platformName() == "cocoa":
+        # AppKit shadows follow the nonzero alpha of the whole sprite,
+        # including faint glows around the head badge.
+        kind |= Qt.NoDropShadowWindowHint
     if (sys.platform.startswith("linux") and QApplication.platformName() == "xcb"
             and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET")
                  or os.environ.get("XDG_SESSION_TYPE") == "wayland")):
@@ -264,6 +268,7 @@ class EdgeView(QWidget):
         self.pet = pet
         self.setWindowOpacity(pet.opacity_percent/100.)
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.origin = QPointF()
@@ -538,10 +543,11 @@ class Amiya(QWidget):
         self.showNormal()
         if self.fullscreen_hidden:
             return
-        self.raise_()
         if platform == "cocoa":
             self.rig.api.pet_reveal_here(int(self.winId()))
-        elif platform == "windows":
+            return
+        self.raise_()
+        if platform == "windows":
             reveal_windows_overlay(int(self.winId()))
 
     def set_character_size(self, percent, *, remember=True):
@@ -2487,8 +2493,8 @@ class Amiya(QWidget):
                 return
             self.facing = side
             # Keep the two input windows adjacent underneath the shared visual.
-            next(iter(bench.occupants.values())).raise_()
-            self.raise_()
+            raise_overlay(next(iter(bench.occupants.values())))
+            raise_overlay(self)
         self.bench = bench
         bench.occupants[self.facing] = self
         self.rest_until = time.monotonic()+random.uniform(60, 300) if automatic or self.owner else None

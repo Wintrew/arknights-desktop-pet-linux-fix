@@ -118,6 +118,12 @@ class ManualControl(QObject):
         self.active = True
         self._move(0.)
         self._show_hint()
+        # Cocoa's raise also activates the application. Only the explicit
+        # double-click may do this, never a resize or a change in depth.
+        if QApplication.platformName() == "cocoa":
+            self.hint.raise_()
+        self.hint.activateWindow()
+        self.hint.setFocus(Qt.OtherFocusReason)
         self._sync_target()
         self.order.sync(pet)
         return True
@@ -126,8 +132,6 @@ class ManualControl(QObject):
         # Only this click-through tool accepts focus. The layered pet window
         # retains its original no-focus flags and GPU surface throughout.
         self.hint.present(self.area, tuple(label for label, _ in SOLO), tuple(label for label, _ in PAIRED))
-        self.hint.activateWindow()
-        self.hint.setFocus(Qt.OtherFocusReason)
 
     def _set_target(self, target, op=None):
         """提示和头顶箭头共用一个对象，只在对象改变时重绘干员。"""
@@ -197,7 +201,8 @@ class ManualControl(QObject):
             # Some window managers activate a newly shown pet or bench layer
             # despite its no-focus flag. Only reclaim focus from our own overlays.
             window = QApplication.focusWindow()
-            if (window and window.flags() & Qt.WindowDoesNotAcceptFocus
+            if (QApplication.platformName() != "cocoa"
+                    and window and window.flags() & Qt.WindowDoesNotAcceptFocus
                     and QApplication.applicationState() == Qt.ApplicationActive):
                 self.hint.activateWindow()
                 return False

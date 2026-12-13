@@ -33,7 +33,7 @@ class FireRain(QWidget):
     def __init__(self, pet, image):
         """在角色所在屏幕建立允许鼠标穿透的火雨覆盖层。"""
         super().__init__(pet, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
-                         Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
+                         Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_DeleteOnClose)

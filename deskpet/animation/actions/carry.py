@@ -9,6 +9,7 @@ from deskpet.animation.actions._pair import TransportAction
 from deskpet.animation.contacts import Attachment, reach_hand, world_anchor
 from deskpet.animation.recovery import CARRY_RISE
 from deskpet.animation.rig import CHEST
+from deskpet.desktop.window_edges import raise_overlay
 
 
 class Carry(TransportAction):
@@ -106,7 +107,7 @@ class Carry(TransportAction):
         if weight > .60:
             if self.overlay is None:
                 from deskpet.desktop.contact_overlay import ContactOverlay
-                self.passenger.raise_()
+                raise_overlay(self.passenger)
                 self.overlay = ContactOverlay()
                 from deskpet.animation.contact_layers import contact_layers
                 self.overlay.layers = contact_layers(self)

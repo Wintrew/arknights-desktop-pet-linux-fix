@@ -3,7 +3,7 @@
 from PySide6.QtGui import QRegion
 from PySide6.QtWidgets import QApplication
 
-from deskpet.desktop.window_edges import _win_order
+from deskpet.desktop.window_edges import _win_order, raise_overlay
 
 
 _DEPTH_MODES = ("walk", "hover", "gesture")
@@ -113,4 +113,4 @@ class DepthOrder:
                 _win_order(wid, 0)  # SWP_NOACTIVATE preserves the guide's keyboard focus.
         else:
             for window in visible:
-                window.raise_()
+                raise_overlay(window)

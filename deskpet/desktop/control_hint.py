@@ -3,7 +3,9 @@ import sys
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
+
+from deskpet.animation.rig import load_library
 
 
 _KEY = 26
@@ -33,11 +35,17 @@ class ControlHint(QWidget):
     """浮在工作区右侧的操作提示，鼠标可穿透，键盘焦点由控制模式管理。"""
 
     def __init__(self):
-        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-                         | Qt.WindowTransparentForInput | Qt.NoDropShadowWindowHint)
+        # On Cocoa both Qt input-transparency flags prevent the panel from
+        # becoming key. Let AppKit ignore only mouse events instead.
+        flags = Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint
+        cocoa = QApplication.platformName() == "cocoa"
+        if not cocoa:
+            flags |= Qt.WindowTransparentForInput
+        super().__init__(None, flags)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        if not cocoa:
+            self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.StrongFocus)
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
@@ -64,6 +72,8 @@ class ControlHint(QWidget):
             self.update()
         if not self.isVisible():
             self.show()
+            if QApplication.platformName() == "cocoa":
+                load_library().pet_set_mouse_ignored(int(self.winId()), True)
 
     def set_pressed(self, keys: set[int]):
         if keys != self.pressed:

@@ -7,6 +7,8 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
+from deskpet.desktop.window_edges import raise_overlay
+
 
 @lru_cache(maxsize=1)
 def _cocoa_window_api():
@@ -116,7 +118,7 @@ class ContactOverlay(QWidget):
         opening = not self.isVisible()
         if opening:
             self.show()
-            self.raise_()
+            raise_overlay(self)
         if (opening or owner_changed or screen_changed) and QApplication.platformName() == "cocoa":
             _set_cocoa_parent(self, passenger)
         self.update()

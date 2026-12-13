@@ -392,9 +392,11 @@ class FileCourier(QObject):
         self.show_dialog(item.picker, item.pet)
 
     @staticmethod
-    def show_dialog(dialog, pet):
-        """将对话框摆放在角色附近的可用屏幕范围内并激活。"""
+    def show_dialog(dialog, pet, *, activate=True):
+        """将对话框摆放在角色附近，后台收到的邀请可保持原应用的焦点。"""
         dialog.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        if not activate:
+            dialog.setAttribute(Qt.WA_ShowWithoutActivating)
         if pet.isVisible():
             dialog.adjustSize()
             area = pet.display.availableGeometry()
@@ -403,8 +405,9 @@ class FileCourier(QObject):
             y = max(area.top(), min(center.y()-dialog.height(), area.bottom()-dialog.height()+1))
             dialog.move(x, y)
         dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
+        if activate:
+            dialog.raise_()
+            dialog.activateWindow()
 
     def send(self, item, key):
         """将文件交给传输后端，记录目标、任务标识和发送初始进度。"""
@@ -458,7 +461,7 @@ class FileCourier(QObject):
         dialog = PairInvitation(self.net.name, self.net.identity, request)
         self.invitation = dialog
         dialog.finished.connect(lambda result: self.pairing.answer(request, bool(result)))
-        self.show_dialog(dialog, self.desk.home)
+        self.show_dialog(dialog, self.desk.home, activate=QApplication.platformName() != "cocoa")
 
     def dismiss_invitation(self, request):
         """撤下对应的互信确认弹窗。"""

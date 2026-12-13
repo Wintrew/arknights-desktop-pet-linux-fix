@@ -7,6 +7,7 @@ from deskpet.animation.blink import BLINK_DURATION, CLOSED_PHASE
 from deskpet.animation.contacts import free_hands, reach_hand, world_anchor
 from deskpet.animation.rig import CHEST
 from deskpet.desktop.contact_overlay import ContactOverlay
+from deskpet.desktop.window_edges import raise_overlay
 
 
 class Hug(FaceToFaceAction):
@@ -93,7 +94,7 @@ class Hug(FaceToFaceAction):
         if self.contact_active:
             front, back = self.pets[self.front_index], self.pets[1-self.front_index]
             if self.overlay is None:
-                front.raise_()
+                raise_overlay(front)
                 self.overlay = ContactOverlay()
                 from deskpet.animation.contact_layers import contact_layers
                 self.overlay.layers = contact_layers(self)

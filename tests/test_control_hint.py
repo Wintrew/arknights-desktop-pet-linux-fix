@@ -32,12 +32,18 @@ class ControlHintTest(unittest.TestCase):
             self.assertTrue(area.contains(hint.geometry()))
             self.assertLessEqual(area.right()-hint.geometry().right(), 20)
             self.assertLessEqual(abs(area.center().y()-hint.geometry().center().y()), 1)
-        for flag in (Qt.FramelessWindowHint, Qt.WindowStaysOnTopHint, Qt.WindowTransparentForInput):
+        for flag in (Qt.FramelessWindowHint, Qt.WindowStaysOnTopHint, Qt.NoDropShadowWindowHint):
             self.assertTrue(hint.windowFlags() & flag)
         self.assertFalse(hint.windowFlags() & Qt.WindowDoesNotAcceptFocus)
         self.assertNotEqual(hint.focusPolicy(), Qt.NoFocus)
         self.assertTrue(hint.testAttribute(Qt.WA_ShowWithoutActivating))
-        self.assertTrue(hint.testAttribute(Qt.WA_TransparentForMouseEvents))
+        if self.app.platformName() == "cocoa":
+            from tests.macos_input_smoke import cocoa_ignores_mouse
+            self.assertTrue(cocoa_ignores_mouse(hint))
+            self.assertFalse(hint.windowHandle().flags() & Qt.WindowTransparentForInput)
+        else:
+            self.assertTrue(hint.windowFlags() & Qt.WindowTransparentForInput)
+            self.assertTrue(hint.testAttribute(Qt.WA_TransparentForMouseEvents))
 
     def test_key_feedback_and_transient_status_do_not_shift_the_guide(self):
         hint = self.hint
@@ -68,6 +74,8 @@ class ControlHintTest(unittest.TestCase):
     def test_jump_follows_movement_and_leaves_room_for_status_on_small_screen(self):
         hint = self.hint
         area = QRect(0, 0, 640, 400)
+        # Cocoa moves a tool below the menu bar even on a simulated small screen.
+        area.moveTopLeft(self.app.primaryScreen().availableGeometry().topLeft())
         hint.present(area, SOLO, PAIRED)
         hint.set_status("正在靠近同伴")
         with patch.object(hint, "_outlined_text", wraps=hint._outlined_text) as draw:

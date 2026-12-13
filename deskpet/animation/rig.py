@@ -172,6 +172,8 @@ def load_library():
     if sys.platform == "darwin":
         api.pet_reveal_here.argtypes = [ptr]
         api.pet_reveal_here.restype = None
+        api.pet_set_mouse_ignored.argtypes = [ptr, i]
+        api.pet_set_mouse_ignored.restype = None
         api.pet_halo_edr.argtypes = [ptr, *([ct.c_double]*4)]
         api.pet_halo_edr.restype = i
         api.send_media_key.restype = i

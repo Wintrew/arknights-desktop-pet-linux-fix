@@ -17,7 +17,6 @@ class CocoaPointerRouter:
     def __init__(self, app):
         api = load_library()
         self._set_ignored = api.pet_set_mouse_ignored
-        self._set_ignored.argtypes, self._set_ignored.restype = [ct.c_void_p, ct.c_int], None
         self._watch = api.pet_watch_mouse
         self._watch.argtypes, self._watch.restype = [_MouseMoved], ct.c_void_p
         self._unwatch = api.pet_unwatch_mouse

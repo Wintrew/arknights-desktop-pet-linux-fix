@@ -127,8 +127,14 @@ int pet_visible_windows(PetWindow *out, int capacity) {
     }
 }
 
-// QWidget::winId() is an NSView on Cocoa. Order the existing panel without
-// making it key or changing the relative order of the host application's windows.
+// Restacking passive overlays must not activate the app, unhide it or move
+// windows between Spaces. QWidget::winId() is an NSView on Cocoa.
+void pet_raise_overlay(void *view) {
+    NSWindow *window = [(__bridge NSView *)view window];
+    if (window.visible) [window orderFrontRegardless];
+}
+
+// Reveal the existing panel without making it key or reordering the host's windows.
 void pet_reveal_here(void *view) {
     NSWindow *window = [(__bridge NSView *)view window];
     if (!window) return;

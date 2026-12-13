@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLa
                                QVBoxLayout, QWidget)
 
 from deskpet.animation.portraits import portrait
+from deskpet.desktop.window_edges import raise_overlay
 
 
 FILE_SHELF_MIME = "application/x-ark-desktop-pet-file-shelf"
@@ -371,7 +372,7 @@ class DiscardCorner(QWidget):
     """One drag-scoped drop target on each desktop's available top-right corner."""
     def __init__(self, screen, token):
         """在指定屏幕创建当前拖拽令牌专用的三角丢弃区。"""
-        super().__init__(None, overlay_flags())
+        super().__init__(None, overlay_flags() | Qt.NoDropShadowWindowHint)
         prepare_overlay(self)
         self.token = token
         self.discarded = self.hovering = False
@@ -709,7 +710,7 @@ class FileShelf(QWidget):
             self.dragActiveChanged.emit()
             for corner in corners:
                 corner.show()
-                corner.raise_()
+                raise_overlay(corner)
             action = mac_file_drag(payload, token) if available and QApplication.platformName() == "cocoa" else None
             if action is None:
                 action = drag.exec(Qt.CopyAction | Qt.LinkAction, Qt.CopyAction)
