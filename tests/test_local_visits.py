@@ -260,6 +260,47 @@ class LocalVisitsTest(unittest.TestCase):
                     previous = current
                 self.assertEqual(actor.mode, "walk")
 
+    def test_overdue_orbit_rest_walks_inward_from_either_corner(self):
+        pet = self.home
+        pet.set_orbit_enabled(True)
+        area = self.use_wide_display(pet)
+        now = time.monotonic()
+        for facing, fraction in ((1, .36), (-1, .65), (1, .61), (-1, .33)):
+            with self.subTest(facing=facing, fraction=fraction):
+                pet.facing = facing
+                pet.next_rest = now-120.
+                start = area.left() if facing == 1 else area.right()+1
+                pet.root.setX(start+facing*pet.corner_margin(area))
+                with patch("pet.random.uniform", return_value=fraction) as choose:
+                    self.assertFalse(pet.walk_to_rest(now, area, 2.))
+                    pet.root.setX(start+facing*(fraction*area.width()-10.))
+                    self.assertFalse(pet.walk_to_rest(now, area, 2.))
+                    choose.assert_called_once()
+                pet.root.setX(start+facing*fraction*area.width())
+                self.assertTrue(pet.walk_to_rest(now, area, 2.))
+                center = (pet.bench.rect.center().x()-area.left())/area.width()
+                self.assertTrue(.2 < center < .8, center)
+                self.assertEqual(pet.facing, facing)
+                pet.start_rise()
+                pet.advance_rest(.3, area)
+
+    def test_orbit_rest_near_exit_waits_but_manual_seating_and_sharing_still_work(self):
+        self.desk.set_local_visits(True)
+        guest = self.spawn_bench_guest()
+        pet = self.home
+        area = self.use_wide_display(pet, guest)
+        pet.set_orbit_enabled(True)
+        pet.root.setX(area.right()-pet.corner_margin(area))
+        pet.facing = 1
+        pet.next_rest = 0.
+        self.assertFalse(pet.walk_to_rest(time.monotonic(), area, 2.))
+        pet.start_rest()
+        self.assertIsNotNone(pet.bench)
+        guest.next_rest = 0.
+        guest.root.setX(pet.bench.seat_x(pet.bench.vacancy()))
+        self.assertTrue(guest.walk_to_rest(time.monotonic(), area, 2.))
+        self.assertIs(guest.bench, pet.bench)
+
     def test_population_setting_trims_only_the_excess_local_visitors(self):
         dialog = self.home.show_settings()
         self.assertEqual(dialog.pet_limit.currentData(), 5)

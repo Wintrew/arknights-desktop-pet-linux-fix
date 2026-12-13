@@ -359,6 +359,7 @@ class Amiya(QWidget):
         self.window_highlight = None
         self.descent = None
         self.join_after = 0.
+        self._orbit_rest_fraction = None
         self.next_rest = time.monotonic()+random.uniform(120, 240)
         self.rest_until = None
         self.exit_direction = None
@@ -2696,6 +2697,17 @@ class Amiya(QWidget):
                 self.facing = 1 if distance > 0 else -1
                 return False
         if now >= self.next_rest:
+            if self.orbit_enabled:
+                # The timer may expire on a wall. Pick one point along the bottom
+                # and walk there instead of sitting as soon as the corner ends.
+                travelled = edge_distance(area, self.root, -self.travel_direction)
+                if travelled > .75*area.width():
+                    return False
+                if self._orbit_rest_fraction is None:
+                    self._orbit_rest_fraction = random.uniform(.30, .70)
+                if travelled+stride < self._orbit_rest_fraction*area.width():
+                    return False
+            self._orbit_rest_fraction = None
             self.start_rest(automatic=True)
             return self.mode == "rest"
         return False
@@ -2750,6 +2762,7 @@ class Amiya(QWidget):
             raise_overlay(next(iter(bench.occupants.values())))
             raise_overlay(self)
         self.bench = bench
+        self._orbit_rest_fraction = None
         bench.occupants[self.facing] = self
         self.rest_until = time.monotonic()+random.uniform(60, 300) if automatic or self.owner else None
         self.interactionStarted.emit()
