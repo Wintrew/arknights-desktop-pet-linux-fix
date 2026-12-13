@@ -7,12 +7,14 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QRect, QSettings, QThreadPool
 from PySide6.QtWidgets import QApplication
 
 from deskpet.animation import role_assets
 from deskpet.animation.backview import BackView
 from deskpet.animation.operator_effects import TALULAH
+from deskpet.animation.outfits import outfit_available, outfit_choices
+from deskpet.desktop.role_picker import RolePicker
 from deskpet.desktop.window_hang import WindowHang
 from pet import Amiya
 
@@ -44,6 +46,48 @@ class RoleAssetsRuntimeTest(unittest.TestCase):
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)
         return pet
+
+    def test_picker_imports_local_zips_on_open_and_refresh_without_removing_files(self):
+        self.bundle_rig("阿米娅")
+        shutil.copytree(self.original / "portrait-previews", self.bundled / "portrait-previews")
+        source = self.packs.parent / "source"
+        source.mkdir()
+        for name in role_assets.required_role_files("万顷"):
+            (source / name).write_bytes(name.encode())
+        archive = role_assets.build_role_pack("万顷", self.packs, assets=source)
+        original = archive.read_bytes()
+        self.enterContext(patch.object(role_assets, "urlopen", side_effect=AssertionError))
+        picker = RolePicker("阿米娅", QRect(0, 0, 1024, 680))
+        self.addCleanup(picker.close)
+
+        def finish_import():
+            self.assertTrue(QThreadPool.globalInstance().waitForDone(3000))
+            self.app.processEvents()
+            self.assertIsNone(picker.task)
+            self.assertIsNone(picker.role)
+
+        finish_import()
+        self.assertTrue(role_assets.role_available("万顷"))
+        self.assertEqual(archive.read_bytes(), original)
+        with patch.object(role_assets, "_unpack") as unpack:
+            picker.refresh.click()
+            finish_import()
+            unpack.assert_not_called()
+
+        broken = self.packs / role_assets.pack_filename("缪尔赛思")
+        broken.write_bytes(b"bad zip")
+        outfit = outfit_choices("万顷")[1][0]
+        for suffix in ("atlas", "skel", "png"):
+            (source / f"{outfit}.{suffix}").write_bytes(suffix.encode())
+        role_assets.build_role_pack("万顷", self.packs, assets=source)
+        updated = archive.read_bytes()
+        picker.refresh.click()
+        finish_import()
+        self.assertTrue(outfit_available("万顷", outfit))
+        self.assertEqual(archive.read_bytes(), updated)
+        self.assertEqual(broken.read_bytes(), b"bad zip")
+        self.assertIn("缪尔赛思", picker.message.text())
+        self.assertIn("已导入 1 个", picker.message.text())
 
     def test_slim_install_recovers_saved_role_and_loads_copied_costume(self):
         for name in role_assets.BUILTIN_ROLES:

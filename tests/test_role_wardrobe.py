@@ -125,8 +125,7 @@ class WardrobeTest(unittest.TestCase):
                 with (
                     patch("deskpet.desktop.role_picker.outfit_available",
                           side_effect=lambda role, skin: skin in installed),
-                    patch("deskpet.desktop.role_picker.copied_archive",
-                          return_value=Path("operator.zip") if local else None),
+                    patch("deskpet.desktop.role_picker.copied_archive", return_value=None) as copied,
                     patch("deskpet.desktop.role_picker.prepare_role") as prepare,
                     patch("deskpet.desktop.role_picker.download_role_pack") as download,
                 ):
@@ -135,7 +134,10 @@ class WardrobeTest(unittest.TestCase):
                         return True
 
                     prepare.side_effect = download.side_effect = install
-                    picker = self.picker(outfit=asset)
+                    picker = self.picker()
+                    if local:
+                        copied.return_value = Path("operator.zip")
+                    picker.outfits.setCurrentRow(1)
                     self.assertIsNone(picker.preview.rig)
                     self.assertEqual(picker.apply_button.text(), "导入资源" if local else "下载资源")
                     picker.apply_button.click()

@@ -271,7 +271,7 @@ def _publish_pack(role, staged, cached, files, cancelled):
             raise
 
 
-def install_role_pack(role, archive, *, cancelled=None):
+def install_role_pack(role, archive, *, cancelled=None, only_missing=False):
     """校验并安装 ZIP，只在完整解包后发布目录。"""
     archive = Path(archive)
     cached = _cached_pack(role)
@@ -282,6 +282,10 @@ def install_role_pack(role, archive, *, cancelled=None):
         cached.parent.mkdir(parents=True, exist_ok=True)
         with ZipFile(archive) as source, tempfile.TemporaryDirectory(dir=cached.parent) as work:
             files, manifest = _archive_files(source, role)
+            if only_missing and role_available(role) and not any(
+                    outfit and files.keys() >= set(_model_files(outfit)) and role_asset_root(role, outfit) is None
+                    for outfit, _ in outfit_choices(role)):
+                return None
             staged = Path(work) / "complete"
             staged.mkdir()
             _unpack(source, files, staged, cancelled)

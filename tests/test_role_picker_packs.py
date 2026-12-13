@@ -118,10 +118,10 @@ class RolePickerPacksTest(unittest.TestCase):
         self.assertEqual(self.installed, set(ROSTER))
         self.assertIsNone(self.picker.role)
 
-    def test_refresh_offers_local_import_and_download_after_bad_archive(self):
+    def test_manual_import_offers_download_after_bad_archive(self):
         self.copied["万顷"] = Path("pack.zip")
-        self.picker.refresh.click()
-        self.assertEqual(self.item.data(PACK_ACTION), "导入资源")
+        self.picker.roles.setCurrentItem(self.item)
+        self.assertEqual(self.picker.apply_button.text(), "导入资源")
 
         def install(role, **_):
             self.installed.add(role)
