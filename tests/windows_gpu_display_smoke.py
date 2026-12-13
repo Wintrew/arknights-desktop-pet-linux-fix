@@ -340,11 +340,17 @@ def check_broom_landing(settings, directory):
               patch("deskpet.animation.actions.broom_ride.left_button_pressed", return_value=False)):
             assert controller.start_broom_flight(pilot, passenger)
             flight = controller.pair_contact
-            for _ in range(140):
+            # Deliver real swap events during this accelerated flight. A tight loop
+            # can otherwise trigger the two-second no-swap fallback on high DPI.
+            for step in range(140):
+                if not step % 8:
+                    QTest.qWait(1)
                 assert flight.advance(.016)
             assert flight.weight > .99
             flight.request_landing()
-            for _ in range(180):
+            for step in range(180):
+                if not step % 8:
+                    QTest.qWait(1)
                 if not flight.advance(.016):
                     break
             else:

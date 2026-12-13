@@ -232,6 +232,34 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertFalse(pet.orbit_enabled)
         self.assertEqual((pet.mode, pet.surface), ("fall", DOWN))
 
+    def test_orbit_turns_keep_the_surface_size_and_the_marker_on_screen(self):
+        actor = self.home
+        actor.set_character_size(100)
+        area = self.use_wide_display(actor)
+        actor.set_orbit_enabled(True)
+        actor.owner = "好友"
+        for facing in (1, -1):
+            actor.facing = facing
+            for _ in range(4):
+                direction = actor.travel_direction
+                actor.align_to_surface(area, actor.ground_offset())
+                actor.root += along(direction, edge_distance(area, actor.root, direction)-actor.corner_margin(area)-.1)
+                actor.redraw()
+                size = actor.size()
+                previous = actor.arrow_rect.center()+actor.pos()
+                actor.walk_across_displays(area, .2)
+                self.assertEqual(actor.mode, "corner")
+                actor.redraw()
+                for frame in range(24):
+                    if frame:
+                        actor.advance_corner(1./60)
+                    self.assertEqual(actor.size(), size)
+                    self.assertTrue(area.contains(actor.badge_rect.translated(actor.pos())))
+                    current = actor.arrow_rect.center()+actor.pos()
+                    self.assertLess((current-previous).manhattanLength(), 25, (direction, frame))
+                    previous = current
+                self.assertEqual(actor.mode, "walk")
+
     def test_population_setting_trims_only_the_excess_local_visitors(self):
         dialog = self.home.show_settings()
         self.assertEqual(dialog.pet_limit.currentData(), 5)

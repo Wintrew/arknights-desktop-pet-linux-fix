@@ -31,7 +31,7 @@ from deskpet.desktop.pinned_pose import PinnedPose
 from deskpet.desktop.pointer_buttons import left_button_pressed
 from deskpet.desktop.pointer_motion import PinHold, TickleMotion
 from deskpet.desktop.screen_edges import (
-    DOWN, UP, SURFACE_ANGLE, WALK_DIRECTION, along, edge_distance, edge_position, grounded_point,
+    DOWN, RIGHT, UP, SURFACE_ANGLE, WALK_DIRECTION, along, edge_distance, edge_position, grounded_point,
     project, surface_floor, walking_surface,
 )
 from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
@@ -843,7 +843,10 @@ class Amiya(QWidget):
         # Keep the viewport stable when a visitor gains or loses the target arrow.
         extra = head_badge.BADGE_HEIGHT+head_badge.ROW_GAP if self.owner else 0
         width, height = max(480, math.ceil(height*1.7)), max(370, math.ceil(height+156+extra))
-        if abs(self.surface) == 1:
+        if self.orbit_enabled:
+            # Resizing the swap chain as the feet change walls can expose a blank frame.
+            width = height = max(width, height)
+        elif abs(self.surface) == 1:
             width, height = height, width
         return min(area.width(), width), min(area.height(), height)
 
@@ -947,7 +950,7 @@ class Amiya(QWidget):
         if (self.mode == "walk" and self.gpu_display and self.rig.paints_mesh()
                 and not self.rig.carrying and self.descent is None and self.rig.name != TALULAH):
             area = self.display.availableGeometry()
-            if self.viewport_size(area) == (self.width(), self.height()):
+            if not self.wall_badge_progress(area) and self.viewport_size(area) == (self.width(), self.height()):
                 corner = self.frame_corner(area, self.width(), self.height())
                 if self.gpu_display.can_reuse_input(self._painted_bounds, corner, QCursor.pos()):
                     self.timer.render(self.rig.draw_mesh, partial(self.redraw, reuse_input=True))
@@ -1064,12 +1067,16 @@ class Amiya(QWidget):
         if refresh_hover_area and self.mode == "hover":
             self.hover_area = self.body_region
         self.effects.layout(self)
+        wall_progress = self.wall_badge_progress(area)
         area = area.translated(-corner).intersected(self.rect())
         media_region = self.layout_media(area)
         badge_width, badge_height = self.badge_size()
         if badge_width:
             left = clamp(round(self.overlay_center_x()-badge_width/2), area.left(), area.right()+1-badge_width)
-            top, self.badge_below = self.badge_position(area, badge_height)
+            if wall_progress:
+                left, top, self.badge_below = self.ceiling_badge(area, left, badge_width, badge_height, wall_progress)
+            else:
+                top, self.badge_below = self.badge_position(area, badge_height)
             self.badge_rect = QRect(left, top, badge_width, badge_height)
         else:
             self.badge_rect = QRect()
@@ -1090,7 +1097,7 @@ class Amiya(QWidget):
         dirty = previous_bounds.united(self._painted_bounds)
         if self.gpu_display is not None and self.gpu_display.available:
             pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y()) if mesh else None
-            badge = self.mesh_badge(area) if mesh else self.badge_rect
+            badge = self.mesh_badge(area) if mesh and not wall_progress else self.badge_rect
             self.gpu_display.present(self.frame, self.buttons, mesh=mesh, pose=pose, badge=badge)
         # Windows layered windows already pass through zero-alpha pixels.
         # Cocoa and X11 need an explicit shape for native pointer routing.
@@ -1226,7 +1233,7 @@ class Amiya(QWidget):
         if self.control_target and self.mode == "pair":
             # During a drag or a carry the root is by the feet, behind the carrier.
             return self.origin.x()+self.basis().map(self.rig.head_bounds().center()).x()
-        if abs(self.surface) == 1:
+        if self.mode == "corner" or abs(self.surface) == 1:
             return self.origin.x() + self.basis().map(self.rig.flip_center()).x()
         return self.origin.x()
 
@@ -1285,6 +1292,27 @@ class Amiya(QWidget):
         if below <= high or (self.surface == UP and above < low):
             return clamp(below, low, high), True
         return clamp(above, low, high), False
+
+    def wall_badge_progress(self, area):
+        """沿墙接近上沿时给标记留出绕行距离，进入转角前已移动到下方。"""
+        if not self.orbit_enabled:
+            return 0.
+        if self.mode == "corner":
+            return float(UP in (self.surface, -self.travel_direction))
+        if self.mode != "walk" or abs(self.surface) != 1:
+            return 0.
+        distance = self.root.y()-area.top()-self.corner_margin(area)
+        return clamp(1.-distance/96., 0., 1.)
+
+    def ceiling_badge(self, area, left, width, height, t):
+        """沿角色靠屏幕内的一侧移动标记，避免瞬间从头顶跳到底部。"""
+        body = self.body_region.boundingRect().united(self.effects.target.toAlignedRect())
+        side = body.left()-width-3 if self.surface == RIGHT else body.right()+4
+        side = clamp(side, area.left(), area.right()+1-width)
+        x = left+(side-left)*smooth(min(t, 1.-t)/.30)
+        above, below = body.top()-height-3, body.bottom()+4
+        y = above+(below-above)*smooth((t-.30)/.40)
+        return round(x), clamp(round(y), area.top()+1, area.bottom()-height), t >= .5
 
     def mesh_badge(self, clip):
         """按当前骨骼更新 GPU 标记，命中区域仍与上一次栅格化的图像一致。"""
