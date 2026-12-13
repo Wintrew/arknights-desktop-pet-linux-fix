@@ -75,7 +75,8 @@ class RestTest(unittest.TestCase):
         pet.next_rest = 0.
         away = QPoint(-500, -500)
         with patch("pet.QCursor.pos", return_value=away) as cursor:
-            with patch("pet.bench_image", side_effect=RuntimeError("板凳不可读")) as load:
+            with (patch("pet.bench_image", side_effect=RuntimeError("板凳不可读")) as load,
+                  patch("pet.log_render_error") as report):
                 self.step(2)
                 chest = pet.origin + pet.basis().map(pet.rig.grip_point(CHEST, 0))
                 cursor.return_value = pet.mapToGlobal(chest.toPoint())
@@ -88,6 +89,8 @@ class RestTest(unittest.TestCase):
                 self.assertNotEqual(pet.root.x(), before)
                 self.assertIsNone(pet.bench)
                 load.assert_called_once()
+                report.assert_called_once()
+                self.assertEqual(report.call_args.args[1], "bench")
             pet.next_rest = 0.
             self.step()
             self.assertEqual(pet.mode, "rest")

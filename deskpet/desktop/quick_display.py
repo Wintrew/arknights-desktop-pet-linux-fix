@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QRhiDriverInfo, QRegion
 from PySide6.QtQuick import QQuickItem, QQuickWindow, QSGImageNode, QSGRendererInterface, QSGTexture
 from PySide6.QtWidgets import QApplication, QWidget
 
+from deskpet.desktop.frame_rate import log_render_error
 from deskpet.desktop.mesh_display import MeshItem
 
 
@@ -93,6 +94,8 @@ class PetFrameDisplay(QObject):
         self._mesh_failed = False
         self._input_dirty = QRect()
         self._input_deadline = 0.
+        self._awaiting_swap = None
+        self._last_submission = 0.
         self._controls = ()
         self._sync_timer = QTimer(self)
         self._sync_timer.setSingleShot(True)
@@ -162,6 +165,7 @@ class PetFrameDisplay(QObject):
         kind = event.type()
         if kind in (QEvent.Hide, QEvent.Close):
             self._input_deadline = 0.
+            self._awaiting_swap = None
             self._sync_timer.stop()
             self.window.hide()
             self.mesh_item.release_resources()
@@ -186,7 +190,11 @@ class PetFrameDisplay(QObject):
         # Seated sprites are already part of the same surface as their bench.
         if (not self.available or not self.widget.isVisible() or self.widget.isMinimized()
                 or self._frame.isNull() or getattr(self.widget, "bench", None)):
+            self._awaiting_swap = None
             self.window.hide()
+            return
+        if self._swap_stalled():
+            self.use_software("可见窗口连续提交画面 2 秒未收到换帧信号")
             return
         owner = self.widget.windowHandle()
         if owner is None:
@@ -265,7 +273,19 @@ class PetFrameDisplay(QObject):
     def _set_title(self):
         self.window.setTitle(f"{self.widget.windowTitle()} · {self.backend or 'Qt Quick'}")
 
+    def _swap_stalled(self):
+        """只统计窗口可见且持续收到新帧的时间，不计入休眠和暂停。"""
+        if not self.window.isExposed():
+            self._awaiting_swap = None
+            return False
+        now = perf_counter()
+        if self._awaiting_swap is None or now-self._last_submission > .5:
+            self._awaiting_swap = now
+        self._last_submission = now
+        return now-self._awaiting_swap >= 2.
+
     def _confirm_adapter(self):
+        self._awaiting_swap = None
         if self.backend is not None or not self.available:
             return
         rhi = self.window.rhi()
@@ -284,14 +304,20 @@ class PetFrameDisplay(QObject):
     def _mesh_fallback(self, message):
         if self._mesh_failed:
             return
+        log_render_error(getattr(self.widget, "pet", self.widget), "mesh", message)
         self._mesh_failed = True
         self.mesh_item.release_resources()
         qWarning(f"Spine GPU 网格已切换到帧纹理：{message}")
         self.widget.redraw()
 
     def _fallback(self, _error, message):
+        self.use_software(message)
+
+    def use_software(self, message):
+        """这个窗口改用已有的 CPU 帧，不影响其他角色或全局 GPU 设置。"""
         if not self.available:
             return
+        log_render_error(getattr(self.widget, "pet", self.widget), "gpu", message)
         self.available = False
         self._sync_timer.stop()
         self.window.hide()

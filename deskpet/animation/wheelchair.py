@@ -98,7 +98,7 @@ def wheelchair_layout(rig):
 
 
 @lru_cache(maxsize=1)
-def _layers():
+def wheelchair_layers():
     images = []
     for filename in FILES:
         image = QImage(str(ROOT / "assets" / filename))
@@ -114,7 +114,7 @@ def compose_wheelchair(rig, travel=0.):
     # The three-fold pattern repeats after a third of a turn. The original
     # Move clip turns twice and the projected wheel diameter is 110 units.
     index = round(travel * (COLS * ROWS * 3) / (math.pi * 110. * layout.unit)) % (COLS * ROWS)
-    back, front = _layers()
+    back, front = wheelchair_layers()
     width, height = back.width() // COLS, back.height() // ROWS
     source = QRectF(index % COLS * width, index // COLS * height, width, height)
     ratio = rig.frame.width() / rig.size

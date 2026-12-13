@@ -20,7 +20,7 @@ from deskpet.animation.interaction_props import INTERACTION_PROPS
 from deskpet.animation.policy import TICKLE_DURATION
 from deskpet.desktop.background import BackgroundLayer
 from deskpet.desktop.displays import adjacent_display, display_neighbor
-from deskpet.desktop.frame_rate import FrameTimer
+from deskpet.desktop.frame_rate import FrameTimer, log_render_error
 from deskpet.desktop import head_badge
 from deskpet.desktop.macos_pointer import cocoa_pointer_router
 from deskpet.desktop.manual_control import ManualControl
@@ -43,7 +43,7 @@ from deskpet.animation.portraits import portrait_preview
 from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_pose
 from deskpet.animation.role_assets import BUILTIN_ROLES, installed_roles, role_asset_root, role_available
 from deskpet.animation.roster import ROSTER
-from deskpet.animation.wheelchair import LEMUEN, RUNNING_PUSHERS, pair_allowed, uses_wheelchair
+from deskpet.animation.wheelchair import LEMUEN, RUNNING_PUSHERS, pair_allowed, uses_wheelchair, wheelchair_layers
 from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
 from deskpet.desktop.window_edges import HostLayer, raise_overlay, reveal_windows_overlay, visible_windows, window_exists
 from deskpet.desktop.window_hang import WindowHang
@@ -436,8 +436,10 @@ class Amiya(QWidget):
             self.gpu_display.framePresented.connect(self.record_rendered_frame)
         self.redraw()
         self.last_time = time.monotonic()
+        self._next_render_log = self._next_rig_rebuild = self._basic_until = 0.
         self.timer = FrameTimer(self)
         self.timer.timeout.connect(self.tick)
+        self.timer.render_failed.connect(self.recover_frame)
         self.timer.start()
 
     @property
@@ -877,6 +879,87 @@ class Amiya(QWidget):
             corner.setY(clamp(corner.y(), bounds.top(), bounds.bottom()+1-height))
         return corner.toPoint()
 
+    def recover_frame(self, stage, error, failures):
+        """只恢复出错角色，不重置位置、服装或其他角色的时钟。"""
+        now = time.monotonic()
+        if now >= self._next_render_log:
+            self._next_render_log = now+30.
+            log_render_error(self, stage, error)
+        if failures < 2:
+            return
+        if self.gpu_display and self.gpu_display.available and not self.bench:
+            self.gpu_display.use_software(str(error))
+            self.rig.mesh_enabled = False
+            return
+        if failures < 3 or now < self._basic_until:
+            return
+        if self.mode not in ("walk", "hover", "rest", "rise"):
+            return
+        if stage != "present" and now >= self._next_rig_rebuild:
+            self._next_rig_rebuild = now+5.
+            if self.rebuild_rig():
+                return
+        if self.mode == "rest":
+            self.start_rise()
+        if not self.bench:
+            self._basic_until = now+5.
+
+    def rebuild_rig(self):
+        """新模型实际画出一帧后才替换旧模型，失败时保留原句柄。"""
+        previous = self.rig
+        replacement = None
+        try:
+            replacement = Rig(previous.name, self.size_percent/100, separate_broom=True, outfit=previous.outfit)
+            replacement.set_mount_visible(previous.mount_enabled)
+            replacement.mount_suspended = previous.mount_suspended
+            replacement.carrying, replacement.carry_side = previous.carrying, previous.carry_side
+            replacement.clipboard_dropped = previous.clipboard_dropped
+            if previous.wheelchair:
+                replacement.set_wheelchair(True)
+                replacement.chair_travel = previous.chair_travel
+            elif self.mode == "rest":
+                replacement.sit()
+            elif self.mode == "hover":
+                replacement.walk(False)
+            else:
+                replacement.set_walk_phase(previous.walk_phase())
+            replacement.step(.3 if self.mode == "rest" else 0., self.side, 0., 0., face=self.face_override or 0)
+            if replacement.frame.isNull() or replacement.paint_region.isEmpty():
+                raise RuntimeError("重建后角色画面为空")
+        except Exception as failure:
+            if replacement is not None:
+                replacement.close()
+            log_render_error(self, "rebuild", failure)
+            return False
+        self.rig = replacement
+        previous.close()
+        return True
+
+    def render_motion(self):
+        if self.last_time < self._basic_until and self.mode in ("walk", "hover"):
+            draw = self.rig.draw if self.rig.wheelchair else self.rig.draw_front
+            self.timer.render(draw, self.present_basic_frame, immediate=True)
+        else:
+            self.timer.render(self.rig.draw, self.redraw, immediate=self.mode != "walk")
+
+    def present_basic_frame(self):
+        """临时只显示角色本体，避开失效的窗口叠层和特效。"""
+        self.origin = self.place_view(self, self.display.availableGeometry(), self.root)
+        self._painted_bounds = self._body_bounds = self.rect()
+        self._body_region = self._logical_hit_image = None
+        self._input_extras = QRegion()
+        for button in self.buttons:
+            button.hide()
+        if self.background_layer:
+            self.background_layer.hide()
+        with self.begin_frame(self) as painter:
+            painter.translate(self.origin)
+            painter.setTransform(self.basis(), True)
+            self.rig.paint(painter)
+        if self.native_shape:
+            set_visible_shape(self, visible_region(self.frame, self.size()))
+        self.update()
+
     def redraw(self, refresh_hover_area=False):
         """根据姿态和当前屏幕摆放窗体，绘制角色与覆盖内容并同步命中区域。
 
@@ -956,7 +1039,7 @@ class Amiya(QWidget):
             painted = painted.united(self.badge_rect.adjusted(-1, -1, 1, 1))
         self._painted_bounds = painted.intersected(self.rect())
         dirty = previous_bounds.united(self._painted_bounds)
-        if self.gpu_display is not None:
+        if self.gpu_display is not None and self.gpu_display.available:
             pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y()) if mesh else None
             self.gpu_display.present(self.frame, self.buttons, mesh=mesh, pose=pose, badge=self.badge_rect)
         # Windows layered windows already pass through zero-alpha pixels.
@@ -967,7 +1050,7 @@ class Amiya(QWidget):
             else:
                 set_visible_shape(self, visible_region(self.frame, self.size(), self._painted_bounds) | media_region)
             self.update(dirty)
-        elif self.gpu_display is not None:
+        elif self.gpu_display is not None and self.gpu_display.available:
             self.gpu_display.update_input(dirty, corner, QCursor.pos(), immediate=refresh_hover_area)
         else:
             self.update(dirty)
@@ -1519,6 +1602,13 @@ class Amiya(QWidget):
         if (self.rig.name == LEMUEN or self.rig.wheelchair == enabled
                 or self.mode not in ("walk", "hover") or self.portal or self.control.jump):
             return False
+        if enabled:
+            try:
+                wheelchair_layers()
+            except (OSError, RuntimeError) as error:
+                log_render_error(self, "wheelchair", error)
+                QToolTip.showText(QCursor.pos(), f"无法坐上轮椅：{error}", self)
+                return False
         self.interactionStarted.emit()
         self.rig.set_wheelchair(enabled)
         self.rig.walk(self.mode == "walk")
@@ -1576,6 +1666,7 @@ class Amiya(QWidget):
             self.effects.clear(self)
             self.effects = OperatorEffects(name)
             previous, self.rig = self.rig, replacement
+            self._next_render_log = self._next_rig_rebuild = self._basic_until = 0.
             if previous.carrying:
                 self.rig.carrying = True
                 self.rig.carry_side = max(self.rig.profile.hand_sides, key=lambda i: self.rig.palm(i).x())
@@ -2471,6 +2562,7 @@ class Amiya(QWidget):
             image = bench_image()
         except (OSError, RuntimeError) as error:
             self.next_rest = time.monotonic()+random.uniform(120, 240)
+            log_render_error(self, "bench", error)
             qWarning(f"已跳过本次休息：{error}")
             if not automatic:
                 QToolTip.showText(QCursor.pos(), "板凳素材不可用，请检查安装目录中的 assets/rest_bench.png。", self)
@@ -3189,9 +3281,7 @@ class Amiya(QWidget):
             self.start_rise()
         if self.mode in ("rest", "rise"):
             self.advance_rest(dt, self.rest_area(), redraw=False)
-            if not self.timer.defer_draw(self.rig.draw, self.redraw):
-                self.rig.draw()
-                self.redraw()
+            self.timer.render(self.rig.draw, self.redraw)
             return
         cursor = QPointF(QCursor.pos())
         if self.mode == "held":
@@ -3256,7 +3346,7 @@ class Amiya(QWidget):
         self.hands = clamp(self.hands + (speed if greeting else -speed), 0., 1.)
         reach = self.hands*self.hands*(3. - 2.*self.hands)
         pose = self.release_pose(dt)
-        batch_draw = self.mode == "walk"
+        batch_draw = self.mode in ("walk", "hover")
         blink = blink_phase(self.land_time) if self.mode == "land" and self.face_override is None else None
         sitting = uses_wheelchair(self.rig)
         self.rig.step(dt, self.side, 0. if sitting else self.weight, self.angle*self.facing,
@@ -3317,10 +3407,9 @@ class Amiya(QWidget):
         if self.descent and not self.descent.airborne(self, dt):
             self.descent = None
         if batch_draw:
-            if self.mode == "walk" and self.timer.defer_draw(self.rig.draw, self.redraw):
-                return
-            self.rig.draw()
-        self.redraw()
+            self.render_motion()
+        else:
+            self.redraw()
 
 
 def run_desktop(app, role=None):
