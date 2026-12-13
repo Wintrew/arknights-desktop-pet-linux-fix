@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QPointF, QRect, QSettings
 from PySide6.QtWidgets import QApplication
 
 from deskpet.desktop.head_badge import ARROW_WIDTH
@@ -154,6 +154,61 @@ class HeadBadgeTest(unittest.TestCase):
                     PetFrameDisplay._present_badge(display, rect)
                 display.badge_item.submit.assert_called_once()
                 display.badge_item.setPosition.assert_called_with(current.topLeft())
+
+    def gpu_walker(self):
+        pet = self.home
+        # The default offscreen desktop can be narrower than one pet at high DPI.
+        area = QRect(0, 0, 1440, 900)
+        self.enterContext(patch.object(pet.display, "availableGeometry", return_value=area))
+        gpu = Mock(available=True, supports_mesh=True, draws_mesh=True)
+        self.enterContext(patch.object(pet, "gpu_display", gpu))
+        pet.root.setX(area.center().x())
+        pet.align_to_surface(area, pet.ground_offset())
+        pet.redraw()
+        return pet
+
+    def test_gpu_walk_tracks_root_and_badge_inside_a_stationary_window(self):
+        pet = self.gpu_walker()
+        start, window = QPointF(pet.root), pet.pos()
+        key = pet.frame.cacheKey()
+        area = pet.display.availableGeometry()
+        for distance in (3.25, -4.25, 10., 11.):
+            with self.subTest(distance=distance):
+                pet.root = start + QPointF(distance, 0)
+                pet.rig.draw_mesh()
+                pet.redraw(reuse_input=True)
+                ideal = pet.frame_corner(area, pet.width(), pet.height())
+                self.assertNotEqual(ideal, window)
+                self.assertEqual(pet.pos(), window if abs(distance) <= 10 else ideal)
+                self.assertEqual(pet.frame.cacheKey(), key)
+                submission = pet.gpu_display.present.call_args.kwargs
+                self.assertEqual(submission["pose"].map(QPointF()) + QPointF(pet.pos()), pet.root)
+                self.assertAlmostEqual(submission["badge"].center().x() + pet.x(), pet.root.x())
+
+    def test_gpu_walk_refreshes_the_hit_shape_at_the_new_position(self):
+        pet = self.gpu_walker()
+        window, body = pet.pos(), pet.body_region
+        self.assertFalse(body.isEmpty())
+        pet.root.setX(pet.root.x()+6.)
+        pet.redraw()
+        self.assertEqual(pet.pos(), window)
+        self.assertEqual(pet.body_region, body.translated(6, 0))
+        self.assertFalse(pet.input_contains(pet.arrow_rect.center()))
+
+    def test_gpu_walk_moves_the_window_when_a_short_step_would_clip_the_sprite(self):
+        pet = self.gpu_walker()
+        previous = pet.pos()
+        # Refresh the input mask six pixels off center, then reverse. A wide
+        # costume touching the left edge now needs room even on a short step.
+        pet.root.setX(pet.root.x()+6.)
+        pet.redraw()
+        self.assertEqual(pet.pos(), previous)
+        pet._painted_bounds.setLeft(0)
+        pet.root.setX(pet.root.x()-3.)
+        pet.rig.draw_mesh()
+        pet.redraw(reuse_input=True)
+        self.assertEqual(pet.x(), previous.x()+3)
+        self.assertEqual(pet.origin + QPointF(pet.pos()), pet.root)
 
     def test_stacked_badge_fits_near_top_and_on_ceiling(self):
         pet = self.friend

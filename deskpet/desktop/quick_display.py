@@ -31,6 +31,9 @@ def enable_gpu_display(app, gpu_key=""):
         else:
             qWarning("保存的桌宠 GPU 不可用，将使用默认适配器")
     os.environ["QSG_RENDER_LOOP"] = "basic"
+    # All pet windows share one animation clock. Delaying each window's update
+    # can coalesce the last pets' frames into the next tick on busy desktops.
+    os.environ.setdefault("QT_QPA_UPDATE_IDLE_TIME", "0")
     QQuickWindow.setDefaultAlphaBuffer(True)
     app.setProperty("gpuPetDisplay", True)
     app.setProperty("gpuPetMesh", True)
@@ -161,10 +164,12 @@ class PetFrameDisplay(QObject):
                 and not self._input_near(self._input_dirty.united(bounds), corner, pointer))
 
     def update_input(self, dirty, corner, pointer, *, immediate=False):
-        """Limit distant walking input repaints while keeping nearby input responsive."""
+        """Throttle only the invisible input surface of distant walkers and sitters."""
         self._input_dirty = self._input_dirty.united(dirty)
         now = perf_counter()
-        if self.draws_mesh and self.widget.mode == "walk" and not self.widget.menu_open and not immediate:
+        walking = self.draws_mesh and self.widget.mode == "walk"
+        seated = self.widget.mode == "rest" and self.widget.rest_progress == 1. and self.widget.bench is not None
+        if (walking or seated) and not self.widget.menu_open and not immediate:
             nearby = self._input_near(self._input_dirty, corner, pointer)
             if not nearby and now < self._input_deadline:
                 return

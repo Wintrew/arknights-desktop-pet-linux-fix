@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QPoint, QSettings
+from PySide6.QtCore import QPoint, QRect, QSettings
 from PySide6.QtNetwork import QTcpSocket
 from PySide6.QtWidgets import QApplication
 
@@ -66,6 +66,44 @@ class FrameRateTest(unittest.TestCase):
             clock.return_value = .017
             timer.timeout.emit()
             self.assertEqual(timer.interval(), 2)
+
+    def test_distant_seated_input_keeps_dirty_pixels_until_pointer_returns(self):
+        widget = Mock(mode="rest", rest_progress=1., bench=object(), menu_open=False)
+        display = SimpleNamespace(widget=widget, draws_mesh=False, _input_dirty=QRect(),
+                                  _input_deadline=0., _input_near=PetFrameDisplay._input_near)
+        corner = QPoint(150, 150)
+        far, near = QPoint(-500, -500), corner + QPoint(5, 5)
+        first, second = QRect(1, 1, 6, 6), QRect(9, 9, 3, 3)
+        with patch("deskpet.desktop.quick_display.perf_counter", return_value=1.) as clock:
+            PetFrameDisplay.update_input(display, first, corner, far)
+            PetFrameDisplay.update_input(display, second, corner, far)
+            widget.update.assert_called_once_with(first)
+            PetFrameDisplay.update_input(display, first, corner, near)
+            widget.update.assert_called_with(first.united(second))
+            self.assertTrue(display._input_dirty.isEmpty())
+            clock.return_value += .06
+            PetFrameDisplay.update_input(display, first, corner, far)
+            self.assertEqual(widget.update.call_count, 3)
+            widget.bench = None
+            PetFrameDisplay.update_input(display, second, corner, far)
+            self.assertEqual(widget.update.call_count, 4)
+            self.assertEqual(display._input_deadline, 0.)
+
+    def test_shared_layer_failures_count_until_success_without_blocking_other_frames(self):
+        actor, other = self.pet(), self.pet()
+        actor.start_rest()
+        clock = actor.timer._clock
+        with (patch("sys.excepthook") as report, patch("pet.QCursor.pos", return_value=QPoint(-500, -500)),
+              patch.object(actor.bench, "redraw", side_effect=RuntimeError("layer failed"))):
+            for _ in range(3):
+                before = other.frame.cacheKey()
+                clock._advance()
+                self.assertNotEqual(before, other.frame.cacheKey())
+                self.assertIsNone(clock.pending_layers)
+            report.assert_called_once()
+            self.assertEqual(actor.mode, "rise")
+        clock._advance()
+        self.assertEqual(actor.timer._failures, 0)
 
     def test_standalone_rate_survives_restart_and_invalid_settings(self):
         self.settings.setValue("frameRate", "bad")

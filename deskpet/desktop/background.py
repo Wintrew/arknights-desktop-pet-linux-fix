@@ -81,17 +81,22 @@ class BackgroundLayer(QWidget):
         if geometry.isEmpty():
             self.hide()
             return
-        painter = self.begin_layer(geometry, self.view.opacity_percent/100.)
-        painter.translate(-geometry.topLeft())
-        painter.setOpacity(weight)
-        painter.drawImage(rect, image)
-        painter.setOpacity(1.)
-        for pet in sitters:
-            painter.drawImage(pet.pos(), pet.frame)
-        painter.end()
+        with self.begin_layer(geometry, self.view.opacity_percent/100.) as painter:
+            painter.translate(-geometry.topLeft())
+            painter.setOpacity(weight)
+            painter.drawImage(rect, image)
+            painter.setOpacity(1.)
+            for pet in sitters:
+                painter.setClipRect(pet._painted_bounds.translated(pet.pos()))
+                painter.drawImage(pet.pos(), pet.frame)
         if not self.isVisible():
             self.show()
-        self.update()
+        # A busy Qt Quick loop can merge two successive QWidget updates.
+        # Flush the completed bench once, after all sitters have drawn.
+        if self.view.gpu_display and self.view.gpu_display.available:
+            self.repaint()
+        else:
+            self.update()
 
     def show_broom(self, broom, transform, clip, opacity):
         """Keep the walking broom behind all nearby foreground sprites."""

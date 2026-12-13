@@ -54,6 +54,7 @@ class FrameClock(QTimer):
         self.setSingleShot(True)
         self.timeout.connect(self._advance)
         self.pending_draws = None
+        self.pending_layers = None
 
     def start(self):
         """从当前时刻重新计时，丢弃暂停前的帧时间。"""
@@ -71,6 +72,22 @@ class FrameClock(QTimer):
         self._deadline += period
         # 在绘制前预约下一帧，把所有角色的绘制耗时计入帧间隔。
         super().start(math.ceil((self._deadline - now) * 1000))
+        # A recovering actor may already draw during frame.emit(). Wait for
+        # both serial and parallel submissions before composing shared layers.
+        previous_layers = self.pending_layers
+        layers = self.pending_layers = {}
+        try:
+            self._render_actors()
+        finally:
+            self.pending_layers = previous_layers
+        for compose, timer in layers.items():
+            timer.finish_frame(None, compose)
+        if sys.platform == "win32" and self._deadline <= perf_counter() and self.isActive():
+            # An overdue precise timer can run again before Windows input and paint events.
+            # Give those events a turn when animation work has already consumed the budget.
+            super().start(2)
+
+    def _render_actors(self):
         previous = self.pending_draws
         draws = self.pending_draws = []
         try:
@@ -87,10 +104,6 @@ class FrameClock(QTimer):
         elif draws:
             timer, draw, present = draws[0]
             timer.finish_frame(draw, present)
-        if sys.platform == "win32" and self._deadline <= perf_counter() and self.isActive():
-            # An overdue precise timer can run again before Windows input and paint events.
-            # Give those events a turn when animation work has already consumed the budget.
-            super().start(2)
 
 
 @lru_cache(maxsize=len(FRAME_RATES))
@@ -137,11 +150,20 @@ class FrameTimer(QObject):
         else:
             self.finish_frame(draw, present)
 
+    def compose(self, callback):
+        """合并同一批角色的共享图层，单独重绘或离场时立即刷新。"""
+        layers = self._clock.pending_layers if self._clock else None
+        if layers is None:
+            callback()
+        else:
+            layers.setdefault(callback, self)
+
     def finish_frame(self, draw, present, *, worker=False):
         """在主线程检查绘制结果，只提交完整帧。"""
         stage = "draw"
         try:
-            draw()
+            if draw is not None:
+                draw()
             stage = "present"
             present()
         except Exception as error:
@@ -155,7 +177,12 @@ class FrameTimer(QObject):
             if self._failures == 1:
                 sys.excepthook(*sys.exc_info())
         else:
-            self._failures = 0
+            if self._failures:
+                # A successful sprite is not a successful frame until the
+                # shared layer has also presented. Keep its retry counter.
+                layers = self._clock.pending_layers if self._clock else None
+                if not layers or self not in layers.values():
+                    self._failures = 0
 
     def start(self):
         if self._clock is None:

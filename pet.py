@@ -432,6 +432,7 @@ class Amiya(QWidget):
         self.apply_gravity_after_crossing = False
         self.wall_attempt = 0
         self.frame = QImage()
+        self._painted_origin = QPointF()
         self.rendered_frame_count = 0
         self._last_rendered_frame = None
         self.background_layer = None
@@ -1029,11 +1030,22 @@ class Amiya(QWidget):
                 self.setGeometry(geometry)
             corner = geometry.topLeft()
         else:
-            if width != self.width() or height != self.height():
+            resized = width != self.width() or height != self.height()
+            if resized:
                 self.resize(width, height)
             corner = self.frame_corner(area, width, height)
-            if self.pos() != corner:
-                self.move(corner)
+            previous = self.pos()
+            if previous != corner:
+                # Keep both native windows still for small steps. The pose and
+                # input image use the exact root relative to the actual window.
+                if (not resized and self.mode == "walk" and self.gpu_display and self.gpu_display.draws_mesh
+                        and not self.portal and self.descent is None and not self.bench
+                        and (corner-previous).manhattanLength() <= 10 and area.contains(self.geometry())
+                        and QRectF(self.rect()).contains(QRectF(self._painted_bounds).translated(
+                            self.root - QPointF(previous) - self._painted_origin))):
+                    corner = previous
+                else:
+                    self.move(corner)
         self.origin = self.root - QPointF(corner)
         ratio = self.devicePixelRatioF()
         # The shared seat uses each sitter's full-density frame, including labels.
@@ -1107,6 +1119,7 @@ class Amiya(QWidget):
         if badge_width:
             painted = painted.united(self.badge_rect.adjusted(-1, -1, 1, 1))
         self._painted_bounds = painted.intersected(self.rect())
+        self._painted_origin = self.origin
         dirty = previous_bounds.united(self._painted_bounds)
         if self.gpu_display is not None and self.gpu_display.available:
             pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y()) if mesh else None
@@ -1133,7 +1146,7 @@ class Amiya(QWidget):
         """Keep scenery out of the sprite used for pointer hits and overlay masking."""
         broom = self.rig.broom_sprite(view.devicePixelRatioF()) if self.descent is None else None
         if view is self and self.bench:
-            self.bench.redraw()
+            self.timer.compose(self.bench.redraw)
         elif broom:
             if view.background_layer is None:
                 view.background_layer = BackgroundLayer(view, pet_window_flags())

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QRectF, QSettings, Qt
-from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QRegion
+from PySide6.QtGui import QContextMenuEvent, QImage, QMouseEvent, QPainter, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
@@ -592,6 +592,61 @@ class LocalVisitsTest(unittest.TestCase):
         home.select_home_role(guest.rig.name)
         self.assertEqual(home.rig.name, guest.rig.name)
         self.assertFalse(bench.occupants)
+
+    def test_shared_bench_composes_current_frames_once_per_clock_tick(self):
+        """验证同一拍只合成一次，裁剪后的画面与逐人完整合成一致。"""
+        self.desk.set_local_visits(True)
+        guest = self.spawn_bench_guest()
+        home = self.home
+        area = home.rest_area()
+        home.start_rest()
+        bench = home.bench
+        home.advance_rest(.3, area)
+        guest.root.setX(bench.seat_x(-home.facing))
+        guest.start_rest(bench)
+        guest.advance_rest(.3, area)
+        layer = home.background_layer
+        home.timer.start()
+        guest.timer.start()
+        clock = home.timer._clock
+        self.assertIs(guest.timer._clock, clock)
+
+        def assert_composite(*sitters):
+            self.assertEqual(list(bench.occupants.values()), list(sitters))
+            expected = QImage(layer.source.size(), layer.source.format())
+            expected.setDevicePixelRatio(layer.source.devicePixelRatio())
+            expected.fill(Qt.transparent)
+            with QPainter(expected) as painter:
+                painter.setRenderHint(QPainter.SmoothPixmapTransform)
+                painter.translate(-layer.pos())
+                painter.drawImage(bench.rect, bench.image)
+                for sitter in sitters:
+                    painter.drawImage(sitter.pos(), sitter.frame)
+            self.assertEqual(layer.source, expected)
+
+        with patch.object(layer, "show_bench", wraps=layer.show_bench) as compose:
+            before = [actor.frame.cacheKey() for actor in (home, guest)]
+            clock._advance()
+            compose.assert_called_once()
+            for actor, previous in zip((home, guest), before):
+                self.assertNotEqual(actor.frame.cacheKey(), previous)
+            assert_composite(home, guest)
+
+            # A visitor retrying on the GUI thread must still share this tick.
+            compose.reset_mock()
+            with patch.object(guest.timer, "_serial_until", float("inf")):
+                clock._advance()
+            compose.assert_called_once()
+            assert_composite(home, guest)
+
+            self.desk.end_local_visit(guest, immediate=True)
+            assert_composite(home)
+            compose.reset_mock()
+            previous = home.frame.cacheKey()
+            clock._advance()
+            compose.assert_called_once()
+            self.assertNotEqual(home.frame.cacheKey(), previous)
+            assert_composite(home)
 
     def test_shared_bench_stays_in_one_layer_and_passes_to_remaining_sitter(self):
         """验证共坐角色层级相邻，首位角色离开后由另一位绘制板凳。"""

@@ -97,6 +97,18 @@ def check(actor, backdrop):
     actor.set_character_opacity(100)
     wait_for(lambda: desktop_pixels(sample_points) == expected, "The sprite did not return to full opacity")
 
+    # Exercise a step within the same window and a step that moves both
+    # windows. A fixed pose must reach the new desktop and input coordinates.
+    start = QPointF(actor.root)
+    for step in (8, 12, 0):
+        actor.root = start + QPointF(step, 0)
+        actor.redraw(refresh_hover_area=True)
+        point = origin + physical(body + QPoint(step, 0))
+        wait_for(lambda: desktop.rect(canvas) == desktop.rect(pet)
+                 and desktop.hit(pet, point.x(), point.y())
+                 and desktop_pixels((point,))[0] == foreground,
+                 f"GPU walking pose or hit area did not follow the root at offset {step}")
+
     actor.mode = "hover"
     actor.hover_time = 1.2
     actor.redraw()
