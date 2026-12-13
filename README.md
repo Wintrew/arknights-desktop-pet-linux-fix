@@ -8,7 +8,7 @@ QQ群：978533157
 
 「设置 → 帮助与支持」可以复制 QQ 群号、打开 GitHub 仓库和查看发布版本。桌宠默认自动查询 GitHub 正式版，发现新版时提醒，点击提醒可打开发布页。
 
-**2.6.1 正式版**提供 47 位角色和 59 套额外服装。可按职业筛选、预览和更换服装，体验轮椅推行、键盘操控和四向重力。各平台的安装包预装阿米娅和新约能天使，其他干员可在「设置 → 常规 → 切换干员」内下载，下载后可离线使用。[下载最新版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) · [中文手册 PDF](output/pdf/桌宠使用说明.pdf)
+**2.7.0 正式版**提供 47 位角色和 59 套额外服装。现在可以为每位干员指定默认皮肤，右键桌宠快速换装，也可以把来访干员的造型用作自己的主控。各平台的安装包预装阿米娅和新约能天使，其他干员可在「设置 → 常规 → 切换干员」内下载，下载后可离线使用。[下载最新版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) · [中文手册 PDF](output/pdf/桌宠使用说明.pdf)
 
 | 干员在桌面散步 | 串门后一起跳舞 | 帮忙送文件 |
 | :---: | :---: | :---: |
@@ -28,7 +28,7 @@ QQ群：978533157
 在下载目录执行以下命令，将示例版本号换成你下载的版本。解压后也可以在文件管理器里打开 `ArknightsDesktopPet` 目录，双击同名程序。程序自带 Python、Qt 和角色资源，移动时请保留整个目录。
 
 ```sh
-tar -xzf "Arknights-Desktop-Pet-2.6.1-Linux-$(uname -m).tar.gz"
+tar -xzf "Arknights-Desktop-Pet-2.7.0-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet
 ```
 
