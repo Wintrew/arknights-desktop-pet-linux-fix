@@ -71,6 +71,47 @@ class WindowEdgesTest(unittest.TestCase):
             _win_order(pet, 0)
             self.assertEqual(user.SetWindowPos.call_args.args[1], -1)
 
+    def test_win32_perch_orders_visible_canvas_even_if_input_is_already_in_place(self):
+        """输入窗已贴住宿主时，也要将置顶的 GPU 窗口移到遮挡窗后面。"""
+        api = Mock()
+        host, owner, canvas, cover = range(2**32+1, 2**32+5)
+        widget = Mock()
+        widget.winId.return_value = owner
+        widget.gpu_display.window.winId.return_value = canvas
+        api.user32.GetWindowLongW.side_effect = lambda h, unused: 8 if h == canvas else 0
+        api.user32.GetWindow.side_effect = lambda h, unused: {host: owner, owner: cover}[h]
+        layer = HostLayer()
+        with (patch("deskpet.desktop.window_edges.QGuiApplication.platformName", return_value="windows"),
+              patch.object(ct, "windll", api, create=True)):
+            layer.sync(widget, host)
+            layer.sync(widget, 0)
+        moves = [call.args for call in api.user32.SetWindowPos.call_args_list]
+        self.assertEqual([args[:2] for args in moves],
+                         [(canvas, -2), (canvas, cover), (owner, -1), (canvas, -1)])
+        self.assertTrue(all(args[-1] & 0x10 for args in moves))  # SWP_NOACTIVATE
+
+    def test_win32_perch_skips_hidden_and_inactive_canvases_and_uses_recreated_handle(self):
+        layer = HostLayer()
+        widget = Mock()
+        widget.winId.return_value = 12
+        display = widget.gpu_display
+        with (patch("deskpet.desktop.window_edges.QGuiApplication.platformName", return_value="windows"),
+              patch("deskpet.desktop.window_edges._win_order") as order):
+            display.window.isVisible.return_value = False
+            layer.sync(widget, 11)
+            display.window.isVisible.return_value = True
+            display.available = False
+            layer.sync(widget, 11)
+            display.window.winId.assert_not_called()
+            display.available = True
+            display.window.winId.side_effect = (13, 14)
+            layer.sync(widget, 11)
+            layer.sync(widget, 11)
+            widget.gpu_display = None
+            layer.sync(widget, 0)
+        self.assertEqual([call.args for call in order.call_args_list],
+                         [(12, 11), (12, 11), (12, 11), (13, 12), (12, 11), (14, 12), (12, 0)])
+
     def test_x11_uses_an_unmanaged_sibling_only_while_attached(self):
         """验证 X11 桌宠只在附着宿主时临时切换到同层的非托管窗口。"""
         for already_bypass in (False, True):

@@ -243,6 +243,11 @@ class PetFrameDisplay(QObject):
         self._present_image(geometry, buttons, mesh)
         if not window.isVisible():
             window.show()
+            # A restored perch has a new native canvas. Match the host before
+            # its first frame instead of waiting for the next geometry poll.
+            layer = getattr(self.widget, "host_layer", None)
+            if layer and layer.host:
+                layer.sync(self.widget, layer.host)
 
     def _present_badge(self, bounds):
         if bounds is None or bounds.isEmpty():

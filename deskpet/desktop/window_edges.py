@@ -391,7 +391,14 @@ class HostLayer:
             if not self.host:
                 self.original_level = previous
         elif platform == "windows":
-            _win_order(int(widget.winId()), host)
+            owner = int(widget.winId())
+            _win_order(owner, host)
+            # Windows can leave the owned Qt Quick surface topmost after
+            # demoting the transparent input widget. Keep both above the host
+            # and below any window covering it, in display/input order.
+            display = getattr(widget, "gpu_display", None)
+            if display and display.available and display.window.isVisible():
+                _win_order(int(display.window.winId()), owner if host else 0)
         elif platform == "xcb":
             # Managed utility windows can float above ordinary windows even
             # when the WM acknowledges _NET_RESTACK_WINDOW. Exact sibling

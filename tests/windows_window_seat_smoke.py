@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from PySide6.QtCore import QRect, QSettings
+from PySide6.QtCore import QPoint, QRect, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -29,6 +29,8 @@ class Desktop:
         self.user.GetAncestor.restype = wt.HWND
         self.user.GetWindow.argtypes = [wt.HWND, wt.UINT]
         self.user.GetWindow.restype = wt.HWND
+        self.user.GetWindowLongW.argtypes = [wt.HWND, ct.c_int]
+        self.user.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT]
         self.user.GetCursorPos.argtypes = [ct.POINTER(wt.POINT)]
         self.user.SetCursorPos.argtypes = [ct.c_int, ct.c_int]
         self.user.mouse_event.argtypes = [wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD, ct.c_size_t]
@@ -62,6 +64,25 @@ class Desktop:
 
     def hit(self, hwnd, x, y):
         return self.user.GetAncestor(self.user.WindowFromPoint(wt.POINT(x, y)), 2) == hwnd
+
+    def topmost(self, hwnd):
+        return bool(self.user.GetWindowLongW(hwnd, -20) & 8)  # WS_EX_TOPMOST
+
+    def bring_forward(self, hwnd):
+        # HWND_TOP within the normal band. Do not take keyboard focus.
+        assert self.user.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0213), ct.WinError(ct.get_last_error())
+
+    def stack(self, handles):
+        order = []
+
+        @self.callback
+        def visit(hwnd, _):
+            if hwnd in handles and self.user.IsWindowVisible(hwnd):
+                order.append(hwnd)
+            return True
+
+        self.user.EnumWindows(visit, 0)
+        return order
 
     def move(self, x, y):
         assert self.user.SetCursorPos(x, y), ct.WinError(ct.get_last_error())
@@ -120,6 +141,72 @@ def silhouette_bounds(desktop, pet, stride):
     return bounds
 
 
+def check_occlusion(desktop, host, pet, canvas, body, stride):
+    """Keep both test windows overlapping while reversing their native stacking order."""
+    from benchmark_qt_quick import desktop_pixels
+
+    hwnd = int(host.winId())
+    # Probe the head above the host frame. When the host moves to the front,
+    # the same patch of the cover should still be behind the pet.
+    above = QRect(body)
+    above.setBottom(min(body.bottom(), desktop.rect(hwnd).top() - 3*stride))
+    candidates = [QPoint(x, y) for y in range(above.top(), above.bottom()+1, stride)
+                  for x in range(above.left(), above.right()+1, stride)]
+    r = max(1, stride//2)
+    for center in sorted(candidates, key=lambda p: (p-above.center()).manhattanLength()):
+        samples = [center + QPoint(x, y) for x, y in ((0, 0), (-r, 0), (r, 0), (0, -r), (0, r))]
+        if all(desktop.hit(pet, p.x(), p.y()) for p in samples):
+            break
+    else:
+        raise AssertionError(f"No solid seated body above the host in {body.getRect()}")
+
+    cover = QWidget(None, Qt.Window | Qt.FramelessWindowHint)
+    cover.setAttribute(Qt.WA_ShowWithoutActivating)
+    cover.setWindowTitle("Desktop pet window cover test")
+    cover.setStyleSheet("background: #1d6e2b")
+    # Qt geometry is logical. Sample the actual Win32 surface in physical pixels.
+    rect = host.geometry().adjusted(-32, 0, 32, 0)
+    rect.setTop(host.screen().availableGeometry().top())
+    rect.setBottom(host.geometry().top()+24)
+    cover.setGeometry(rect)
+    cover.show()
+    try:
+        blocker = int(cover.winId())
+        reference = QPoint(desktop.rect(blocker).left()+2*stride, center.y())
+        layers = [canvas, pet] if canvas else [pet]
+        assert not desktop.topmost(hwnd) and not desktop.topmost(blocker)
+
+        for stage, front in (("cover", blocker), ("restore", hwnd), ("cover again", blocker)):
+            desktop.bring_forward(front)
+            covered = front == blocker
+            expected = [blocker, *layers, hwnd] if covered else [*layers, hwnd, blocker]
+            since = None
+            deadline = time.monotonic() + 5.
+            while time.monotonic() < deadline:
+                QTest.qWait(50)
+                order = desktop.stack(expected)
+                floating = [w for w in layers if desktop.topmost(w)]
+                hits = [desktop.hit(blocker if covered else pet, p.x(), p.y()) for p in samples]
+                reference_hit = desktop.hit(blocker, reference.x(), reference.y())
+                background, *colors = desktop_pixels([reference, *samples])
+                # The GPU surface lets mouse input through. Check actual composited
+                # pixels independently of the input window and tolerate idle motion.
+                if covered:
+                    visible = all(hits) and all(c == background for c in colors)
+                else:
+                    visible = sum(hit and c != background for hit, c in zip(hits, colors)) >= 3
+                valid = order == expected and not floating and reference_hit and visible
+                since = (since or time.monotonic()) if valid else None
+                if since and time.monotonic()-since >= .35:  # Several perch refreshes.
+                    break
+            else:
+                raise AssertionError(f"Seat {stage}: expected {expected}, got {order}, "
+                                     f"topmost={floating}, hits={hits}, reference_hit={reference_hit}, "
+                                     f"background={background:#x}, pixels={colors}")
+    finally:
+        cover.close()
+
+
 def check(pid, *, role=None, gpu=False):
     app = QApplication([])
     assert app.platformName() == "windows", "The window seat check needs a Windows desktop"
@@ -132,23 +219,24 @@ def check(pid, *, role=None, gpu=False):
     assert desktop.user.GetCursorPos(ct.byref(cursor))
     role = role or QSettings("ArknightsDesktopPet", "ArknightsDesktopPet").value("role") or "阿米娅"
     host = QWidget()
+    host.setAttribute(Qt.WA_ShowWithoutActivating)
     host.setWindowTitle("Desktop pet window seat test")
     host.setGeometry(area.left() + area.width()//6, area.top() + area.height()//2,
                      area.width()*2//3, area.height()//4)
     host.show()
-    host.raise_()
-    host.activateWindow()
     try:
         hwnd = int(host.winId())
+        desktop.bring_forward(hwnd)
         pet = wait_for(lambda: next((w for w, title in desktop.windows(pid).items()
                                      if title == role), None),
                        f"Could not find the visible {role} window in process {pid}", timeout=12)
-        if gpu:
-            def gpu_follows_pet():
-                return any(title.startswith(f"{role} · ") and title != f"{role} · Qt Quick"
-                           and desktop.user.GetWindow(w, 4) == pet and desktop.rect(w) == desktop.rect(pet)
-                           for w, title in desktop.windows(pid).items())
 
+        def gpu_follows_pet():
+            return next((w for w, title in desktop.windows(pid).items()
+                         if title.startswith(f"{role} · ") and title != f"{role} · Qt Quick"
+                         and desktop.user.GetWindow(w, 4) == pet and desktop.rect(w) == desktop.rect(pet)), None)
+
+        if gpu:
             wait_for(gpu_follows_pet, "The GPU viewport did not align with the pet before dragging")
         QTest.qWait(250)
         edge = desktop.rect(hwnd, frame=True)
@@ -182,11 +270,12 @@ def check(pid, *, role=None, gpu=False):
         QTest.qWait(850)
         seat = desktop.rect(pet)
         assert seat.top() < floor - lift, "The pet fell back to the desktop after release"
-        if gpu:
-            wait_for(gpu_follows_pet, "The GPU viewport did not follow the pet into the seat")
+        canvas = (wait_for(gpu_follows_pet, "The GPU viewport did not follow the pet into the seat")
+                  if gpu else gpu_follows_pet())
         stride = round(8 * scale)
         seated_body = silhouette_bounds(desktop, pet, stride)
         assert not seated_body.isEmpty(), "The pet did not have a visible seated shape"
+        check_occlusion(desktop, host, pet, canvas, seated_body, stride)
 
         host.move(host.pos().x() + 44, host.pos().y() + 60)
         QTest.qWait(50)
@@ -207,12 +296,13 @@ def check(pid, *, role=None, gpu=False):
         host.showMinimized()
         wait_for(lambda: pet in desktop.windows(pid) and abs(desktop.rect(pet).top() - floor) <= tolerance,
                  "The pet did not return to the desktop when the host was minimized")
+        wait_for(lambda: desktop.topmost(pet), "The pet did not regain its floating layer after landing")
         x = desktop.rect(pet).x()
         wait_for(lambda: abs(desktop.rect(pet).x() - x) > tolerance,
                  "The pet did not resume walking after landing")
         if gpu:
             wait_for(gpu_follows_pet, "The GPU viewport did not follow the pet back onto the desktop")
-        print("Drag, edge highlight, seating, host movement, and return to walking passed.")
+        print("Drag, edge highlight, seating, cover/restore/cover, host movement, and return to walking passed.")
     finally:
         desktop.button(False)
         desktop.move(cursor.x, cursor.y)
