@@ -1,9 +1,12 @@
 import os
+from pathlib import Path
+import tempfile
 import time
 import unittest
+from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from deskpet.animation.operator_effects import ANGEL, TALULAH
@@ -18,7 +21,10 @@ class OperatorInteractionTest(unittest.TestCase):
 
     def pet(self, role):
         """创建并暂停指定角色，供测试直接操作其特效状态。"""
-        pet = Amiya(role, size=100)
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        settings = QSettings(str(Path(directory) / "effects.ini"), QSettings.IniFormat)
+        with patch("pet.QSettings", return_value=settings):
+            pet = Amiya(role, size=100)
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)

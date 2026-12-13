@@ -34,8 +34,19 @@ class RolePackTest(unittest.TestCase):
         self.assertIn("dafeiyu/dress.png", whale)
         self.assertIn("hang/dafeiyu.png", whale)
         self.assertIn("effects/oxi_fire.png", packs.role_files("塔露拉（友方）"))
-        self.assertTrue(packs.download_url(self.role).endswith("/role-packs/v1/build_char_249_mlyss.zip"))
+        self.assertTrue(packs.download_url(self.role).endswith("/role-packs/v2/build_char_249_mlyss.zip"))
         self.assertFalse(any(shared in whale for shared in packs.SHARED_FILES))
+
+    def test_wardrobe_install_preserves_the_legacy_cache(self):
+        legacy = self.data / ".installed-v1" / packs.pack_id(self.role)
+        with ZipFile(self.archive) as archive:
+            archive.extractall(legacy)
+        self.assertEqual(packs.role_asset_root(self.role), legacy)
+        current = packs.install_role_pack(self.role, self.archive)
+        self.assertEqual(current, self.data / ".installed-v2" / packs.pack_id(self.role))
+        self.assertEqual(packs.role_asset_root(self.role), current)
+        for name in self.required:
+            self.assertEqual((legacy / name).read_bytes(), (self.source / name).read_bytes())
 
     def test_copy_zip_and_prepare_works_without_network(self):
         self.data.mkdir()

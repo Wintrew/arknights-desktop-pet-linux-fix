@@ -101,6 +101,16 @@ class LoginItemTest(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(list(path.parent.iterdir()), [path])
 
+    def test_menu_launcher_uses_the_portable_installation_icon(self):
+        self.patch(patch.object(sys, "platform", "linux"))
+        self.patch(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "应用数据")}))
+        icon = self.exe.parent / "_internal/packaging/Amiya.png"
+        launcher = autostart.install_menu_launcher(icon)
+        self.assertEqual(launcher, self.root / "应用数据/applications" / (autostart.APP_ID + ".desktop"))
+        escaped_icon = str(icon).replace("\\", "\\\\")
+        self.assertIn(f"Icon={escaped_icon}", launcher.read_text(encoding="utf-8").splitlines())
+        self.assertFalse(autostart.is_enabled())
+
     def test_windows_run_entry_only_changes_named_value(self):
         """验证 Windows 修改启动项时只影响桌宠对应的注册表值。"""
         self.patch(patch.object(sys, "platform", "win32"))

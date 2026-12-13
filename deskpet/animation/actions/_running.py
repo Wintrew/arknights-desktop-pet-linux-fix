@@ -27,31 +27,28 @@ def foot_sample(phase, stride, height):
     return x, lift, pitch
 
 
-def pose_running(pet, phase, stride, center, ground, weight):
+def pose_running(pet, phase, stride, center, ground, weight, *, scale=1.):
     """Apply body compression and two independent sole trajectories to the sampled rig."""
     height = pet.rig.standing_height
-    step = phase % .5
-    stance = step/STANCE
-    compression = .035+.019*math.sin(math.pi*min(1., stance))
-    flight = math.sin(math.pi*ease((step-STANCE)/(.5-STANCE)))
-    pet.root.setY(pet.root.y()+height*(compression-.068*flight)*weight)
+    # Compress through midstance and rise smoothly into the next step.
+    compression = .042+.027*math.cos(2.*math.tau*(phase-.5*STANCE))
+    pet.root.setY(pet.root.y()+height*compression*weight*scale)
     pet.angle = pet.facing*.12*weight
     inverse, _ = pet.basis().inverted()
-    up = inverse.map(QPointF(0., -1.))
+    # The IK solver takes a unit up vector and lengths in the unscaled rig.
+    up = inverse.map(QPointF(0., -scale))
     targets = []
     correction = 0.
     for side in (0, 1):
         x, lift, pitch = foot_sample(phase+.5*side, stride, height)
-        target = QPointF(pet.root.x()+pet.facing*(center+x), ground-lift)
+        target = QPointF(pet.root.x()+pet.facing*(center+x)*scale, ground-lift*scale)
         pitch -= math.degrees(pet.angle)*pet.facing
         local = inverse.map(target-pet.root)
-        # Only the supporting foot can pull the pelvis down. Ease that
-        # correction out as the sole rises through the first few pixels.
-        contact = 1.-ease(lift/(.04*height))
-        if contact > 0.:
-            correction = max(correction, contact*pet.rig.sole_support_drop(side, local, pitch, up))
+        # As either sole rises, its target naturally falls within reach.
+        # Keep the reach correction continuous through takeoff and landing.
+        correction = max(correction, pet.rig.sole_support_drop(side, local, pitch, up))
         targets.append((local, pitch))
     correction = min(.072*height, correction)*weight
-    pet.root.setY(pet.root.y()+correction)
+    pet.root.setY(pet.root.y()+correction*scale)
     for side, (local, pitch) in enumerate(targets):
         pet.rig.aim_sole(side, local+up*correction, pitch, weight)

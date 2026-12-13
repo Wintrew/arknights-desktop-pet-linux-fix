@@ -1,4 +1,5 @@
 """Build the portable Linux archive or verify the installed archive on an X11 desktop."""
+import configparser
 import ctypes
 import os
 from pathlib import Path
@@ -91,6 +92,15 @@ def verify(archive, machine):
         run_from = where / "工作 目录"
         run_from.mkdir()
         subprocess.run([program, "--check-assets"], cwd=run_from, env=env, check=True, timeout=180)
+        launcher = Path(subprocess.check_output([program, "--install-launcher"], cwd=run_from, env=env,
+                                                text=True, timeout=30).strip())
+        settings = configparser.ConfigParser(interpolation=None)
+        settings.read(launcher, encoding="utf-8")
+        if (launcher.parent != Path(env["XDG_DATA_HOME"]) / "applications"
+                or Path(settings["Desktop Entry"]["Icon"]) != bundle / "packaging/Amiya.png"
+                or not Path(settings["Desktop Entry"]["Icon"]).is_file()):
+            raise RuntimeError("The Linux menu launcher could not reference the bundled app icon")
+        print("Linux menu launcher references the bundled application icon.", flush=True)
         tray = subprocess.Popen(["trayer", "--edge", "top", "--align", "right"], cwd=run_from, env=env)
         try:
             wait_for_tray(tray)

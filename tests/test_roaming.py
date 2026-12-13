@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication
 from deskpet.network.lan import Roaming
 from deskpet.animation.music import Rhythm
 from deskpet.animation.rig import CHEST
+from deskpet.desktop.screen_edges import LEFT, UP, DOWN, along, edge_distance
 from pet import Amiya, display_neighbor
 from deskpet.network.roaming_ui import RoamingDesktop
 
@@ -32,6 +33,8 @@ class RoamingTest(unittest.TestCase):
         """在环回地址建立三个拥有独立身份的测试桌面。"""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        visitor_settings = QSettings(str(Path(tmp.name) / "visitors.ini"), QSettings.IniFormat)
+        self.enterContext(patch("pet.QSettings", return_value=visitor_settings))
         self.desks = []
         for i in range(3):
             settings = QSettings(str(Path(tmp.name) / f"{i}.ini"), QSettings.IniFormat)
@@ -220,6 +223,33 @@ class RoamingTest(unittest.TestCase):
         self.assertEqual(home.mode, "walk")
         self.assertTrue(home.display.availableGeometry().intersects(home.frameGeometry()))
 
+    def test_visit_preserves_the_selected_outfit(self):
+        """局域网访客保持主人选定的服装，不改动本机角色。"""
+        self.discover_mesh()
+        outfit = "build_char_002_amiya_winter#1"
+        self.host.visit_blocks.set_blocked("阿米娅", True)
+        self.owner.home.switch_role("阿米娅", outfit)
+        visitor = self.visit()
+        self.assertEqual(visitor.rig.outfit, outfit)
+        self.assertEqual(self.host.home.rig.outfit, "")
+
+    def test_friend_replaces_same_local_visitor_even_during_walkout(self):
+        self.discover_mesh()
+        self.host.home.switch_role("万顷")
+        self.host.set_local_visits(True)
+        with patch("deskpet.network.roaming_ui.installed_roles", return_value=("阿米娅",)):
+            self.host.local_visit_tick()
+        local, = self.host.local_guests
+        self.finish_walk(local)
+        self.host.end_local_visit(local)
+        local.timer.stop()
+        outfit = "build_char_002_amiya_winter#1"
+        self.owner.home.switch_role("阿米娅", outfit)
+        visitor = self.visit()
+        self.assertFalse(self.host.local_guests)
+        self.assertEqual(visitor.rig.outfit, outfit)
+        self.assertTrue(visitor.isVisible())
+
     def test_wall_rename_hop_and_tray_recall(self):
         """验证碰墙串门后可以同步改名、继续串访及从托盘召回。"""
         self.discover_mesh()
@@ -235,7 +265,8 @@ class RoamingTest(unittest.TestCase):
         self.finish_walk(self.owner.home)
         self.assertTrue(self.owner.home.isHidden())
         self.assertTrue(self.host.home.isVisible() and visitor.isVisible())
-        self.assertEqual((visitor.rig.name, visitor.size_percent, visitor.owner), ("缪尔赛思", 80, "博士"))
+        self.assertEqual((visitor.rig.name, visitor.size_percent, visitor.owner),
+                         ("缪尔赛思", self.host.home.size_percent, "博士"))
         self.assertFalse(visitor.name_rect.isEmpty())
         settings = self.owner.home.show_settings(network=True)
         settings.name.setText(" 小兔 ")
@@ -277,6 +308,35 @@ class RoamingTest(unittest.TestCase):
         self.finish_walk(visitor)
         self.assertTrue(home.isHidden() and visitor.isVisible())
         self.assertEqual(visitor.mode, "walk")
+
+    def test_vertical_wall_triggers_visit_and_preserves_return_direction(self):
+        self.discover_mesh()
+        home = self.owner.home
+        home.set_orbit_enabled(True)
+        self.host.home.set_orbit_enabled(True)
+        home.surface, home.facing = LEFT, -1
+        area = home.display.availableGeometry()
+        home.align_to_surface(area, home.ground_offset())
+        home.root += along(UP, edge_distance(area, home.root, UP)-59)
+        with self.choose(self.host), patch("deskpet.network.lan.random.random", return_value=.1):
+            home.walk_across_displays(area, 1)
+            self.until(lambda: self.host.guests)
+        guest = next(iter(self.host.guests.values()))
+        home.timer.stop()
+        guest.timer.stop()
+        self.assertEqual((home.mode, home.travel_direction), ("exit", UP))
+        self.assertEqual((guest.mode, guest.travel_direction, guest.surface), ("enter", UP, LEFT))
+        self.assertAlmostEqual(edge_distance(area, home.root, UP),
+                               -edge_distance(guest.display.availableGeometry(), guest.root, DOWN), delta=8.)
+        self.finish_walk(home)
+        self.finish_walk(guest)
+        self.assertTrue(home.isHidden())
+        with self.choose(self.owner), patch("deskpet.network.lan.random.random", return_value=.1):
+            area = guest.display.availableGeometry()
+            guest.root += along(UP, edge_distance(area, guest.root, UP)-59)
+            guest.walk_across_displays(area, 1)
+            self.until(lambda: self.owner.net.active is None)
+        self.assertEqual((home.mode, home.travel_direction, home.surface), ("enter", UP, LEFT))
 
     def test_departing_visitor_can_hover_at_edge_and_release_capacity(self):
         """已断开连接的步行访客可在边缘悬停，离场后收回预留的访客名额。"""

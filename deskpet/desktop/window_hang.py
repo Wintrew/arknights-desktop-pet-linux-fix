@@ -32,10 +32,10 @@ def _sheet(path):
 
 
 class WindowHang:
-    def __init__(self, name):
+    def __init__(self, name, *, outfit=""):
         """载入角色对应的悬挂图集布局，并初始化缩放缓存。"""
-        self.asset = ROSTER[name].asset
-        self.path = asset_path(name, f"hang/{self.asset}.png")
+        self.asset = outfit or ROSTER[name].asset
+        self.path = asset_path(name, f"hang/{self.asset}.png", outfit=outfit)
         self.layout = _layout().get(self.asset)
         self.standing = self.layout["standing"] if self.layout else 0
         self.last_key = None

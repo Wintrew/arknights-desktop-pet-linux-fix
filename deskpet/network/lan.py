@@ -7,7 +7,9 @@ import time
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QAbstractSocket, QHostAddress, QNetworkInterface, QTcpServer, QTcpSocket, QUdpSocket
 
+from deskpet.desktop.screen_edges import WALK_DIRECTION
 from deskpet.network.file_identity import FileIdentity
+from deskpet.animation.outfits import valid_outfit
 from deskpet.animation.roster import ROSTER
 
 
@@ -131,6 +133,7 @@ class Roaming(QObject):
         self.name = name
         self.identity_directory = identity_directory
         self.role = "阿米娅"
+        self.outfit = ""
         self.file_port = 0
         self.accept_delivery = lambda peer, batch: False
         self.identity = ""
@@ -399,7 +402,10 @@ class Roaming(QObject):
 
         def request():
             """在连接就绪后发送带本机身份、目标和角色姿态的串门请求。"""
-            link.send("visit", app=PROTOCOL, src=self.identity, dst=target, name=self.name, **offer)
+            wire_offer = offer | self.direction_fields(offer["direction"])
+            if self.outfit and valid_outfit(offer["role"], self.outfit):
+                wire_offer["outfit"] = self.outfit
+            link.send("visit", app=PROTOCOL, src=self.identity, dst=target, name=self.name, **wire_offer)
 
         if connected:
             request()
@@ -411,7 +417,7 @@ class Roaming(QObject):
     def guest_wall(self, link, direction, **pose):
         """将到访桌宠碰墙时的移动方向与姿态报告给其主人。"""
         if link in self.incoming and link.live:
-            link.send("wall", direction=direction, **pose)
+            link.send("wall", **self.direction_fields(direction), **pose)
 
     def receive(self, link, msg):
         """验证串门协议消息，推进邀请、交接、离开或文件投递事件。"""
@@ -485,7 +491,7 @@ class Roaming(QObject):
                 return
             pose = self.pose(msg)
             link.smooth_guest = "phase" in pose
-            self.travel(msg["direction"], link.offer["role"], link.offer["size"], **pose)
+            self.travel(self.visit_direction(msg), link.offer["role"], link.offer["size"], **pose)
             if self.pending and link.smooth_guest:
                 link.send("transferring")
         elif link in self.incoming and link.live and kind in ("transferring", "stay"):
@@ -501,7 +507,10 @@ class Roaming(QObject):
                 link.close()
                 return
             link.peer = src
-            link.offer = {k: msg[k] for k in ("role", "size", "direction")}
+            link.offer = {k: msg[k] for k in ("role", "size")}
+            if msg.get("outfit") and valid_outfit(msg["role"], msg["outfit"]):
+                link.offer["outfit"] = msg["outfit"]
+            link.offer["direction"] = msg["direction"] if "delivery" in msg else self.visit_direction(msg)
             if node_id(msg.get("delivery")):
                 link.offer["delivery"] = msg["delivery"]
             link.offer.update(self.pose(msg))
@@ -527,12 +536,26 @@ class Roaming(QObject):
             value = msg.get(key)
             if type(value) in (float, int) and 0 <= value <= maximum:
                 result[key] = value
+        surface = msg.get("surface")
+        if type(surface) is int and surface in WALK_DIRECTION:
+            result["surface"] = surface
         return result
 
     @staticmethod
     def direction(msg):
         """检查消息是否提供了有效的向左或向右方向。"""
         return type(msg.get("direction")) is int and msg["direction"] in (-1, 1)
+
+    @staticmethod
+    def visit_direction(msg):
+        return msg["direction"] * (2 if msg.get("vertical") is True else 1)
+
+    @staticmethod
+    def direction_fields(direction):
+        """Keep a horizontal fallback for peers that predate vertical visits."""
+        if abs(direction) == 1:
+            return {"direction": direction}
+        return {"direction": direction // 2, "vertical": True}
 
     def recall(self, direction=0):
         """按指定返回方向结束尚未出发或已经建立的本机出访。"""

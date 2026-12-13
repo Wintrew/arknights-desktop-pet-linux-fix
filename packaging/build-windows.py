@@ -1,5 +1,7 @@
 """Build and smoke-test a portable x64 Windows desktop pet."""
 from pathlib import Path
+import ctypes
+from ctypes import wintypes
 import os
 import shutil
 import struct
@@ -10,6 +12,28 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "packaging/VERSION").read_text(encoding="ascii").strip()
+
+
+def verify_explorer_icon(exe):
+    """让 Windows Shell 从解包后的 EXE 提取大小两种应用图标。"""
+    extract = ctypes.WinDLL("shell32").ExtractIconExW
+    extract.argtypes = (wintypes.LPCWSTR, ctypes.c_int, ctypes.POINTER(wintypes.HICON),
+                        ctypes.POINTER(wintypes.HICON), wintypes.UINT)
+    extract.restype = wintypes.UINT
+    destroy = ctypes.WinDLL("user32").DestroyIcon
+    destroy.argtypes = (wintypes.HICON,)
+    destroy.restype = wintypes.BOOL
+    large = wintypes.HICON()
+    small = wintypes.HICON()
+    try:
+        extract(str(exe), 0, ctypes.byref(large), ctypes.byref(small), 1)
+        if not (large.value and small.value):
+            raise RuntimeError(f"Windows Shell could not load the application icon: {exe}")
+    finally:
+        for icon in (large, small):
+            if icon.value:
+                destroy(icon)
+    print("Windows Shell extracted the small and large application icons.", flush=True)
 
 
 def main():
@@ -34,6 +58,7 @@ def main():
             with zipfile.ZipFile(archive) as package:
                 package.extractall(unpack)
             exe = Path(unpack) / folder / (folder + ".exe")
+            verify_explorer_icon(exe)
             subprocess.run([exe, "--check-assets"], cwd=unpack, check=True, timeout=90)
             app = subprocess.Popen([exe], cwd=unpack)
             try:

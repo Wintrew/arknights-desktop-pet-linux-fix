@@ -8,10 +8,11 @@ from deskpet.animation.backview import BackView
 
 
 class DanceTurn:
-    def __init__(self, name):
+    def __init__(self, name, *, outfit=""):
         """准备角色的背面图集与当前转身动画的缓存。"""
         self.name = name
-        self.back = BackView(name)
+        self.outfit = outfit
+        self.back = BackView(name, outfit=outfit)
         self.rear_move = self.rear_view = None
         self.height = None
 
@@ -23,7 +24,7 @@ class DanceTurn:
             move, loop_phase = rear_motion
             if self.rear_move != move:
                 self.rear_move = move
-                self.rear_view = BackView(self.name, move)
+                self.rear_view = BackView(self.name, move, outfit=self.outfit)
             back = self.rear_view.frame(loop_phase)
         else:
             back = self.back.frame(phase)

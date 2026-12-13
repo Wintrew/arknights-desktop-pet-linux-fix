@@ -1,8 +1,14 @@
 // Offline tool. Use the same Spine loader and premultiplied mesh rasterizer as the pet.
 #include "../../native/amiya.c"
 
+typedef struct {
+    Model model;
+    spBone *articulation, *hinge;
+} BakeModel;
+
 Model *hang_open(const char *a, int len, unsigned char *s, int size) {
-    Model *m = calloc(1, sizeof(*m));
+    Model *m = calloc(1, sizeof(BakeModel));
+    if (!m) return NULL;
     m->clipper = spSkeletonClipping_create();
     m->atlas = spAtlas_create(a, len, "", NULL);
     if (!m->atlas) goto fail;
@@ -21,11 +27,31 @@ fail:
     return NULL;
 }
 
+int hang_panel(Model *m, const char *torso, const char *slot, const char *anchor) {
+    m->chest = spSkeleton_findBone(m->s, torso);
+    return model_bind_drape(m, slot, anchor);
+}
+
+// Some rigs parent the visible forearm to an offset control while the
+// elbow sits on a sibling. Rotate the full subtree around the actual seam.
+int hang_hinge(Model *m, const char *branch, const char *hinge) {
+    BakeModel *b = (BakeModel*)m;
+    b->articulation = spSkeleton_findBone(m->s, branch);
+    b->hinge = spSkeleton_findBone(m->s, hinge);
+    return b->articulation && b->hinge;
+}
+
+static spBone *pivot(Model *m, spBone *bone) {
+    BakeModel *b = (BakeModel*)m;
+    return bone == b->articulation ? b->hinge : bone;
+}
+
 void hang_reset(Model *m, float phase) {
     spSkeleton_setToSetupPose(m->s);
     spAnimation_apply(m->idle, m->s, -1.f, m->idle->duration * phase, 0,
                       NULL, NULL, 1.f, SP_MIX_BLEND_REPLACE, SP_MIX_DIRECTION_IN);
     spSkeleton_updateWorldTransform(m->s);
+    capture_drapes(m);
 }
 
 void hang_hide(Model *m, const char *prefix) {
@@ -42,7 +68,8 @@ static int descendant(spBone *b, spBone *root) {
 
 static void rotate_tree(Model *m, spBone *root, float deg) {
     float angle = deg * .017453293f, c = cosf(angle), s = sinf(angle);
-    float x = root->worldX, y = root->worldY;
+    spBone *joint = pivot(m, root);
+    float x = joint->worldX, y = joint->worldY;
     for (int i=0; i<m->s->bonesCount; ++i) {
         spBone *bone = m->s->bones[i];
         if (!descendant(bone, root)) continue;
@@ -67,12 +94,24 @@ static void palm_center(Model *m, spSlot *palm, float *x, float *y) {
 // Two-link solve uses the visible palm, rather than the often offset wrist origin.
 int hang_arm(Model *m, const char *armName, const char *elbowName, const char *palmName,
              float side, float spread, float progress, float *pos, int measure) {
-    spBone *arm=spSkeleton_findBone(m->s,armName), *elbow=spSkeleton_findBone(m->s,elbowName);
+    spBone *arm=spSkeleton_findBone(m->s,armName), *forearm=spSkeleton_findBone(m->s,elbowName);
     spSlot *palm=spSkeleton_findSlot(m->s,palmName);
-    if (!arm || !elbow || !palm || !palm->attachment) return 0;
+    if (!arm || !forearm || !palm || !palm->attachment) return 0;
+    spBone *elbow=pivot(m,forearm);
     float px,py;
     palm_center(m,palm,&px,&py);
     float ax=arm->worldX, ay=arm->worldY;
+    // Some costumes paint each whole limb on one rigid sprite. Swing it
+    // about the shoulder, using the distal half as the grip, without IK.
+    if (arm == forearm) {
+        float angle=2.15f*(progress-.5f);
+        float x=side*cosf(angle), y=sinf(angle);
+        float reach=1.75f*hypotf(px-ax,py-ay);
+        if (!measure) rotate_tree(m,arm,turn_toward(px-ax,py-ay,x,y));
+        pos[0]=ax+reach*x;
+        pos[1]=ay+reach*y;
+        return 1;
+    }
     float ux=elbow->worldX-ax, uy=elbow->worldY-ay;
     float fx=px-elbow->worldX, fy=py-elbow->worldY;
     float upper=hypotf(ux,uy), lower=hypotf(fx,fy), len=upper+lower;
@@ -88,7 +127,7 @@ int hang_arm(Model *m, const char *armName, const char *elbowName, const char *p
     float ex=(dx*along+side*dy*perp)/length, ey=(dy*along-side*dx*perp)/length;
     rotate_tree(m, arm, turn_toward(ux,uy,ex,ey));
     palm_center(m,palm,&px,&py);
-    rotate_tree(m, elbow, turn_toward(px-elbow->worldX,py-elbow->worldY,
+    rotate_tree(m, forearm, turn_toward(px-elbow->worldX,py-elbow->worldY,
                 ax+dx*reach/length-elbow->worldX,ay+dy*reach/length-elbow->worldY));
     palm_center(m,palm,&pos[0],&pos[1]);
     return 1;
@@ -100,6 +139,10 @@ int hang_leg(Model *m, const char *hipName, const char *kneeName, const char *an
     spBone *hip=spSkeleton_findBone(m->s,hipName), *knee=spSkeleton_findBone(m->s,kneeName);
     spBone *ankle=spSkeleton_findBone(m->s,ankleName);
     if (!hip || !knee || !ankle) return 0;
+    if (hip == knee) {
+        rotate_tree(m,hip,side*62.f*(1.f-t));
+        return 1;
+    }
     m->thigh[0]=hip; m->shin[0]=knee; m->ankle[0]=ankle;
     for (int j=0;j<m->s->bonesCount;++j) {
         spBone *b=m->s->bones[j];
@@ -119,7 +162,7 @@ void hang_draw(Model *m, unsigned char *out, int dim, const unsigned char *tex, 
                const char *graspRoot1, const char *graspRoot2,
                const char *footSlot1, const char *footSlot2) {
     memset(out,0,(size_t)dim*dim*4);
-    EyeLine eyes={0,1,{0,0}};
+    const FaceAxis axes={0.f,1.f};
     spBone *grasp1=graspRoot1 ? spSkeleton_findBone(m->s,graspRoot1) : NULL;
     spBone *grasp2=graspRoot2 ? spSkeleton_findBone(m->s,graspRoot2) : NULL;
     spSlot *boot1=footSlot1 ? spSkeleton_findSlot(m->s,footSlot1) : NULL;
@@ -129,7 +172,8 @@ void hang_draw(Model *m, unsigned char *out, int dim, const unsigned char *tex, 
         spSlot *s=m->s->drawOrder[j];spAttachment *a=s->attachment;
         // The fingers curl around the near side of the ledge. Draw these
         // in the foreground, so a wide hair mesh cannot hide both grips.
-        int grasp = hand1 && (!strcmp(s->data->name,hand1) ||
+        Drape *panel = m->drapeBySlot ? m->drapeBySlot[s->data->index] : NULL;
+        int grasp = hand1 && (!panel || panel->anchor != m->chest) && (!strcmp(s->data->name,hand1) ||
                               (hand2 && !strcmp(s->data->name,hand2)) ||
                               descendant(s->bone,grasp1) || descendant(s->bone,grasp2));
         if (!feetOnly && ((pass == 1) != grasp)) continue;
@@ -137,7 +181,7 @@ void hang_draw(Model *m, unsigned char *out, int dim, const unsigned char *tex, 
                          !strstr(s->data->name,"Foot") && !strstr(s->data->name,"Shoes"))) continue;
         if (s->bone->active && a) {
             if (a->type==SP_ATTACHMENT_CLIPPING) spSkeletonClipping_clipStart(m->clipper,s,(spClippingAttachment*)a);
-            else draw_slot(m,s,&eyes,1.f,out,dim,dim,dim,tex,tw,th,scale,dim*.5f,dim*.72f);
+            else draw_slot(m,s,&axes,1.f,out,dim,dim,dim,tex,tw,th,scale,dim*.5f,dim*.72f,NULL);
         }
         spSkeletonClipping_clipEnd(m->clipper,s);
     }

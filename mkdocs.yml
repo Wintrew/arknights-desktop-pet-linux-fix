@@ -41,6 +41,7 @@ nav:
   - 使用手册: manual/guide.html
   - 开发指南:
       - development/index.md
+      - 干员角色卡与自主互动: development/social.md
       - 动作系统:
           - 桌宠状态机: 状态机.md
           - 动作策略与骨骼层: 动作策略格式.md
@@ -61,6 +62,7 @@ nav:
               - wave · 单手招呼: api/actions/wave.md
               - high_five · 击掌: api/actions/high_five.md
               - drag · 拖行: api/actions/drag.md
+              - push_wheelchair · 推轮椅: api/actions/push_wheelchair.md
               - carry · 肩扛: api/actions/carry.md
               - pickup · 拾取: api/actions/pickup.md
       - 策略执行（Python）: api/python.md

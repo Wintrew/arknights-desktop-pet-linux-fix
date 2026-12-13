@@ -78,7 +78,7 @@ class DanceTurnTest(unittest.TestCase):
 
     def test_turns_are_spaced_and_reserved_for_energetic_auto_phrases(self):
         """验证转身只在能量足够的自动编舞乐句中出现且保有间隔。"""
-        pet = Amiya(size=100)
+        pet = Amiya("阿米娅", size=100, outfit="")
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)

@@ -11,7 +11,7 @@ from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
 from PySide6.QtGui import QContextMenuEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
-from pet import Amiya, ROSTER
+from pet import Amiya, ROSTER, visible_region
 from deskpet.animation.rig import CHEST, HAND, LEG
 
 
@@ -30,8 +30,9 @@ class RestTest(unittest.TestCase):
         with patch("pet.QSettings", return_value=settings):
             self.pet = Amiya(size=100)
         self.pet.timer.stop()
-        self.addCleanup(self.pet.rig.close)
+        self.addCleanup(lambda: self.pet.rig.close())
         self.addCleanup(self.pet.close)
+        self.addCleanup(self.pet.timer.stop)
 
     def select_rest(self):
         """通过测试右键菜单选择坐下休息。"""
@@ -57,13 +58,77 @@ class RestTest(unittest.TestCase):
         ev = QMouseEvent(kind, local, QPointF(self.pet.pos())+local, button, held, Qt.NoModifier)
         self.app.sendEvent(self.pet, ev)
 
+    def test_rising_keeps_viewport_height_when_returning_to_walk(self):
+        pet = self.pet
+        pet.show()
+        pet.start_rest()
+        self.step()
+        pet.start_rise()
+        seated_y = pet.y()
+        self.step()
+        self.assertEqual(pet.mode, "walk")
+        self.assertEqual(pet.y(), seated_y)
+
+    def test_unreadable_bench_does_not_block_walking_after_hover(self):
+        pet = self.pet
+        pet.show()
+        pet.next_rest = 0.
+        away = QPoint(-500, -500)
+        with patch("pet.QCursor.pos", return_value=away) as cursor:
+            with (patch("pet.bench_image", side_effect=RuntimeError("板凳不可读")) as load,
+                  patch("pet.log_render_error") as report):
+                self.step(2)
+                chest = pet.origin + pet.basis().map(pet.rig.grip_point(CHEST, 0))
+                cursor.return_value = pet.mapToGlobal(chest.toPoint())
+                self.step(3)
+                self.assertEqual(pet.mode, "hover")
+                cursor.return_value = away
+                before = pet.root.x()
+                self.step()
+                self.assertEqual(pet.mode, "walk")
+                self.assertNotEqual(pet.root.x(), before)
+                self.assertIsNone(pet.bench)
+                load.assert_called_once()
+                report.assert_called_once()
+                self.assertEqual(report.call_args.args[1], "bench")
+            pet.next_rest = 0.
+            self.step()
+            self.assertEqual(pet.mode, "rest")
+            pet.rest_until = 0.
+            self.step()
+            self.assertEqual(pet.mode, "walk")
+            self.assertIsNone(pet.bench)
+
+    def test_automatic_rise_clears_unfinished_seat_click(self):
+        pet = self.pet
+        pet.show()
+        pet.start_rest(automatic=True)
+        self.step()
+        chest = pet.origin + pet.basis().map(pet.rig.grip_point(CHEST, 0))
+        self.mouse(QMouseEvent.MouseButtonPress, chest)
+        self.assertTrue(pet.captures_pointer())
+        pet.rest_until = 0.
+        self.step()
+        self.assertEqual(pet.mode, "walk")
+        self.assertFalse(pet.captures_pointer())
+
     def test_sit_cannot_be_dragged_and_click_resumes_walk(self):
         """验证坐下时拖不动角色，单击会让它起身恢复走路。"""
         p = self.pet
+        p.show()
         self.select_rest()
         self.step()
         self.assertEqual(p.rest_progress, 1.)
         self.assertFalse(any(b.isVisible() for b in p.buttons))
+        bench = p.background_layer
+        self.assertTrue(bench.windowFlags() & Qt.WindowTransparentForInput)
+        furniture = visible_region(bench.source, bench.size()).translated(bench.pos()-p.pos()) - p.body_region
+        self.assertFalse(furniture.isEmpty())
+        empty_seat = furniture.begin().center()
+        self.assertFalse(p.input_contains(empty_seat))
+        self.mouse(QMouseEvent.MouseButtonPress, QPointF(empty_seat))
+        self.mouse(QMouseEvent.MouseButtonRelease, QPointF(empty_seat))
+        self.assertEqual(p.mode, "rest")
         for kind, side in ((HAND, 0), (CHEST, 0), (LEG, 1)):
             at = p.origin+p.basis().map(p.rig.grip_point(kind, side))
             self.mouse(QMouseEvent.MouseButtonPress, at)
@@ -72,6 +137,7 @@ class RestTest(unittest.TestCase):
             self.assertEqual(p.mode, "rest")
             self.assertIsNot(QWidget.mouseGrabber(), p)
         at = p.origin+p.basis().map(p.rig.grip_point(CHEST, 0))
+        self.assertTrue(p.input_contains(at.toPoint()))
         self.mouse(QMouseEvent.MouseButtonPress, at)
         self.mouse(QMouseEvent.MouseButtonRelease, at)
         self.assertEqual(p.mode, "rise")
@@ -92,6 +158,18 @@ class RestTest(unittest.TestCase):
         self.step()
         for name in ROSTER:
             p.switch_role(name)
+            if name == "蕾缪安":
+                self.assertIsNone(p.bench)
+                self.assertEqual(p.mode, "walk")
+                for size in (60, 80, 100):
+                    p.set_character_size(size)
+                    p.start_rest()
+                    self.assertEqual(p.mode, "walk")
+                    self.assertAlmostEqual(p.root.y()-p.ground_offset(), p.rest_area().bottom()-6, places=3)
+                continue
+            if p.mode == "walk":
+                self.select_rest()
+                self.step()
             for size in (60, 80, 100):
                 p.set_character_size(size)
                 self.step(2)

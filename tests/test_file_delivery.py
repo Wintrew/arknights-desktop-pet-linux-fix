@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import PropertyMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QUrl
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QUrl
 from PySide6.QtGui import QDrag, QDragEnterEvent, QDropEvent, QMouseEvent
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtTest import QTest
@@ -18,7 +18,8 @@ from deskpet.network.file_courier import FileCourier
 from deskpet.network.file_identity import FileIdentity
 from deskpet.network.file_trust import TrustedDevices, TRUST_LIFETIME
 from pet import Amiya
-from deskpet.animation.rig import LEG
+from deskpet.animation.rig import CHEST, LEG
+from deskpet.animation.wheelchair import uses_wheelchair
 from deskpet.network.roaming_ui import RoamingDesktop
 from deskpet.animation.roster import ROSTER
 
@@ -96,7 +97,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.fail("portal walk did not finish")
 
     def test_all_inverted_roles_drop_the_packet_then_walk_back_for_it(self):
-        """验证所有角色被倒提时都会放掉文件，落地后能走回去拾取。"""
+        """倒提后放掉文件再拾取。轮椅角色只能整体移动，并保留手里的文件。"""
         desk = self.desk("本机")
         source = self.root / "note.txt"
         source.write_bytes(b"keep the real file")
@@ -108,7 +109,17 @@ class CourierDeliveryTest(unittest.TestCase):
 
     def test_inverted_muelsyse_drops_her_own_clipboard_without_any_files(self):
         """验证缪尔赛思在未持文件时倒提也会掉落剪贴板。"""
-        self.check_pickup(self.desk("本机"), "缪尔赛思")
+        desk = self.desk("本机")
+        self.check_pickup(desk, "缪尔赛思")
+        pet = desk.home
+        before = pet.rig.walk_phase()
+        origin = pet.root.x()
+        with patch("pet.QCursor.pos", return_value=QPoint(-10000, -10000)):
+            for _ in range(6):
+                pet.last_time -= .025
+                pet.tick()
+        self.assertGreater((pet.rig.walk_phase()-before) % 1., .05)
+        self.assertGreater(abs(pet.root.x()-origin), 1.)
 
     def check_pickup(self, desk, role, source=None):
         """模拟角色的倒提、掉落及拾取，检查物件着地和掌心约束。"""
@@ -126,6 +137,25 @@ class CourierDeliveryTest(unittest.TestCase):
         press = QMouseEvent(QMouseEvent.MouseButtonPress, position, point,
                             Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
         QApplication.sendEvent(pet, press)
+        if uses_wheelchair(pet.rig):
+            self.assertEqual((pet.grip, pet.mode), (CHEST, "held"))
+            up = point + QPointF(0, -90)
+            with patch("pet.QCursor.pos", return_value=up.toPoint()):
+                for _ in range(10):
+                    pet.last_time -= .03
+                    pet.tick()
+            self.assertEqual(pet.angle, 0.)
+            QApplication.sendEvent(pet, QMouseEvent(QMouseEvent.MouseButtonRelease, position, up,
+                                                   Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+            for _ in range(80):
+                pet.last_time -= .03
+                pet.tick()
+                if pet.mode == "walk":
+                    break
+            self.assertEqual(pet.mode, "walk")
+            self.assertTrue(pet.rig.carrying)
+            self.assertNotIn(pet, desk.files.fallen_packets)
+            return
         self.assertEqual((pet.grip, pet.mode), (LEG, "held"))
         cursor = (point+QPointF(0, -24)).toPoint()
         with patch("pet.QCursor.pos", return_value=cursor):

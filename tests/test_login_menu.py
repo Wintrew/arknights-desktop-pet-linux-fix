@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
 from deskpet.animation.roster import ROSTER
 from deskpet.network.roaming_ui import RoamingDesktop
@@ -68,6 +68,10 @@ class LoginMenuTest(unittest.TestCase):
         choice = roles.findItems("万顷", Qt.MatchExactly)[0]
         roles.scrollToItem(choice)
         QTest.mouseClick(roles.viewport(), Qt.LeftButton, pos=roles.visualItemRect(choice).center())
+        self.assertIs(home.role_picker, picker)
+        self.assertEqual(home.rig.name, "阿米娅")
+        self.assertEqual(picker.name_label.text(), "万顷")
+        picker.apply_button.click()
         self.assertIsNone(home.role_picker)
         self.assertFalse(home.menu_open)
         self.assertEqual(home.windowTitle(), "万顷")
@@ -77,7 +81,7 @@ class LoginMenuTest(unittest.TestCase):
         def check_guest(actions):
             """检查访客菜单只有允许的动作且不出现设置子菜单。"""
             self.assertEqual({text for text, action in actions.items() if action.isEnabled() and not action.isSeparator()},
-                             {"坐下休息", "后空翻", "送回主人身边"})
+                             {"坐下休息", "后空翻", "坐上轮椅", "送回主人身边"})
             self.assertFalse(actions["单人操作"].isEnabled())
             self.assertFalse(any(action.menu() for action in actions.values()))
         self.with_menu(visitor, check_guest)
@@ -184,6 +188,50 @@ class LoginMenuTest(unittest.TestCase):
         dialog.close()
         self.assertIsNone(home.settings_dialog)
         self.assertEqual(self.pet().show_settings().fps.currentData(), 45)
+
+    def test_support_page_copies_group_and_opens_project_links(self):
+        dialog = self.pet().show_settings()
+        support = dialog.tabs.count()-1
+        self.assertEqual(dialog.tabs.tabText(support), "帮助与支持")
+        dialog.tabs.setCurrentIndex(support)
+        dialog.copy_group.click()
+        self.assertEqual(self.app.clipboard().text(), "978533157")
+        self.assertEqual(dialog.copy_group.text(), "已复制")
+        with patch("deskpet.desktop.settings.QDesktopServices.openUrl") as open_url:
+            dialog.repository.click()
+            dialog.open_release.click()
+        self.assertEqual([call.args[0].toString() for call in open_url.call_args_list], [
+            "https://github.com/tangjiewei0336/arknights-desktop-pet",
+            "https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest",
+        ])
+        dialog.auto_update.click()
+        self.assertFalse(self.settings.value("updates/automatic", type=bool))
+
+    def test_release_notice_updates_the_settings_and_tray_links(self):
+        home = self.pet()
+        desk = RoamingDesktop(home, identity_directory=Path(self.settings.fileName()).parent / "identity")
+        self.addCleanup(desk.close)
+        dialog = home.show_settings()
+        dialog.tabs.setCurrentIndex(dialog.tabs.count()-1)
+        desk.updates.release_tag = "v2.5.0"
+        desk.updates.status = "发现正式版 v2.5.0"
+        desk.updates.changed.emit()
+        self.assertEqual(dialog.update_status.text(), "发现正式版 v2.5.0")
+        self.assertIn("v2.5.0", desk.tray_update.text())
+        with patch("deskpet.desktop.updates.QDesktopServices.openUrl") as open_url:
+            desk.tray_update.trigger()
+            dialog.open_release.click()
+            with patch.object(desk.tray, "isSystemTrayAvailable", return_value=False):
+                desk.notify_update("v2.5.0")
+            notice = desk.release_notice
+            self.assertFalse(notice.isModal())
+            self.assertEqual(open_url.call_count, 2)
+            next(button for button in notice.buttons() if notice.buttonRole(button) == QMessageBox.AcceptRole).click()
+        self.assertEqual([call.args[0].toString() for call in open_url.call_args_list], [
+            "https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.5.0",
+        ] * 3)
+        home.show_settings(network=True)
+        self.assertEqual(dialog.tabs.tabText(dialog.tabs.currentIndex()), "局域网与互信")
 
     def test_settings_persist_opacity_and_real_input_transparency(self):
         home = self.pet(size=60)

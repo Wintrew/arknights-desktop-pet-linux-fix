@@ -1,4 +1,4 @@
-"""A click-through foreground arm for a shoulder carry."""
+"""Click-through contact tile for a shoulder carry or a hug."""
 import ctypes as ct
 from functools import lru_cache
 import sys
@@ -6,6 +6,8 @@ import sys
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
+
+from deskpet.desktop.window_edges import raise_overlay
 
 
 @lru_cache(maxsize=1)
@@ -50,6 +52,7 @@ class ContactOverlay(QWidget):
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.frame = QImage()
         self.target_screen = None
+        self.layers = None
 
     def refresh(self, carrier, passenger, side):
         """在双方完成重绘后按最新位置绘制载体手臂，使其遮挡前景乘员。"""
@@ -57,10 +60,14 @@ class ContactOverlay(QWidget):
             self.hide()
             return
         basis = carrier.basis()
-        arm = basis.mapRect(carrier.rig.arm_bounds(side)).translated(carrier.root)
-        overlap = arm.toAlignedRect().adjusted(-1, -1, 1, 1).intersected(
-            passenger._body_bounds.translated(passenger.pos()))
-        if arm.isEmpty() or overlap.isEmpty():
+        if self.layers is not None:
+            from deskpet.animation.contact_layers import overlap_rect
+            overlap = overlap_rect(carrier, passenger)
+        else:
+            arm = basis.mapRect(carrier.rig.arm_bounds(side)).translated(carrier.root)
+            overlap = arm.toAlignedRect().adjusted(-1, -1, 1, 1) if not arm.isEmpty() else arm.toRect()
+        overlap = overlap.intersected(passenger._body_bounds.translated(passenger.pos()))
+        if overlap.isEmpty():
             self.hide()
             return
 
@@ -91,22 +98,27 @@ class ContactOverlay(QWidget):
         self.frame.fill(Qt.transparent)
         painter = QPainter(self.frame)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.save()
         painter.setClipRect(overlap.translated(-self.pos()))
-        painter.translate(carrier.root-QPointF(self.pos()))
-        painter.setTransform(basis, True)
-        carrier.rig.paint_arm(painter, side)
-        painter.restore()
-        # The arm already exists in the carrier's sprite. Draw a foreground
-        # copy only where the passenger's silhouette would cover it.
-        painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
-        painter.drawImage(passenger.pos()-self.pos(), passenger.frame)
-        painter.end()
+        try:
+            if self.layers is not None:
+                from deskpet.animation.contact_layers import paint_layers
+                painter.translate(-QPointF(self.pos()))
+                paint_layers(painter, carrier, passenger, self.layers)
+            else:
+                painter.save()
+                painter.translate(carrier.root-QPointF(self.pos()))
+                painter.setTransform(basis, True)
+                carrier.rig.paint_arm(painter, side)
+                painter.restore()
+                painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+                painter.drawImage(passenger.pos()-self.pos(), passenger.frame)
+        finally:
+            painter.end()
 
         opening = not self.isVisible()
         if opening:
             self.show()
-            self.raise_()
+            raise_overlay(self)
         if (opening or owner_changed or screen_changed) and QApplication.platformName() == "cocoa":
             _set_cocoa_parent(self, passenger)
         self.update()

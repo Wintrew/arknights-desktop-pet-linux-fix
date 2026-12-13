@@ -12,7 +12,6 @@ from deskpet.animation.actions._route import PairRoute
 from deskpet.animation.contacts import reach_hand, world_anchor
 from deskpet.animation.recovery import DRAG_RISE
 from deskpet.animation.rig import CHEST, LEG
-from deskpet.animation.roster import ROSTER
 
 
 class Drag(TransportAction):
@@ -31,12 +30,18 @@ class Drag(TransportAction):
         pair = desktop._prepare_pair_contact(actor, cls.action, target)
         if pair is None:
             return None
-        pair.hold = node["hold"]
+        pair.hold = pair.manual is not None or node["hold"]
         return partial(desktop._begin_pair_contact, pair)
 
     def __init__(self, actor, passenger):
         """初始化拖拽动作的倾角与支撑状态。"""
         super().__init__(actor, passenger)
+        self.leg = 0
+        self.drag_lean = abs(self.angle)
+        if self.manual:
+            # Steering stays on the screen with the controls and depth guide.
+            self.route = None
+            return
         front = .48*self.height
         rear = max(front, .36*self.height+.78*passenger.rig.standing_height)
         options = []
@@ -49,20 +54,21 @@ class Drag(TransportAction):
         self.angle = self.toward*self.passenger_tilt
         self.distance = self.route.distance
         self.travel_time = max(.62, self.distance/max(105., actor.rig.walk_speed*1.15))
-        self.can_start = self.distance >= .20*self.height
-        self.leg = 0
-        self.drag_lean = abs(self.angle)
+        self.can_start = bool(self.grip_hands) and self.distance >= .20*self.height
 
     def still_available(self):
-        return super().still_available() and self.route.valid(QApplication.screens())
+        return super().still_available() and (self.route is None or self.route.valid(QApplication.screens()))
 
     def draw_transport(self):
+        if self.route is None:
+            return super().draw_transport()
         for pet in self.pets:
             self.route.draw(pet)
 
     def release(self, interruptor=None, *, interrupted=False):
-        for pet in self.pets:
-            self.route.restore(pet, QApplication.screens())
+        if self.route is not None:
+            for pet in self.pets:
+                self.route.restore(pet, QApplication.screens())
         super().release(interruptor, interrupted=interrupted)
 
     def prepare_passenger(self):
@@ -92,7 +98,7 @@ class Drag(TransportAction):
         passenger.rig.rotate_leg(self.leg, -22., -29., -10., weight, redraw=False)
         passenger.rig.rotate_leg(1-self.leg, -60.+sway, 33.+sway, 13., weight, redraw=False)
         passenger.rig.rotate_joint("head", 5.+2.*math.sin(5.*self.elapsed), weight, redraw=False)
-        passenger.rig.rotate_joint("tail", ROSTER[passenger.rig.name].drag_tail_turn, weight, redraw=False)
+        passenger.rig.rotate_joint("tail", passenger.rig.profile.drag_tail_turn, weight, redraw=False)
         passenger.rig.draw()
 
     def drag_trunk(self, region):
@@ -123,7 +129,8 @@ class Drag(TransportAction):
 
         def torso_clearance(angle):
             """计算候选倾角下躯干与拖行支撑位置的差值。"""
-            basis = QTransform().rotateRadians(self.toward*angle).scale(passenger.facing, 1.)
+            scale = self.scale
+            basis = QTransform().rotateRadians(self.toward*angle).scale(passenger.facing*scale, scale)
             silhouette = basis.map(region).boundingRect().bottom()
             trunk_bottom = basis.map(trunk).boundingRect().bottom()
             return max(0., silhouette-trunk_bottom-give)+.14*abs(math.degrees(angle)-88.)
@@ -155,16 +162,17 @@ class Drag(TransportAction):
     def apply_contact(self, dt, weight, base):
         """贴地放置乘员并求解手到脚踝的约束，保持拖拽接触。"""
         actor, passenger = self.actor, self.passenger
+        scale = self.scale
         region = passenger.silhouette()
         trunk = self.drag_trunk(region)
-        give = self.drag_floor_give*passenger.rig.standing_height*ease((weight-.36)/.64)
+        give = self.drag_floor_give*passenger.rig.standing_height*scale*ease((weight-.36)/.64)
         self.settle_drag_body(dt, weight, region, trunk, give)
         basis = passenger.basis()
         ground_y = self.floor-self.drag_support(basis, region, trunk, give)
         grip_offset = basis.map(passenger.rig.grip_point(LEG, self.leg))
         shoulder = world_anchor(actor, "shoulder", self.hand)
-        span = .97*actor.rig.arm_span(self.hand)
-        reach_x = min(.22*self.height, .43*span)
+        span = .97*actor.rig.arm_span(self.hand)*scale
+        reach_x = min(.22*self.height*scale, .43*span)
         # Leave a slight bend in the elbow instead of spending its whole reach.
         reach_y = math.sqrt(max(0., span**2-reach_x**2))
         ankle_y = ground_y+grip_offset.y()
@@ -176,9 +184,9 @@ class Drag(TransportAction):
             grip_offset = basis.map(passenger.rig.grip_point(LEG, self.leg))
         reach = ease(weight/.65)
         ankle_y = ground_y+grip_offset.y()
-        bend = min(self.drag_crouch_limit*self.height, max(0., ankle_y-shoulder.y()-reach_y))
+        bend = min(self.drag_crouch_limit*self.height, max(0., ankle_y-shoulder.y()-reach_y)/scale)
         actor.rig.crouch(bend*reach, redraw=False)
-        actor.root.setY(self.floor+actor.rig.support()[2])
+        actor.root.setY(self.floor+actor.rig.support()[2]*scale)
         shoulder = world_anchor(actor, "shoulder", self.hand)
         elbow_room = math.sqrt(max(0., span**2-(ankle_y-shoulder.y())**2))
         goal = QPointF(shoulder.x()+self.toward*min(reach_x, max(.20*reach_x, elbow_room)), ankle_y)

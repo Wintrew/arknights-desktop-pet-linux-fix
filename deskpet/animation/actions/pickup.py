@@ -5,7 +5,6 @@ import math
 from deskpet.animation.actions._base import PolicyAction, ease
 from deskpet.animation.contacts import reach_hand, world_anchor
 from deskpet.animation.policy import ActionReceipt
-from deskpet.animation.roster import ROSTER
 from deskpet.desktop.displays import display_distance
 
 
@@ -82,8 +81,8 @@ class Pickup(PolicyAction):
                 pet.root.setX(pet.root.x() + pet.facing*min(abs(distance)-approach, pet.rig.walk_speed*dt))
             elif packet.on_floor:
                 pet.facing = 1 if distance > 0 else -1
-                if packet.side not in ROSTER[pet.rig.name].hand_sides:
-                    packet.side = ROSTER[pet.rig.name].hand_sides[0]
+                if packet.side not in pet.rig.profile.hand_sides:
+                    packet.side = pet.rig.profile.hand_sides[0]
                 packet.reach_rig = pet.rig
                 packet.reach_time = dt
         _step_pickup(courier, pet, packet, dt, area.bottom()-6)
@@ -125,6 +124,7 @@ def _step_pickup(courier, pet, packet, dt, floor):
     if lift == 1.:
         packet.picked_up = True
         courier.clear_fallen_packet(pet)
+        pet.rig.walk(packet.clipboard or not pet.local_guest)
         if packet.clipboard:
             pet.rig.step(0., pet.side, 0., 0., face=face, redraw=False)
     pet.rig.draw()

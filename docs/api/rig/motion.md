@@ -10,7 +10,20 @@
 Rig.walk(enabled)
 ```
 
-`enabled=True` 切到行走轨道，`False` 切到待机轨道。返回 `None`。
+`enabled=True` 切到行走轨道，`False` 切到待机轨道。使用通用轮椅的乘员保持坐姿，开关只控制车轮是否随移动转动。返回 `None`。
+
+### `set_wheelchair` { #set_wheelchair }
+
+```python
+from deskpet.animation.wheelchair import uses_wheelchair
+
+if not uses_wheelchair(pet.rig):
+    pet.set_wheelchair(True)
+```
+
+在桌面上调用 `Amiya.set_wheelchair(enabled)` 可让角色坐上或离开通用轮椅。切换成功时会按轮底或脚底重新贴地并返回 `True`。角色需要处于行走或悬停状态，传送和起跳期间无法切换。蕾缪安的轮椅随模型自带，两套服装都无法移除轮椅。判断任一角色是否坐轮椅应使用 `uses_wheelchair(rig)`。
+
+单独渲染骨骼时，`Rig.set_wheelchair(True)` 会先切入坐姿，等过渡结束再确定轮椅的几何位置。`rig.wheelchair_layout.ground` 是轮底锚点，`handles` 是两根推把的位置，坐标均为局部逻辑像素。`Rig.set_wheelchair(False)` 恢复原有步态。该方法返回 `None`。[轮椅图层与锚点](../../../deskpet/animation/wheelchair.py) · [推轮椅](../actions/push_wheelchair.md)
 
 ### `walk_phase` { #walk_phase }
 
@@ -73,6 +86,7 @@ Rig.step(
 | `lag` | `0.0` | 腿部滞后摆动量，带符号、无量纲。由拖拽速度与身体旋转的阻尼响应得到。 |
 | `impact` | `0.0` | 落地缓冲权重，影响腿部屈曲。普通姿势为 `0`。 |
 | `face` | `0` | `0` 使用基础表情，`1`、`2`、`3` 对应微笑、紧张、闭眼。`4` 到 `6` 是阿米娅的互动表情，`DANCE_AUTO_FACE` 让舞蹈根据起跳和动作自动切换表情。 |
+| `blink` | `None` | 这一次眨眼的归一化进度。动作可用 `blink_phase(elapsed)` 将秒数换算为相位，使用眼睑轨道叠加到当前表情。 |
 | `flip` | `None` | 可选六元组 `(fold, thigh, shin, arm, forearm, reach)`。前五项分别给出躯干折叠、大腿、小腿、上臂和前臂的度数，`reach` 为手臂混合权重。用于后空翻或下落恢复。 |
 | `hands` | `0.0` | 悬停时双手举起的混合权重，`0` 到 `1`。 |
 | `grip` | `HAND` | 抓取类型。还可传 `CHEST` 或 `LEG`，影响姿态和腿部的解算方式。 |

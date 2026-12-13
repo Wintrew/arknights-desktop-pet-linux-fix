@@ -5,21 +5,7 @@ from PySide6.QtCore import QPointF
 
 from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._gesture import GestureAction
-from deskpet.animation.contacts import reach_hand
-from deskpet.animation.roster import ROSTER
-
-
-def _free_hands(rig):
-    """找出当前可用于挥手的手，排除不存在或正在占用的手。"""
-    sides = ROSTER[rig.name].hand_sides
-    if rig.carrying:
-        occupied = rig.carry_side
-    elif not rig.clipboard_dropped and not rig.clipboard_image.isNull():
-        # The authored clipboard is attached to the forward arm.
-        occupied = max(sides, key=lambda side: rig.shoulder(side).x())
-    else:
-        return sides
-    return tuple(side for side in sides if side != occupied)
+from deskpet.animation.contacts import free_hands, reach_hand
 
 
 class Wave(GestureAction):
@@ -30,13 +16,13 @@ class Wave(GestureAction):
     @classmethod
     def can_start(cls, actor, target=None) -> bool:
         """检查角色能否发起手势，且至少有一只可用于挥手的手。"""
-        return super().can_start(actor, target) and bool(_free_hands(actor.rig))
+        return super().can_start(actor, target) and bool(free_hands(actor.rig))
 
     def __init__(self, actor, *, duration: float, intensity: float, target=None):
         """初始化挥手手势，并选定参与动作的一侧手臂。"""
         super().__init__(actor, duration=duration, intensity=intensity, target=target)
-        self.hand = max(_free_hands(self.rig), key=lambda side: self.rig.shoulder(side).x())
-        sides = ROSTER[self.rig.name].hand_sides
+        self.hand = max(free_hands(self.rig), key=lambda side: self.rig.shoulder(side).x())
+        sides = self.rig.profile.hand_sides
         center = self.rig.shoulder(1-self.hand) if len(sides) == 2 else self.rig.hip()
         self.outward = 1. if self.rig.shoulder(self.hand).x() >= center.x() else -1.
 

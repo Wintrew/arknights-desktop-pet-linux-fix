@@ -33,7 +33,7 @@ class FireRain(QWidget):
     def __init__(self, pet, image):
         """在角色所在屏幕建立允许鼠标穿透的火雨覆盖层。"""
         super().__init__(pet, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
-                         Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
+                         Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_DeleteOnClose)
@@ -110,8 +110,9 @@ class OperatorEffects:
             head = QRectF(pet.body_region.intersected(band).boundingRect())
         else:
             head = pet.basis().mapRect(pet.rig.head_bounds()).translated(origin)
-        size = 27*pet.size_percent/100
-        return QRectF(head.center().x()-size/2, head.top()-size-3*pet.size_percent/100, size, size)
+        scale = pet.size_percent/100*pet.control.scale
+        size = 27*scale
+        return QRectF(head.center().x()-size/2, head.top()-size-3*scale, size, size)
 
     def paint_skill(self, painter, rect):
         """在指定区域绘制带轻微脉动的技能就绪图标。"""

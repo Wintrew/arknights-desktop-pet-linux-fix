@@ -73,6 +73,7 @@ class WindowSeatTest(unittest.TestCase):
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)
+        self.addCleanup(pet.timer.stop)
         area = pet.display.availableGeometry()
         self.host = window(QRect(area.left()+50, area.center().y(), area.width()-100, 150))
         self.query.return_value = [self.host]

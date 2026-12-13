@@ -1,16 +1,40 @@
 """Keep all active pets at a given frame rate on the same Qt wake-up."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from functools import lru_cache
+import logging
+from logging.handlers import RotatingFileHandler
 import math
+from pathlib import Path
+import sys
 from time import perf_counter
 
-from PySide6.QtCore import QMetaMethod, QObject, Qt, QTimer, Signal
-
-from deskpet.desktop.window_moves import move_input_windows
-
+from PySide6.QtCore import QMetaMethod, QObject, QStandardPaths, Qt, QTimer, Signal, qWarning
 
 FRAME_RATES = (30, 45, 60, 90, 120)
 DEFAULT_FRAME_RATE = 60
+
+
+@lru_cache(maxsize=1)
+def _render_log():
+    data = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
+    directory = Path(data) / "ArknightsDesktopPet"
+    directory.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(directory / "render.log", maxBytes=256*1024, backupCount=1, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    logger = logging.Logger("deskpet.render")
+    logger.addHandler(handler)
+    return logger
+
+
+def log_render_error(pet, stage, error):
+    """窗口版没有终端，保留本机最近的渲染异常用于排查。"""
+    display = pet.gpu_display
+    backend = display.backend if display and display.available else "QWidget"
+    try:
+        _render_log().error("%s %s %s %s %s: %s", pet.rig.name, pet.rig.outfit, pet.mode, backend, stage,
+                            error, exc_info=error if isinstance(error, Exception) else None)
+    except OSError as failure:
+        qWarning(f"无法记录绘制异常：{failure}")
 
 
 @lru_cache(maxsize=1)
@@ -56,16 +80,17 @@ class FrameClock(QTimer):
         if len(draws) > 1:
             # Each job owns a different Spine model and QImage. QWidget and
             # Qt Quick access stays on this thread after all jobs have joined.
-            jobs = [_pose_workers().submit(draw) for draw, _, _ in draws]
-            try:
-                move_input_windows([placement for _, _, placement in draws])
-            finally:
-                for job in jobs:
-                    job.result()
+            jobs = [_pose_workers().submit(draw) for _, draw, _ in draws]
+            wait(jobs)
+            for job, (timer, _, present) in zip(jobs, draws):
+                timer.finish_frame(job.result, present, worker=True)
         elif draws:
-            draws[0][0]()
-        for _, present, _ in draws:
-            present()
+            timer, draw, present = draws[0]
+            timer.finish_frame(draw, present)
+        if sys.platform == "win32" and self._deadline <= perf_counter() and self.isActive():
+            # An overdue precise timer can run again before Windows input and paint events.
+            # Give those events a turn when animation work has already consumed the budget.
+            super().start(2)
 
 
 @lru_cache(maxsize=len(FRAME_RATES))
@@ -78,12 +103,16 @@ class FrameTimer(QObject):
     """每个角色可独立暂停、离场和恢复，时钟不保留对角色的强引用。"""
 
     timeout = Signal()
+    render_failed = Signal(str, object, int)
 
     def __init__(self, parent):
         super().__init__(parent)
         saved = str(parent.settings.value("frameRate", DEFAULT_FRAME_RATE))
         self.frame_rate = next((fps for fps in FRAME_RATES if str(fps) == saved), DEFAULT_FRAME_RATE)
         self._clock = None
+        self._serial_until = 0.
+        self._failures = 0
+        self._failure_stage = None
 
     def set_frame_rate(self, fps):
         """切换帧率时保留暂停状态，避免唤醒已出访的角色。"""
@@ -100,12 +129,33 @@ class FrameTimer(QObject):
     def isActive(self):
         return self._clock is not None
 
-    def defer_draw(self, draw, present, position):
+    def render(self, draw, present, *, immediate=False):
+        """批量绘制失败后，短时间内仅让这个角色在主线程绘制。"""
         pending = self._clock.pending_draws if self._clock else None
-        if pending is None:
-            return False
-        pending.append((draw, present, (self.parent(), position)))
-        return True
+        if pending is not None and not immediate and (not self._serial_until or perf_counter() >= self._serial_until):
+            pending.append((self, draw, present))
+        else:
+            self.finish_frame(draw, present)
+
+    def finish_frame(self, draw, present, *, worker=False):
+        """在主线程检查绘制结果，只提交完整帧。"""
+        stage = "draw"
+        try:
+            draw()
+            stage = "present"
+            present()
+        except Exception as error:
+            if worker and stage == "draw":
+                self._serial_until = perf_counter()+10.
+            if self._failure_stage != stage:
+                self._failure_stage = stage
+                self._failures = 0
+            self._failures += 1
+            self.render_failed.emit("worker" if worker and stage == "draw" else stage, error, self._failures)
+            if self._failures == 1:
+                sys.excepthook(*sys.exc_info())
+        else:
+            self._failures = 0
 
     def start(self):
         if self._clock is None:

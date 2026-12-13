@@ -27,8 +27,11 @@ def find_seat(windows, area, margins, x, *, near_y=None, max_dy=0., max_dx=0., w
         rect = window.rect
         y = rect.top()
         dy = 0. if near_y is None else abs(y-near_y)
+        # Reconstructing the hip position through a transform can round an
+        # exact boundary down. At that distance the candidate must stay out.
+        within_vertical_range = near_y is None or dy + 1e-9 < max_dy
         if (window.seatable and (window_id is None or window.id == window_id)
-                and (near_y is None or dy < max_dy)
+                and within_vertical_range
                 and area.top() <= y-above and y+below <= area.bottom()):
             lo = max(area.left(), rect.left()) + left
             hi = min(area.right(), rect.right()) - right

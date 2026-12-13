@@ -16,17 +16,24 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 from zlib import error as InvalidCompressedData
 
 from deskpet import ROOT
+from deskpet.animation.outfits import outfit_choices, valid_outfit
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.single_instance import acquire_instance
 
 
 BUILTIN_ROLES = ("阿米娅", "新约能天使")
-SHARED_FILES = ("rest_bench.png", "hang/frames.json")
+PORTRAIT_PREVIEWS = "portrait-previews"
+WHEELCHAIR_FILES = ("wheelchair/back.png", "wheelchair/front.png")
+SHARED_FILES = ("rest_bench.png", "hang/frames.json", *WHEELCHAIR_FILES,
+                *(f"{PORTRAIT_PREVIEWS}/{profile.asset}.svg" for profile in ROSTER.values()),
+                *(f"portraits/{key}.png" for role in ROSTER for key, _ in outfit_choices(role) if key))
 ASSET_ROOT = ROOT / "assets"
 PACK_FORMAT = 1
-PACK_REPOSITORY_PATH = f"role-packs/v{PACK_FORMAT}"
+# Wardrobe ZIPs keep the manifest format but contain files older clients reject.
+PACK_CATALOG = 2
+PACK_REPOSITORY_PATH = f"role-packs/v{PACK_CATALOG}"
 _GITHUB_RAW = "https://raw.githubusercontent.com/tangjiewei0336/arknights-desktop-pet/"
-_PINNED_ASSETS = f"{_GITHUB_RAW}0ce04b2001b65733ad742ae1351a54a954f2b96d/assets/"
+_PINNED_ASSETS = f"{_GITHUB_RAW}c3cbc22b7affa83f13b7de1f90b9ec2de99c04a2/assets/"
 _MANIFEST = "manifest.json"
 _LIMIT = 64 * 1024 * 1024
 _MANIFEST_LIMIT = 32 * 1024
@@ -64,24 +71,35 @@ def pack_directory():
     return Path(data) / "ArknightsDesktopPet" / "role-packs"
 
 
+def _model_files(asset):
+    return tuple(f"{asset}.{suffix}" for suffix in ("atlas", "skel", "png"))
+
+
 def required_role_files(role):
     """列出启动角色所需的基础动画资源。"""
     profile = ROSTER[role]
     rig = profile.motion_asset or profile.asset
-    files = tuple(f"{rig}.{suffix}" for suffix in ("atlas", "skel", "png"))
+    files = _model_files(rig)
     if profile.asset == "dafeiyu":
         files += tuple(f"dafeiyu/{part}.png" for part in _WHALE_PARTS)
     return files
 
 
-def role_files(role):
-    """列出角色包拥有的文件，含可选动作、头像和特效。"""
-    asset = pack_id(role)
+def _view_files(asset):
     dance = asset.removeprefix("build_")
-    files = required_role_files(role) + (
+    return (
         f"portraits/{asset}.png", f"back/{asset}.png", f"hang/{asset}.png",
         f"back-dance/{dance}-step.webp", f"back-dance/{dance}-glance.webp",
     )
+
+
+def role_files(role):
+    """列出角色包所属的服装、动作、头像和特效，旧包只需有默认模型。"""
+    asset = pack_id(role)
+    files = required_role_files(role) + _view_files(asset)
+    for outfit, _ in outfit_choices(role):
+        if outfit:
+            files += _model_files(outfit) + _view_files(outfit)
     if asset == "dafeiyu":
         files += ("dafeiyu/heel.png", "dafeiyu/rear_hair.png")
     if asset == "build_char_4247_oxi":
@@ -90,11 +108,7 @@ def role_files(role):
 
 
 def _cached_pack(role):
-    return pack_directory() / f".installed-v{PACK_FORMAT}" / pack_id(role)
-
-
-def _has_required_files(directory, role):
-    return all((directory / name).is_file() for name in required_role_files(role))
+    return pack_directory() / f".installed-v{PACK_CATALOG}" / pack_id(role)
 
 
 def _check_manifest(manifest, role):
@@ -120,7 +134,7 @@ def _check_manifest(manifest, role):
     return files
 
 
-def _pack_ready(directory, role):
+def _pack_ready(directory, role, required):
     """快速检查已解压的基础动画文件和清单，避免角色列表逐个散列图集。"""
     try:
         with (directory / _MANIFEST).open("rb") as manifest:
@@ -128,23 +142,28 @@ def _pack_ready(directory, role):
         if len(encoded) > _MANIFEST_LIMIT:
             return False
         files = _check_manifest(json.loads(encoded), role)
-        return all((directory / name).stat().st_size == files[name]["size"]
-                   and (directory / name).is_file() for name in required_role_files(role))
+        return all(name in files and (directory / name).stat().st_size == files[name]["size"]
+                   and (directory / name).is_file() for name in required)
     except (OSError, ValueError, RecursionError, PackError):
         return False
 
 
-def role_asset_root(role):
-    """返回可使用的完整基础动画根目录，优先使用随应用提供的资源。"""
-    if role not in ROSTER:
+def role_asset_root(role, outfit=""):
+    """按服装查找完整模型，允许预装的默认服装与用户安装的时装共存。"""
+    if not valid_outfit(role, outfit):
         return None
-    if _has_required_files(ASSET_ROOT, role):
+    required = _model_files(outfit) if outfit else required_role_files(role)
+    if all((ASSET_ROOT / name).is_file() for name in required):
         return ASSET_ROOT
     cached = _cached_pack(role)
-    if _pack_ready(cached, role):
+    if _pack_ready(cached, role, required):
         return cached
+    # Use older offline installations without overwriting their cache on upgrade.
+    legacy = pack_directory() / ".installed-v1" / pack_id(role)
+    if _pack_ready(legacy, role, required):
+        return legacy
     manual = pack_directory() / pack_id(role)
-    return manual if _pack_ready(manual, role) else None
+    return manual if _pack_ready(manual, role, required) else None
 
 
 def role_available(role):
@@ -156,9 +175,9 @@ def installed_roles():
     return tuple(role for role in ROSTER if role_available(role))
 
 
-def asset_path(role, relative):
+def asset_path(role, relative, *, outfit=""):
     """在该角色的根目录查找资源，返回可检查的路径。"""
-    return (role_asset_root(role) or ASSET_ROOT) / relative
+    return (role_asset_root(role, outfit) or ASSET_ROOT) / relative
 
 
 def copied_archive(role):
@@ -166,17 +185,17 @@ def copied_archive(role):
     return archive if archive.is_file() else None
 
 
-def prepare_role(role, *, cancelled=None):
+def prepare_role(role, *, cancelled=None, outfit=""):
     """优先使用现有目录，也可安装用户复制进资源目录的 ZIP。"""
-    if role not in ROSTER:
+    if not valid_outfit(role, outfit):
         return False
-    if role_available(role):
+    if role_asset_root(role, outfit) is not None:
         return True
     archive = copied_archive(role)
     if archive is None:
         return False
     install_role_pack(role, archive, cancelled=cancelled)
-    return True
+    return role_asset_root(role, outfit) is not None
 
 
 def _check_cancelled(cancelled):
@@ -225,7 +244,7 @@ def _unpack(source, files, destination, cancelled):
             raise PackError(f"资源包文件校验失败：{name}")
 
 
-def _publish_pack(role, staged, cached, cancelled):
+def _publish_pack(role, staged, cached, files, cancelled):
     lock_dir = cached.parent / ".locks" / cached.name
     deadline = monotonic() + 10
     while True:
@@ -237,7 +256,9 @@ def _publish_pack(role, staged, cached, cancelled):
             raise PackError("另一个进程正在安装该资源包，请稍后重试")
         sleep(.05)
     with lock:
-        if _pack_ready(cached, role):
+        # A default-only installation must not suppress a wardrobe upgrade.
+        # Conversely, importing a legacy ZIP must not discard installed skins.
+        if _pack_ready(cached, role, files):
             return
         previous = staged.parent / "previous"
         if cached.exists():
@@ -250,7 +271,7 @@ def _publish_pack(role, staged, cached, cancelled):
             raise
 
 
-def install_role_pack(role, archive, *, cancelled=None):
+def install_role_pack(role, archive, *, cancelled=None, only_missing=False):
     """校验并安装 ZIP，只在完整解包后发布目录。"""
     archive = Path(archive)
     cached = _cached_pack(role)
@@ -261,11 +282,15 @@ def install_role_pack(role, archive, *, cancelled=None):
         cached.parent.mkdir(parents=True, exist_ok=True)
         with ZipFile(archive) as source, tempfile.TemporaryDirectory(dir=cached.parent) as work:
             files, manifest = _archive_files(source, role)
+            if only_missing and role_available(role) and not any(
+                    outfit and files.keys() >= set(_model_files(outfit)) and role_asset_root(role, outfit) is None
+                    for outfit, _ in outfit_choices(role)):
+                return None
             staged = Path(work) / "complete"
             staged.mkdir()
             _unpack(source, files, staged, cancelled)
             (staged / _MANIFEST).write_bytes(manifest)
-            _publish_pack(role, staged, cached, cancelled)
+            _publish_pack(role, staged, cached, files, cancelled)
     except (OSError, ValueError, BadZipFile, InvalidCompressedData, NotImplementedError, RecursionError) as error:
         raise PackError(f"无法安装资源包：{error}") from error
     return cached

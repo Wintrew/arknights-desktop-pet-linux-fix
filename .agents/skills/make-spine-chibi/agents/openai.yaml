@@ -1,0 +1,4 @@
+interface:
+  display_name: "制作 Spine 桌宠小人"
+  short_description: "从角色设定图制作微侧身桌宠小人，绑定通用骨架，导出行走、待机和舞蹈动画"
+  default_prompt: "使用 $make-spine-chibi 根据我上传的设定图制作微侧身桌宠，保留角色特征，导出可左右行走的 Spine 骨骼动画和离线预览。"

@@ -22,7 +22,7 @@ class DanceTravelTest(unittest.TestCase):
 
     def dancer(self, size, facing, area, start):
         """创建指定尺寸、朝向和屏幕范围的舞者，并提供逐帧推进回调。"""
-        pet = Amiya(size=size)
+        pet = Amiya("阿米娅", size=size, outfit="")
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)

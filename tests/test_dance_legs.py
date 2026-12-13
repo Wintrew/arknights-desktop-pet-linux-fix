@@ -46,7 +46,7 @@ class DanceLegTest(unittest.TestCase):
             rig = Rig(name)
             try:
                 travel = rig.dance_travel(4.)
-                self.assertGreater(travel, 45.)
+                self.assertGreater(travel, 22.5)
                 for size in (.6, .8, 1.):
                     rig.set_scale(size)
                     self.assertAlmostEqual(rig.dance_travel(0.), 0., places=4)

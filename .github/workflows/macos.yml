@@ -24,6 +24,11 @@ jobs:
           lipo "$python" -verify_arch arm64 x86_64
           "$python" -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt PySide6-Essentials==6.8.3 pyinstaller==6.22.3
+      - name: Verify pointer interactions in Cocoa windows
+        timeout-minutes: 2
+        env:
+          QT_QPA_PLATFORM: cocoa
+        run: .venv/bin/python -m unittest -v tests.macos_input_smoke tests.test_window_drag
       - name: Build and test the universal DMG
         env:
           QT_QPA_PLATFORM: offscreen

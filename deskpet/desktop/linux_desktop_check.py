@@ -17,6 +17,8 @@ def check_desktop(app, pet_type):
     pet = pet_type()
     desktop = RoamingDesktop(pet)
     try:
+        if desktop.tray.icon().pixmap(32, 32).isNull() or pet.windowIcon().pixmap(32, 32).isNull():
+            raise RuntimeError("The X11 tray or window icon could not be rendered")
         pet.timer.stop()
         pet.show()
         deadline = time.monotonic() + 10

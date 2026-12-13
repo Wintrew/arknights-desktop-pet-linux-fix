@@ -64,6 +64,18 @@ for _ in range(2):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 load_policy_source(f"drag(hold={value})")
 
+    def test_push_wheelchair_accepts_both_bindings_and_ends_automatically(self):
+        self.assertEqual(load_policy_source("push_wheelchair()"),
+                         {"op": "push_wheelchair", "actor": "self", "target": "partner"})
+        request = 'push_wheelchair(actor="partner", target="self")'
+        reverse = {"op": "push_wheelchair", "actor": "partner", "target": "self"}
+        self.assertEqual(load_policy_source(f"if can_start({request}):\n    {request}"), {
+            "op": "if", "condition": {"op": "can_start", "action": reverse}, "then": reverse,
+        })
+        for field in ("hold=True", 'target="self"', "duration_s=3"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                load_policy_source(f"push_wheelchair({field})")
+
     def test_rejects_statements_and_arguments_outside_the_policy_language(self):
         """验证源码解析拒绝动作语言之外的语句和传参方式。"""
         for code in (

@@ -19,6 +19,11 @@ from deskpet.desktop.window_edges import HostLayer
 from deskpet.network.file_widgets import DevicePicker, FileShelf, PairInvitation
 
 
+def _present(pet):
+    """Temporarily hiding a pet for fullscreen does not end its courier visit."""
+    return pet.isVisible() or getattr(pet, "fullscreen_hidden", False)
+
+
 @dataclass(eq=False)
 class Parcel:
     pet: object
@@ -162,7 +167,8 @@ class FileCourier(QObject):
         packet = self.fallen_packets[pet] = FallenPacket(pet, clipboard=clipboard)
         pet.rig.clipboard_dropped = not pet.rig.clipboard_image.isNull()
         packet.advance(0.)
-        packet.show()
+        if packet.display not in getattr(self.desk, "hidden_screens", ()):
+            packet.show()
         pet.rig.carry_mix = 0.
         if not self.position_timer.isActive():
             self.last_position = time.monotonic()
@@ -220,25 +226,30 @@ class FileCourier(QObject):
         """更新所有文件浮条与掉落物的位置，并派发已传完的投递。"""
         if any(item.state == "dispatch" for item in self.parcels):
             self.dispatch_pending()
+        hidden = getattr(self.desk, "hidden_screens", ())
         above = {}
         now = time.monotonic()
         dt = min(.04, now-self.last_position)
         self.last_position = now
         for pet, packet in tuple(self.fallen_packets.items()):
-            if packet.display not in QApplication.screens() or pet.isHidden():
+            if packet.display not in QApplication.screens() or not _present(pet):
                 self.clear_fallen_packet(pet)
                 self.update_hand(pet)
+            elif packet.display in hidden:
+                packet.hide()
             else:
                 if packet.reach_time and pet.mode != "walk":
                     packet.interrupt()
                 packet.advance(dt)
+                if not packet.isVisible():
+                    packet.show()
         for item in self.parcels:
             pet, shelf = item.pet, item.shelf
             if shelf.dragging:
                 continue
             packet = self.fallen_packets.get(pet)
             if packet is not None and item.landing_screen is None and item.paths:
-                if not packet.on_floor:
+                if not packet.on_floor or packet.display in hidden:
                     shelf.hide()
                     continue
                 offset = above.get(packet, 0)
@@ -253,6 +264,9 @@ class FileCourier(QObject):
                 continue
             if item.landing_screen is not None:
                 screen = self.delivery_screen(item)
+                if screen in hidden:
+                    shelf.hide()
+                    continue
                 area = screen.availableGeometry()
                 offset = above.get(screen, 0)
                 x = max(area.left(), min(area.center().x()-shelf.width()//2, area.right()+1-shelf.width()))
@@ -262,16 +276,20 @@ class FileCourier(QObject):
                 if not shelf.isVisible():
                     shelf.show()
                 continue
-            if (pet.perch_suspended or (not pet.isVisible() and item.state == "dispatch")
+            if (getattr(pet, "fullscreen_hidden", False) or pet.perch_suspended
+                    or (not pet.isVisible() and item.state == "dispatch")
                     or (pet.portal and pet.body_region.isEmpty())):
                 shelf.hide()
                 continue
             anchor = pet if pet.isVisible() else next((g for g in self.desk.visitor_pets if g.isVisible()), None)
+            screen = anchor.display if anchor else QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+            if screen in hidden:
+                shelf.hide()
+                continue
             shift = above.get(anchor, 0)
             if anchor:
                 shelf.place(anchor, shift)
             else:
-                screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
                 area = screen.availableGeometry()
                 shelf.move(area.right()-shelf.width()-16, max(area.top(), area.bottom()-shelf.height()-16-shift))
             above[anchor] = shift + shelf.height()+4
@@ -374,9 +392,11 @@ class FileCourier(QObject):
         self.show_dialog(item.picker, item.pet)
 
     @staticmethod
-    def show_dialog(dialog, pet):
-        """将对话框摆放在角色附近的可用屏幕范围内并激活。"""
+    def show_dialog(dialog, pet, *, activate=True):
+        """将对话框摆放在角色附近，后台收到的邀请可保持原应用的焦点。"""
         dialog.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        if not activate:
+            dialog.setAttribute(Qt.WA_ShowWithoutActivating)
         if pet.isVisible():
             dialog.adjustSize()
             area = pet.display.availableGeometry()
@@ -385,8 +405,9 @@ class FileCourier(QObject):
             y = max(area.top(), min(center.y()-dialog.height(), area.bottom()-dialog.height()+1))
             dialog.move(x, y)
         dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
+        if activate:
+            dialog.raise_()
+            dialog.activateWindow()
 
     def send(self, item, key):
         """将文件交给传输后端，记录目标、任务标识和发送初始进度。"""
@@ -417,7 +438,7 @@ class FileCourier(QObject):
         visit = self.net.pending or self.net.active
         if visit and not visit.offer.get("delivery"):
             self.net.recall()
-        if item.pet is not self.desk.home and self.desk.home.isVisible():
+        if item.pet is not self.desk.home and _present(self.desk.home):
             source, item.pet = item.pet, self.desk.home
             self.update_hand(source)
 
@@ -440,7 +461,7 @@ class FileCourier(QObject):
         dialog = PairInvitation(self.net.name, self.net.identity, request)
         self.invitation = dialog
         dialog.finished.connect(lambda result: self.pairing.answer(request, bool(result)))
-        self.show_dialog(dialog, self.desk.home)
+        self.show_dialog(dialog, self.desk.home, activate=QApplication.platformName() != "cocoa")
 
     def dismiss_invitation(self, request):
         """撤下对应的互信确认弹窗。"""
@@ -496,7 +517,7 @@ class FileCourier(QObject):
         if paths:
             item.state, item.paths = "received", tuple(paths)
             for link, guest in self.desk.guests.items():
-                if link.peer == item.peer and guest.isVisible() and guest.mode not in ("exit", "portal-exit"):
+                if link.peer == item.peer and _present(guest) and guest.mode not in ("exit", "portal-exit"):
                     old_pet, item.pet = item.pet, guest
                     item.landing_screen = None
                     item.courier = link if link.offer.get("delivery") else None
@@ -521,7 +542,7 @@ class FileCourier(QObject):
             elif self.net.active:
                 if self.net.active.peer == item.peer and not self.net.return_portal:
                     self.remove(item)
-            elif not self.net.pending and not home.portal:
+            elif not self.net.pending and not home.portal and home.mode != "pinned":
                 if item.pet is not home:
                     source, item.pet = item.pet, home
                     self.update_hand(source)

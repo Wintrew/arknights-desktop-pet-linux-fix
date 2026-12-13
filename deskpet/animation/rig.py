@@ -11,16 +11,30 @@ from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion, QTransform
 from shiboken6 import VoidPtr
 
 from deskpet import ROOT
+from deskpet.animation.blink import BLINK_DURATION, BLINK_WINDOWS, CLOSED_PHASE, blink_phase, eyelid_closure
+from deskpet.animation.outfit_bindings import OUTFIT_BLINK, OUTFIT_DRAPES, OUTFIT_GREETING, OUTFIT_PROFILES
 from deskpet.animation.role_assets import role_asset_root
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import DRAPES, ROSTER
+from deskpet.animation.wheelchair import LEMUEN, compose_wheelchair, seat_projection, uses_wheelchair, wheelchair_layout
 
 DENSITY = 2
+DESKTOP_BASE_SCALE = .5
 FRAME_RADIUS = 416
 FRAME_HEADROOM = 576
 # Procedural dance distances are calibrated on an approximately 452-unit rig.
 DANCE_REFERENCE_HEIGHT = 425 / 0.94
 HAND, CHEST, LEG = range(3)
 DANCE_AUTO_FACE = 7
+
+# One bit per authored slot group, shared with native/amiya.c.
+UPPER_ARM = (1, 1 << 3)
+FOREARM = (1 << 1, 1 << 4)
+PALM = (1 << 2, 1 << 5)
+THIGH = (1 << 6, 1 << 9)
+SHIN = (1 << 7, 1 << 10)
+FOOT = (1 << 8, 1 << 11)
+HEAD, BODY = 1 << 12, 1 << 13
+ALL_PARTS = (1 << 14) - 1
 
 
 class MeshFrame:
@@ -97,12 +111,20 @@ def load_library():
         ("model_pose_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_costume_pose", None, [ptr, ct.POINTER(f)]),
         ("model_head_bounds", None, [ptr, ct.POINTER(f)]),
+        ("model_mouth", i, [ptr, ct.POINTER(f)]),
         ("model_action_face", None, [ptr, i]),
+        ("model_bind_blink", i, [ptr, f, f, f]),
+        ("model_blink", None, [ptr, f, i]),
         ("model_set_broom", None, [ptr, f, f]),
+        ("model_set_mount_visible", i, [ptr, i, f]),
+        ("model_separate_broom", None, [ptr]),
+        ("model_broom_bounds", i, [ptr, ct.POINTER(f)]),
         ("model_broom_grip", i, [ptr, ct.POINTER(i), ct.POINTER(f)]),
         ("model_halo", i, [ptr, i, ct.POINTER(f)]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
+        ("model_bind_drape", i, [ptr, ct.c_char_p, ct.c_char_p]),
+        ("model_greeting_style", None, [ptr, i]),
         ("model_dance", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f]),
         ("model_dance_footwork", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f, f, f]),
         ("model_dance_soft", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f, f, f, f, f]),
@@ -128,23 +150,30 @@ def load_library():
         ("model_support", None, [ptr, f, ct.POINTER(f)]),
         ("model_grip", None, [ptr, i, i, ct.POINTER(f)]),
         ("model_shoulder", None, [ptr, i, ct.POINTER(f)]),
+        ("model_elbow", None, [ptr, i, ct.POINTER(f)]),
         ("model_arm_span", f, [ptr, i]),
         ("model_aim_hand", None, [ptr, i, f, f, f]),
+        ("model_aim_hand_low", None, [ptr, i, f, f, f]),
         ("model_crouch", None, [ptr, f]),
         ("model_rotate_joint", None, [ptr, i, f]),
         ("model_rotate_leg", None, [ptr, i, f, f, f, f]),
         ("model_arm_bounds", i, [ptr, i, ct.POINTER(f)]),
+        ("model_parts_bounds", i, [ptr, i, ct.POINTER(f)]),
         ("model_carry", None, [ptr, i, f]),
         ("model_draw", None, [ptr, ptr, i, ptr, i, i, f, f, f]),
         ("model_draw_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f]),
         ("model_draw_mesh_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f, ptr, i, ptr, i, ct.POINTER(i)]),
         ("model_draw_arm_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f, i]),
+        ("model_draw_parts_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f, i]),
+        ("model_draw_broom_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f]),
     ]:
         fn = getattr(api, name)
         fn.restype, fn.argtypes = result, args
     if sys.platform == "darwin":
         api.pet_reveal_here.argtypes = [ptr]
         api.pet_reveal_here.restype = None
+        api.pet_set_mouse_ignored.argtypes = [ptr, i]
+        api.pet_set_mouse_ignored.restype = None
         api.pet_halo_edr.argtypes = [ptr, *([ct.c_double]*4)]
         api.pet_halo_edr.restype = i
         api.send_media_key.restype = i
@@ -175,14 +204,16 @@ def native_alpha_region(image, logical_size, bounds, *, hit_test=False):
 
 
 def native_alpha_top(image, bounds):
-    """Find the first clickable row in a one-to-one premultiplied frame."""
-    rect = image.rect().intersected(bounds)
+    """Find the first visible logical row in a premultiplied frame."""
+    ratio = image.devicePixelRatio()
+    scaled = QRectF(bounds.x()*ratio, bounds.y()*ratio, bounds.width()*ratio, bounds.height()*ratio)
+    rect = image.rect().intersected(scaled.toAlignedRect())
     if rect.isEmpty():
         return 0
     stride = image.bytesPerLine()
     start = int(VoidPtr(image.constBits())) + rect.y()*stride + 4*rect.x()
     offset = load_library().model_alpha_top(start, stride, rect.width(), rect.height())
-    return rect.top() + offset if offset >= 0 else 0
+    return math.floor((rect.top() + offset)/ratio) if offset >= 0 else 0
 
 
 def native_alpha_coverage(image):
@@ -200,18 +231,19 @@ def native_alpha_coverage(image):
 class Rig:
     """封装角色的原生 Spine 模型、局部姿势操作和像素帧缓冲。"""
 
-    def __init__(self, name="阿米娅", factor=1.):
+    def __init__(self, name="阿米娅", factor=1., *, separate_broom=False, outfit=""):
         """按 ROSTER 中的名称 name 加载骨架和贴图。
 
-        factor 为每个 Spine 单位对应的逻辑像素数，大档为 1.0。
+        factor 为相对桌面大档的倍率，大档显示为 Spine 原始尺寸的 50%。
         """
         self.name = name
-        profile = ROSTER[name]
+        self.outfit = outfit
+        root = role_asset_root(name, outfit)
+        if root is None:
+            raise RuntimeError(f"{name}的服装资源不可用，请在切换干员中安装角色包。")
+        self.profile = profile = OUTFIT_PROFILES[outfit] if outfit else ROSTER[name]
         self.has_walk_broom = profile.walk_broom
         self.walk_broom_mix = 0.
-        root = role_asset_root(name)
-        if root is None:
-            raise RuntimeError(f"{name}的资源包尚未安装，请在切换干员中下载。")
         asset = root / (profile.motion_asset or profile.asset)
         self.api = load_library()
         texture = QImage(str(asset.with_suffix(".png"))).convertToFormat(QImage.Format_RGBA8888)
@@ -226,13 +258,40 @@ class Rig:
                      profile.waist, *profile.elbows, *profile.ankles)
             bindings = (ct.c_char_p * len(names))(*(n.encode() for n in names))
         g = profile.gait
-        gait = (ct.c_float * 12)(g.cycles, g.left_midstance, g.stride, g.floor, *g.left, *g.right)
+        gait = (ct.c_float * 13)(g.cycles, g.left_midstance, g.stride, g.floor,
+                                 *g.left, *g.right, g.playback_rate)
         atlas = asset.with_suffix(".atlas").read_bytes()
         skeleton = asset.with_suffix(".skel").read_bytes()
         self.handle = self.api.model_open(atlas, len(atlas), skeleton, len(skeleton),
                                           bindings, gait, g.keep_authored_pose, profile.foreground_dance_arm)
         if not self.handle:
             raise RuntimeError(f"无法加载{name}的模型或骨骼绑定")
+        self.has_mount = bool(self.api.model_set_mount_visible(self.handle, True, 0.))
+        self.mount_enabled = self.mount_visible = self.has_mount
+        self.mount_suspended = False
+        self.wheelchair = False
+        self.wheelchair_layout = None
+        self.chair_travel = 0.
+        self._moving = True
+        if outfit in OUTFIT_GREETING:
+            self.api.model_greeting_style(self.handle, OUTFIT_GREETING[outfit])
+        panels = OUTFIT_DRAPES.get(outfit, {}) if outfit else DRAPES.get(name, {})
+        for anchor, slots in panels.items():
+            for slot in slots:
+                if not self.api.model_bind_drape(self.handle, slot.encode(), anchor.encode()):
+                    self.close()
+                    raise RuntimeError(f"无法绑定{name}的衣料插槽 {slot}")
+        if separate_broom and self.has_walk_broom:
+            self.api.model_separate_broom(self.handle)
+        window = OUTFIT_BLINK.get(outfit) if outfit else BLINK_WINDOWS.get(profile.asset)
+        if window is not None:
+            self.api.model_bind_blink(self.handle, *window)
+        # The original Amiya's walk and relax clips and the illustrated
+        # costume have no repeating blink track.
+        self.blink_period = 3.7 if not profile.left or (outfit and not window) else 4.3 if profile.motion_asset else 0.
+        self.blink_clock = 0.
+        self.lid_phase = None
+        self.sitting = False
         layout = (ct.c_float * 2)()
         self.api.model_layout(self.handle, layout)
         self.horizontal_reach = layout[0]
@@ -269,7 +328,8 @@ class Rig:
         self.set_scale(factor)
 
     def paints_mesh(self):
-        return self.mesh_enabled and self.costume is None and self.turn_phase is None and self.rear_pose is None
+        return (self.mesh_enabled and not self.wheelchair and self.costume is None
+                and self.turn_phase is None and self.rear_pose is None)
 
     def set_render_density(self, device_ratio):
         """用窗体的设备像素比 device_ratio 更新缓冲，返回是否需要重绘。"""
@@ -295,33 +355,76 @@ class Rig:
 
     def set_scale(self, factor):
         """按标准体型倍率 factor 更新高度、坐姿范围和走路速度。"""
-        self.scale = DENSITY * factor
-        self.standing_height = self.standing_reach * self.scale / DENSITY
+        model_scale = DESKTOP_BASE_SCALE * factor
+        self.scale = DENSITY * model_scale
+        self.standing_height = self.standing_reach * model_scale
         if self.turn_view:
             self.turn_view.height = None
-        self.seated_height = self.seated_reach * self.scale / DENSITY
-        self.seat_bounds = tuple(v * self.scale / DENSITY for v in self.seat_extents)
-        self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
-        radius = math.ceil(FRAME_RADIUS * factor) * DENSITY
+        self.seated_height = self.seated_reach * model_scale
+        self.seat_bounds = tuple(v * model_scale for v in self.seat_extents)
+        self.walk_speed = self.api.model_walk_speed(self.handle) * model_scale
+        radius = math.ceil(FRAME_RADIUS * model_scale) * DENSITY
         self.size = 2 * radius
-        self.base = QPointF(radius, math.ceil(FRAME_HEADROOM * factor) * DENSITY)
+        self.base = QPointF(radius, math.ceil(FRAME_HEADROOM * model_scale) * DENSITY)
         self.set_render_density(self.device_ratio)
+        if self.wheelchair:
+            self.wheelchair_layout = wheelchair_layout(self)
+            self.turn_projection = seat_projection(self)
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, walk_broom=False, redraw=True):
+    def set_wheelchair(self, enabled):
+        """切换通用轮椅。蕾缪安始终使用她自己的轮椅动画。"""
+        if self.name == LEMUEN or self.wheelchair == enabled:
+            return
+        self.wheelchair = bool(enabled)
+        self.wheelchair_layout = None
+        if self.wheelchair:
+            self.sit()
+        else:
+            self.walk(self._moving)
+        # Finish the authored Sit mix before anchoring the wheels to the floor.
+        self.step(.4, 0, 0., 0., redraw=False)
+        self.chair_travel = 0.
+        self.draw()
+
+    def set_mount_visible(self, visible):
+        """设置坐骑显示偏好，下一帧起生效。"""
+        self.mount_enabled = self.has_mount and bool(visible)
+
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, walk_broom=False, mount_visible=None, blink=None, redraw=True):
         """推进骨骼一帧，叠加抓取、举手、持物或舞蹈姿态。
 
         dt 以秒计，side 为骨骼侧别，weight 为抓取权重，tilt 使用弧度。
         air、lag、impact 控制悬垂、滞后与着地缓冲。face 选择表情。
         flip 为躯干、大腿、小腿、上臂、前臂角度和手臂权重组成的六元组。
         hands 为举手权重，grip 为抓取类型，seat_swing 为坐姿摆脚幅度。
+        blink 可指定本帧眨眼相位。锁定闭眼表情时保留闭合姿势。
 
         dance 依次接受拍数、总混合、脚步、重拍、应援跳与挥手的六项数据。
         tracks、footwork、soft、stage 为参考舞步、步法、轻柔与舞台动作权重。
         quiet 为摇头权重，turn 为转身相位，rear_pose 为背身动作名、循环和转身相位。
         walk_broom 为真时，有原版扫帚的角色在步行和悬停时显示它。
+        mount_visible 为假时临时下地，不改变坐骑显示偏好。
 
         redraw 为假时可继续修改骨骼再统一绘制。返回舞步抬升的逻辑像素数。
         """
+        if self.wheelchair:
+            flip = dance = None
+            walk_broom = False
+            weight = air = lag = impact = 0.
+            if self._moving:
+                self.chair_travel += dt * self.walk_speed
+        if self.has_mount:
+            dismount = (dance is not None or flip is not None or
+                        weight > .001 or air > .001 or impact > .001 or
+                        self.carrying or self.carry_mix > .002)
+            show = self.mount_enabled and not self.mount_suspended and mount_visible is not False and not dismount
+            self.mount_visible = bool(self.api.model_set_mount_visible(self.handle, show, dt))
+        period = 3.7 if self.has_mount and not self.mount_visible else self.blink_period
+        if period and (not self.sitting or self.costume is not None):
+            self.blink_clock = (self.blink_clock+dt) % period
+            if blink is None:
+                blink = blink_phase(self.blink_clock-(period-BLINK_DURATION))
+        self.lid_phase = CLOSED_PHASE if face in (3, 6) else blink
         show_broom = self.has_walk_broom and walk_broom and not self.carrying
         if show_broom or self.walk_broom_mix:
             fade = dt/.15 if dt > 0. else 1.
@@ -346,6 +449,9 @@ class Rig:
                                               *footwork, *soft, stage_weights) * self.scale/DENSITY
         if redraw:
             self.draw()
+        elif self.wheelchair:
+            self.wheelchair_layout = wheelchair_layout(self)
+            self.turn_projection = seat_projection(self)
         elif self.turn_phase is None and self.rear_pose is None:
             self.turn_projection = None
         return lift
@@ -365,6 +471,23 @@ class Rig:
 
     def set_action_face(self, face):
         self.api.model_action_face(self.handle, face)
+        if face in (3, 6):
+            self.set_blink(CLOSED_PHASE)
+
+    def set_blink(self, phase):
+        """Play one phase of the eyelid track over the current sampled pose."""
+        self.lid_phase = phase
+
+    def mouth(self):
+        """Return the posed mouth contact in logical rig coordinates."""
+        if self.costume:
+            point = self.costume.mouth(self)
+        else:
+            xy = (ct.c_float * 2)()
+            self.api.model_mouth(self.handle, xy)
+            point = QPointF(xy[0], -xy[1])
+        point *= self.scale / DENSITY
+        return self.turn_projection.map(point) if self.turn_projection else point
 
     def set_broom(self, visibility, extension=0.):
         # A staged broom ride controls its own fade and shaft extension.
@@ -379,6 +502,24 @@ class Rig:
             scale = self.scale/DENSITY
             return side.value, QPointF(xyz[0], -xyz[1])*scale, xyz[2]*scale
         return None
+
+    def broom_sprite(self, ratio):
+        """Rasterize just the posed broom at the target screen's density."""
+        if not self.has_walk_broom:
+            return None
+        bounds = (ct.c_float * 4)()
+        if not self.api.model_broom_bounds(self.handle, bounds):
+            return None
+        scale = self.scale*ratio/DENSITY
+        left, top, right, bottom = bounds
+        rect = QRectF(left*scale, -top*scale, (right-left)*scale, (top-bottom)*scale).toAlignedRect()
+        image = QImage(rect.size(), QImage.Format_RGBA8888_Premultiplied)
+        image.fill(Qt.transparent)
+        self.api.model_draw_broom_tile(self.handle, int(VoidPtr(image.bits())), image.width(), image.height(),
+                                      image.bytesPerLine()//4, self.texture, self.width, self.height,
+                                      scale, -rect.x(), -rect.y())
+        image.setDevicePixelRatio(ratio)
+        return QPointF(rect.topLeft())/ratio, image
 
     def halo_bounds(self, mode):
         """设置光环模式并返回当前附件的逻辑坐标边界。"""
@@ -401,14 +542,18 @@ class Rig:
         """将走路动画定位到指定的归一化相位。"""
         self.api.model_set_walk_phase(self.handle, phase)
 
-    def paint(self, painter):
-        """将裁剪后的帧绘制到骨骼局部坐标，返回覆盖的目标矩形。"""
+    def paint_rect(self):
+        """返回裁剪后的骨骼帧在局部坐标中的范围。"""
         # Keep the skeleton origin fixed while skipping the transparent atlas margins.
         unit = self.size / (DENSITY * self.frame.width())
         rect = self.paint_region
-        target = QRectF(rect.x()*unit-self.base.x()/DENSITY, rect.y()*unit-self.base.y()/DENSITY,
-                        rect.width()*unit, rect.height()*unit)
-        painter.drawImage(target, self.frame, QRectF(rect))
+        return QRectF(rect.x()*unit-self.base.x()/DENSITY, rect.y()*unit-self.base.y()/DENSITY,
+                      rect.width()*unit, rect.height()*unit)
+
+    def paint(self, painter):
+        """将裁剪后的帧绘制到骨骼局部坐标，返回覆盖的目标矩形。"""
+        target = self.paint_rect()
+        painter.drawImage(target, self.frame, QRectF(self.paint_region))
         return target
 
     def front_region(self, multiplier):
@@ -429,10 +574,13 @@ class Rig:
             self.set_render_density(self.device_ratio)
         if self.turn_phase is None and self.rear_pose is None:
             self.draw_front()
+            if self.wheelchair:
+                self.wheelchair_layout = compose_wheelchair(self, self.chair_travel)
+                self.turn_projection = seat_projection(self)
             return
         if self.turn_view is None:
             from deskpet.animation.dance_turn import DanceTurn
-            self.turn_view = DanceTurn(self.name)
+            self.turn_view = DanceTurn(self.name, outfit=self.outfit)
         multiplier = self.frame.width() / self.size
         self.turn_projection = self.turn_view.composite(
             self, self.rear_pose[2] if self.rear_pose else self.turn_phase, self.base*multiplier,
@@ -452,6 +600,8 @@ class Rig:
     def draw_front(self, *, rasterize=True):
         """生成正面画面。GPU 路径仅在 CPU 生成一倍命中帧，同时导出网格。"""
         self.mesh_frame = None
+        if self.lid_phase is not None and self.costume is None:
+            self.api.model_blink(self.handle, eyelid_closure(self.lid_phase), self.lid_phase > CLOSED_PHASE)
         pixels = self.frame.width()
         multiplier = pixels / self.size
         if self.costume:
@@ -503,6 +653,13 @@ class Rig:
 
     def support(self, angle=0.):
         """返回指定倾角下两侧脚底的横坐标、支撑高度和左脚承重权重。"""
+        if self.wheelchair_layout is not None:
+            ground = self.wheelchair_layout.ground
+            half = 65. * self.wheelchair_layout.unit
+            c, s = math.cos(angle), math.sin(angle)
+            x = c*ground.x() - s*ground.y()
+            low = -c*ground.y() - s*ground.x() - abs(s)*half
+            return x-c*half, x+c*half, low, .5
         feet = (ct.c_float * 4)()
         self.api.model_support(self.handle, angle, feet)
         scale = self.scale / DENSITY
@@ -516,6 +673,13 @@ class Rig:
         """返回指定一侧肩关节在当前姿态中的逻辑坐标。"""
         xy = (ct.c_float * 2)()
         self.api.model_shoulder(self.handle, side, xy)
+        point = QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
+        return self.turn_projection.map(point) if self.turn_projection else point
+
+    def elbow(self, side):
+        """返回指定一侧肘关节在当前姿态中的逻辑坐标。"""
+        xy = (ct.c_float * 2)()
+        self.api.model_elbow(self.handle, side, xy)
         point = QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
         return self.turn_projection.map(point) if self.turn_projection else point
 
@@ -540,10 +704,11 @@ class Rig:
         return self.api.model_sole_support_drop(self.handle, side, target.x()*factor, -target.y()*factor,
                                                 -pitch, up.x(), -up.y())/factor
 
-    def aim_hand(self, side, target, weight=1., *, redraw=True):
+    def aim_hand(self, side, target, weight=1., *, redraw=True, elbow_down=False):
         """以 side 指定的一侧手臂做 IK，使手掌伸向 target。
 
         target 为骨骼局部的逻辑像素。weight 控制混合比例，redraw 控制立即绘制。
+        elbow_down 为真时让肘部从下方绕向落点。
         """
         if weight <= 0.:
             return
@@ -553,7 +718,8 @@ class Rig:
                 return
             target = inverse.map(target)
         factor = DENSITY / self.scale
-        self.api.model_aim_hand(self.handle, side, target.x()*factor, -target.y()*factor, min(1., weight))
+        solve = self.api.model_aim_hand_low if elbow_down else self.api.model_aim_hand
+        solve(self.handle, side, target.x()*factor, -target.y()*factor, min(1., weight))
         if redraw:
             self.draw()
 
@@ -562,7 +728,7 @@ class Rig:
 
         redraw 为假时可在重绘之前继续读取新的肩部或髋部位置。
         """
-        if depth > 0.:
+        if depth > 0. and not uses_wheelchair(self):
             self.api.model_crouch(self.handle, depth * DENSITY / self.scale)
             if redraw:
                 self.draw()
@@ -588,10 +754,10 @@ class Rig:
             if redraw:
                 self.draw()
 
-    def _arm_tile(self, side):
-        """将指定一侧手臂单独渲染到用于遮挡合成的像素图块。"""
+    def _parts_tile(self, parts):
+        """按部位掩码选取当前骨骼帧中实际需要栅格化的图块。"""
         points = (ct.c_float * 4)()
-        if not self.api.model_arm_bounds(self.handle, side, points):
+        if not self.api.model_parts_bounds(self.handle, parts, points):
             return QRect(), QRectF()
         left, top, right, bottom = points
         multiplier = self.frame.width() / self.size
@@ -607,35 +773,58 @@ class Rig:
 
     def arm_bounds(self, side):
         """返回指定一侧手臂在骨骼局部逻辑坐标中的绘制边界。"""
+        return self.parts_bounds(self._arm_parts(side))
+
+    def _arm_parts(self, side):
+        if len(self.profile.hand_sides) == 1:
+            side = self.profile.hand_sides[0]
+        return UPPER_ARM[side] | FOREARM[side] | PALM[side]
+
+    def parts_bounds(self, parts):
+        """返回选中部位在骨骼局部坐标中的绘制范围。"""
+        parts &= ALL_PARTS
+        if not parts:
+            return QRectF()
+        if parts == ALL_PARTS:
+            return self.paint_rect()
         if self.costume:
-            rect = self.costume.arm_bounds(side)
+            rect = self.costume.parts_bounds(parts, self)
             factor = self.scale / DENSITY
             rect = QRectF(rect.topLeft()*factor, rect.bottomRight()*factor).adjusted(-1., -1., 1., 1.)
         else:
-            _, rect = self._arm_tile(side)
+            _, rect = self._parts_tile(parts)
         return self.turn_projection.mapRect(rect) if self.turn_projection else rect
 
     def paint_arm(self, painter, side):
         """沿用骨骼的绘制变换，将指定一侧手臂叠画到其他精灵上。"""
+        return self.paint_parts(painter, self._arm_parts(side))
+
+    def paint_parts(self, painter, parts):
+        """按原始插槽顺序绘制位掩码包含的部位，支持 | 组合与 ~ 反选。"""
+        parts &= ALL_PARTS
+        if not parts:
+            return QRectF()
+        if parts == ALL_PARTS:
+            return self.paint(painter)
         painter.save()
         if self.turn_projection:
             painter.setTransform(self.turn_projection, True)
         if self.costume:
             factor = self.scale / DENSITY
             painter.scale(factor, factor)
-            self.costume.paint_arm(painter, side)
-            target = self.arm_bounds(side)
+            self.costume.paint_parts(painter, parts, self)
+            target = self.parts_bounds(parts)
         else:
-            rect, target = self._arm_tile(side)
+            rect, target = self._parts_tile(parts)
             if not rect.isEmpty():
                 tile = QImage(rect.size(), QImage.Format_RGBA8888_Premultiplied)
                 tile.fill(Qt.transparent)
                 multiplier = self.frame.width() / self.size
                 origin = self.base * multiplier
-                self.api.model_draw_arm_tile(self.handle, ct.addressof(ct.c_ubyte.from_buffer(tile.bits())),
-                                             tile.width(), tile.height(), tile.bytesPerLine()//4, self.texture,
-                                             self.width, self.height, self.scale*multiplier,
-                                             origin.x()-rect.x(), origin.y()-rect.y(), side)
+                self.api.model_draw_parts_tile(self.handle, ct.addressof(ct.c_ubyte.from_buffer(tile.bits())),
+                                               tile.width(), tile.height(), tile.bytesPerLine()//4, self.texture,
+                                               self.width, self.height, self.scale*multiplier,
+                                               origin.x()-rect.x(), origin.y()-rect.y(), parts)
                 painter.drawImage(target, tile)
             if self.turn_projection:
                 target = self.turn_projection.mapRect(target)
@@ -666,6 +855,7 @@ class Rig:
 
     def sit(self, arrival_duration=0.):
         """切入坐姿，可指定坐下过渡持续的秒数。"""
+        self.sitting = True
         if arrival_duration:
             self.api.model_perch(self.handle, arrival_duration)
         else:
@@ -673,6 +863,10 @@ class Rig:
 
     def walk(self, enabled):
         """根据开关切换骨骼的原始走路与待机动画。"""
+        self._moving = bool(enabled)
+        if self.wheelchair:
+            return
+        self.sitting = False
         self.api.model_motion(self.handle, enabled)
 
     def close(self):

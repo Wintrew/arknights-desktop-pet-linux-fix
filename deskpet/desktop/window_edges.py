@@ -266,11 +266,23 @@ def _mac_layer_api():
     """绑定 macOS 桌宠与宿主窗口同步层级所需的原生接口。"""
     from deskpet.animation.rig import load_library
     lib = load_library()
+    lib.pet_raise_overlay.argtypes = [ct.c_void_p]
+    lib.pet_raise_overlay.restype = None
     lib.pet_host_layer.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_int]
     lib.pet_host_layer.restype = ct.c_int
     lib.pet_window_exists.argtypes = [ct.c_uint32]
     lib.pet_window_exists.restype = ct.c_int
     return lib
+
+
+def raise_overlay(window):
+    """只调整浮层的前后顺序，避免 Cocoa 的 Qt raise 同时激活应用。"""
+    # Before a GUI application exists, platformName() reports the compiled
+    # default even when running pose calculations without native windows.
+    if QGuiApplication.instance() is not None and QGuiApplication.platformName() == "cocoa":
+        _mac_layer_api().pet_raise_overlay(int(window.winId()))
+    else:
+        window.raise_()
 
 
 @lru_cache(maxsize=1)

@@ -2,12 +2,16 @@
 from dataclasses import dataclass
 import math
 
+from deskpet.animation.interaction_props import INTERACTION_PROPS
+
 
 MAX_POLICY_BYTES = 16 * 1024
 MAX_REPEAT_COUNT = 16
 MAX_EXPANDED_NODES = 256
-PAIR_ACTIONS = ("drag", "carry", "high_five", "hand_run", "broom_ride")
-GESTURES = ("nod", "wave")
+PAIR_ACTIONS = ("drag", "carry", "high_five", "hug", "hand_run", "broom_ride", "push_wheelchair")
+TICKLE_DURATION = .85
+GESTURE_DURATIONS = {"nod": .80, "wave": 1.20, "bow": 1.25, "tickle": TICKLE_DURATION, "use_item": 2.4}
+GESTURES = tuple(GESTURE_DURATIONS)
 ACTIONS = (*GESTURES, *PAIR_ACTIONS, "pickup")
 ACTORS = ("self", "partner", "home")
 
@@ -49,10 +53,17 @@ def _validate_action(node, op):
                 raise ValueError("「hold」必须是 True 或 False")
             result["hold"] = hold
         return result
+    if op == "use_item":
+        _fields(node, "actor", "item", "duration_s")
+        item = node.get("item")
+        if not isinstance(item, str) or item not in INTERACTION_PROPS:
+            raise ValueError("「item」需要填写已登记的互动物件 ID")
+        return dict(op=op, actor=_actor(node, "actor", "self"), item=item,
+                    duration_s=_number(node, "duration_s", GESTURE_DURATIONS[op], .8, 5.))
     if op in GESTURES:
         _fields(node, "actor", "target", "duration_s", "intensity")
         result = dict(op=op, actor=_actor(node, "actor", "self"),
-                      duration_s=_number(node, "duration_s", .80 if op == "nod" else 1.20, .30, 3.),
+                      duration_s=_number(node, "duration_s", GESTURE_DURATIONS[op], .30, 3.),
                       intensity=_number(node, "intensity", .8, 0., 1.))
         if "target" in node:
             result["target"] = _actor(node, "target", "partner")

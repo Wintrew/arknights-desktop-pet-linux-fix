@@ -3,12 +3,14 @@ import ctypes as ct
 import os
 import re
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, QSettings, QSize, Qt
 from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
@@ -23,22 +25,28 @@ class RenderingTest(unittest.TestCase):
         """创建渲染、命中和透明窗口测试所用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
+    def setUp(self):
+        """命中测试使用独立配置，避免桌面开启的鼠标穿透影响结果。"""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        settings = QSettings(str(root / "render.ini"), QSettings.IniFormat)
+        self.enterContext(patch("pet.QSettings", return_value=settings))
+
     def test_desktop_sizes_keep_the_original_character_proportions(self):
-        """验证大档直接使用原始骨骼单位，三档按相同倍率改变身高和步幅。"""
+        """验证统一的桌面倍率保留素材身高差，三档同步缩放坐姿和步幅。"""
         standing = {}
         for name in ("水灯心", "星极", "阿米娅", "赫拉格", "大肥鱼"):
             rig = Rig(name)
             self.addCleanup(rig.close)
             standing[name] = rig.standing_height
             speed = rig.walk_speed
-            for factor in (1., .8, .6):
+            for factor, model_scale in ((1., .5), (.8, .4), (.6, .3)):
                 with self.subTest(name=name, factor=factor):
                     rig.set_scale(factor)
-                    self.assertAlmostEqual(rig.scale / DENSITY, factor)
-                    self.assertAlmostEqual(rig.standing_height, rig.standing_reach*factor)
-                    self.assertAlmostEqual(rig.seated_height, rig.seated_reach*factor)
+                    self.assertAlmostEqual(rig.scale / DENSITY, model_scale)
+                    self.assertAlmostEqual(rig.standing_height, rig.standing_reach*model_scale)
+                    self.assertAlmostEqual(rig.seated_height, rig.seated_reach*model_scale)
                     self.assertAlmostEqual(rig.walk_speed, speed*factor)
-        self.assertGreater(standing["赫拉格"] - standing["水灯心"], 60.)
+        self.assertGreater(standing["赫拉格"] - standing["水灯心"], 30.)
 
     def test_tall_operator_keeps_its_full_outline_at_the_screen_edge(self):
         """验证大档窗体和跨屏窗体都给高个干员留出足够空间。"""
@@ -50,7 +58,8 @@ class RenderingTest(unittest.TestCase):
         pet.root.setX(area.center().x())
         pet.redraw()
         outline = pet.body_region.boundingRect()
-        self.assertGreater(outline.height(), 420)
+        self.assertGreater(outline.height(), 210)
+        self.assertLess(outline.height(), 240)
         self.assertGreater(outline.top(), 0)
 
         pet.start_exit(1)
@@ -109,7 +118,10 @@ class RenderingTest(unittest.TestCase):
                 pet.paint_front(painter)
                 painter.end()
                 painted = visible_region(clean, pet.size())
-                self.assertEqual(pet.mask(), painted)
+                painter = QPainter(clean)
+                pet.paint_overlays(painter)
+                painter.end()
+                self.assertEqual(pet.mask(), visible_region(clean, pet.size()))
                 self.assertTrue((pet.input_region - painted).isEmpty())
                 for kind, side, center, _ in pet.grip_targets():
                     self.assertTrue(pet.input_region.contains(center.toPoint()))
@@ -281,7 +293,6 @@ class RenderingTest(unittest.TestCase):
                 pet.redraw()
                 backing = pet.frame.copy()
                 pet.owner = ""
-                pet.name_rect = QRect()
                 for facing, angle in ((-1, -.2), (1, 0.), (-1, .7)):
                     pet.facing, pet.angle = facing, angle
                     pet.root.setX(pet.root.x()+12.25)
@@ -301,11 +312,14 @@ class RenderingTest(unittest.TestCase):
                     painter.setRenderHint(QPainter.SmoothPixmapTransform)
                     pet.paint_front(painter)
                     painter.end()
-                    self.assertEqual(backing, clean)
-                    self.assertEqual(pet.frame, clean)
                     mask = clean.scaled(pet.size()).createAlphaMask(Qt.ThresholdDither)
                     mask.setDevicePixelRatio(1.)
                     reference = QRegion(QBitmap.fromImage(mask))
+                    painter = QPainter(clean)
+                    pet.paint_overlays(painter)
+                    painter.end()
+                    self.assertEqual(backing, clean)
+                    self.assertEqual(pet.frame, clean)
                     # Test both sides of jagged silhouette edges while the
                     # interaction path is still reading single alpha samples.
                     for rect in reference:
@@ -313,6 +327,31 @@ class RenderingTest(unittest.TestCase):
                                       rect.bottomRight(), rect.bottomRight()+QPoint(1, 0)):
                             self.assertEqual(pet.input_contains(point), reference.contains(point))
                     self.assertEqual(pet.input_region, reference)
+
+    def test_cocoa_repaints_mask_padding_when_hover_controls_appear(self):
+        """悬停扩大绘制遮罩时，刷新旧耳尖和名字可能残留的透明边距。"""
+        pet = Amiya("新约能天使", size=100, owner="访客")
+        self.addCleanup(pet.rig.close)
+        self.addCleanup(pet.close)
+        pet.timer.stop()
+        pet.native_shape = True
+        pet.mouse_passthrough = False
+        with patch.object(pet, "cocoa_pointer"):
+            pet.redraw()
+            walking_mask = pet.mask().boundingRect()
+            pet.mode = "hover"
+            pet.hover_area = pet.body_region
+            pet.hover_time = 1.2
+            with patch.object(pet, "update") as update:
+                pet.redraw()
+                hover_mask = pet.mask().boundingRect()
+                self.assertLess(hover_mask.top(), walking_mask.top())
+                dirty, = update.call_args.args
+                self.assertTrue(dirty.contains(walking_mask.united(hover_mask)))
+                update.reset_mock()
+                pet.redraw()
+                self.assertEqual(pet.mask().boundingRect(), hover_mask)
+                update.assert_called_once_with(pet._painted_bounds)
 
     def test_fully_hidden_portal_frame_never_resets_to_rectangular_input(self):
         """验证角色被传送门完全裁掉时透明窗体不会恢复矩形命中。"""

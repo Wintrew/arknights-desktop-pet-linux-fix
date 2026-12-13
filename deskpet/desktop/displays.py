@@ -1,5 +1,7 @@
 """Walking routes across Qt virtual desktops."""
 
+from deskpet.desktop.screen_edges import DOWN, RIGHT, edge_position, project
+
 
 def ordered_displays(siblings):
     """合并几何相同的镜像屏，再按桌面上的列与纵向位置排序。"""
@@ -37,3 +39,19 @@ def display_distance(current, target):
         return None
     rectangles = [s.geometry().getRect() for s in ordered_displays(siblings)]
     return rectangles.index(target.geometry().getRect()) - rectangles.index(current.geometry().getRect())
+
+
+def adjacent_display(current, direction, root):
+    """Find a display across the edge where the pet is currently walking."""
+    rect = current.geometry()
+    edge = edge_position(rect, direction)
+    sign = 1 if direction > 0 else -1
+    tangent = DOWN if abs(direction) == 1 else RIGHT
+    position = project(root, tangent)
+    candidates = []
+    for screen in ordered_displays(current.virtualSiblings()):
+        other = screen.geometry()
+        gap = sign*(edge_position(other, -direction)-edge)
+        if gap >= 0 and edge_position(other, -tangent) <= position < edge_position(other, tangent):
+            candidates.append((gap, screen))
+    return min(candidates, key=lambda candidate: candidate[0], default=(0, None))[1]

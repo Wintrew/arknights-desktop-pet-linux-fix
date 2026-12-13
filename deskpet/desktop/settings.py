@@ -1,14 +1,19 @@
 """Shared, non-modal settings for the pet and the system tray."""
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QPainter, QPen
+from time import perf_counter
+
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLineEdit,
     QMessageBox, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from deskpet import SUPPORT_GROUP
 from deskpet.animation.music import FOOTWORK_MOVES, REAR_MOVES, REFERENCE_MOVES, SOFT_MOVES, STAGE_MOVES
 from deskpet.desktop import autostart
 from deskpet.desktop.frame_rate import FRAME_RATES
+from deskpet.desktop.screen_edges import EDGE_LABELS
+from deskpet.desktop.updates import REPOSITORY_URL, ReleaseChecker
 from deskpet.network.file_widgets import DIALOG_STYLE, TrustPanel, label
 
 
@@ -82,6 +87,12 @@ def row(layout, title, control, detail=None):
     layout.addLayout(line)
 
 
+def section(layout, title):
+    heading = label(title, layout.parentWidget(), 14, True)
+    heading.setObjectName("section")
+    layout.addWidget(heading)
+
+
 class ChoiceBox(QComboBox):
     """自绘深色下拉箭头，滚动页面时不意外切换选项。"""
 
@@ -117,6 +128,8 @@ class SettingsDialog(QDialog):
         super().__init__()
         self.home = home
         self.desk = home.desktop
+        self.updates = self.desk.updates if self.desk else ReleaseChecker(home.settings, self)
+        self._fps_sample = (perf_counter(), home.rendered_frame_count)
         self.setWindowTitle("明日方舟桌宠 · 设置")
         self.setStyleSheet(STYLE)
         layout = QVBoxLayout(self)
@@ -126,7 +139,8 @@ class SettingsDialog(QDialog):
         self.general_page(sizes)
         if self.desk:
             self.network_page()
-            self.tabs.currentChanged.connect(self.refresh)
+        self.support_page()
+        self.tabs.currentChanged.connect(self.refresh)
         self.refresh()
         # Window and action state may change while this non-modal window remains open.
         self.timer = QTimer(self)
@@ -154,12 +168,7 @@ class SettingsDialog(QDialog):
         home = self.home
         layout = self.page("常规")
 
-        def section(title):
-            heading = label(title, self, 14, True)
-            heading.setObjectName("section")
-            layout.addWidget(heading)
-
-        section("角色与动作")
+        section(layout, "角色与动作")
         self.role = QPushButton()
         self.role.setMinimumWidth(176)
         self.role.setAutoDefault(False)
@@ -177,23 +186,63 @@ class SettingsDialog(QDialog):
         self.moves = choice(((name, name) for name in moves), home.dance_choice,
                             lambda value: setattr(home, "dance_choice", value))
         row(layout, "舞步", self.moves)
+        if self.desk:
+            director = self.desk.social
+            self.social = Switch(director.enabled, director.set_enabled)
+            self.social_status = label(director.status, self, 12)
+            self.social_status.setWordWrap(True)
+            row(layout, "干员自主互动（千问）", self.social, self.social_status)
+            detail = label("开启后会向阿里云发送相遇干员的角色卡、相对站位和可选动作，使用本机的 API 额度。", self, 12)
+            detail.setWordWrap(True)
+            detail.setObjectName("muted")
+            layout.addWidget(detail)
         layout.addSpacing(4)
-        section("显示与运行")
+        section(layout, "显示与运行")
         self.opacity = choice(((f"{value}% 不透明", value) for value in range(100, 19, -10)),
                               home.opacity_percent, home.set_character_opacity)
         row(layout, "人物透明度", self.opacity)
+        self.head_labels = Switch(home.show_head_labels, home.set_show_head_labels)
+        detail = label("关闭后隐藏名字。蓝色箭头代表自己，绿色代表好友，单机访客无箭头。", self, 12)
+        detail.setWordWrap(True)
+        row(layout, "显示头部标签", self.head_labels, detail)
+        if self.desk:
+            self.fullscreen = Switch(self.desk.show_in_fullscreen, self.desk.set_show_in_fullscreen)
+            detail = label("关闭后，其他应用全屏时隐藏该屏幕上的干员和道具，退出全屏后恢复。", self, 12)
+            detail.setWordWrap(True)
+            row(layout, "全屏时显示桌宠", self.fullscreen, detail)
         self.passthrough = Switch(home.mouse_passthrough, home.set_mouse_passthrough)
         row(layout, "鼠标穿透", self.passthrough, label("隐藏媒体控制，从菜单栏或托盘恢复", self, 12))
-        self.fps = choice(((f"{rate} FPS", rate) for rate in FRAME_RATES), home.frame_rate, home.set_frame_rate)
-        row(layout, "最高渲染帧率", self.fps, label("适用于本机桌宠和所有访客", self, 12))
+        self.fps = choice(((f"{rate} FPS", rate) for rate in FRAME_RATES), home.frame_rate, self.change_frame_rate)
+        self.actual_fps = label("本机实时帧率采样中…", self, 12)
+        self.actual_fps.setToolTip("每秒更新本机角色的实际绘制帧率。帧率上限也适用于所有访客。")
+        row(layout, "最高渲染帧率", self.fps, self.actual_fps)
+        if QApplication.platformName() == "windows":
+            from deskpet.desktop.windows_performance import GPU_SETTING, render_adapters
+
+            options = [("系统默认", "")]
+            options.extend((f"{gpu.name}（适配器 {gpu.index}）", gpu.key) for gpu in render_adapters())
+            saved = home.settings.value(GPU_SETTING, "", type=str)
+            if saved and all(key != saved for _, key in options):
+                options.append(("已保存的 GPU 当前不可用", saved))
+            self.gpu = choice(options, saved, lambda key: home.settings.setValue(GPU_SETTING, key))
+            self.gpu.setMaximumWidth(310)
+            self.gpu_status = label("重启桌宠后生效", self, 12)
+            self.gpu_status.setWordWrap(True)
+            row(layout, "渲染 GPU", self.gpu, self.gpu_status)
         self.seating = Switch(home.window_seating_enabled, home.set_window_seating_enabled)
         row(layout, "允许坐上窗沿", self.seating)
+        self.gravity = choice(EDGE_LABELS, home.gravity_direction, home.set_gravity_direction)
+        row(layout, "重力方向", self.gravity)
+        self.orbit = Switch(home.orbit_enabled, home.set_orbit_enabled)
+        detail = label("沿屏幕四边行走，抵达外侧边缘时可触发局域网串门", self, 12)
+        detail.setWordWrap(True)
+        row(layout, "环绕模式", self.orbit, detail)
         if self.desk:
             self.pet_limit = choice(((f"{limit} 人", limit) for limit in self.desk.PET_LIMITS),
                                     self.desk.desktop_pet_limit, self.desk.set_desktop_pet_limit)
             row(layout, "桌面人数上限", self.pet_limit, label("局域网来访和送件优先，单机访客会让位", self, 12))
             self.visits = Switch(self.desk.local_visit_timer.isActive(), self.desk.set_local_visits)
-            row(layout, "单机随机串门", self.visits)
+            row(layout, "单机随机串门", self.visits, label("在「切换干员」里右键头像可屏蔽或解除屏蔽", self, 12))
         self.startup = Switch(False, self.set_startup)
         try:
             self.startup.setChecked(autostart.is_enabled())
@@ -204,12 +253,29 @@ class SettingsDialog(QDialog):
         layout.addStretch()
 
     def change_size(self, value):
-        """离窗或穿屏动作开始时可能已有打开的下拉框。"""
-        if self.home.descent is None and not self.home.pointer_locked():
+        """在同一帧应用本机和所有桌面访客的体型。"""
+        if self.desk is not None:
+            self.desk.set_character_size(value)
+        else:
             self.home.interactionStarted.emit()
             self.home.set_character_size(value)
-        elif self.sizes.currentData() != self.home.size_percent:
-            self.sizes.setCurrentIndex(self.sizes.findData(self.home.size_percent))
+
+    def change_frame_rate(self, rate):
+        self.home.set_frame_rate(rate)
+        self._fps_sample = (perf_counter(), self.home.rendered_frame_count)
+        self.actual_fps.setText("本机实时帧率采样中…")
+
+    def refresh_frame_rate(self):
+        now, count = perf_counter(), self.home.rendered_frame_count
+        if not self.home.isVisible() or self.home.isMinimized():
+            self.actual_fps.setText("本机角色暂未显示")
+            self._fps_sample = (now, count)
+            return
+        started, previous = self._fps_sample
+        elapsed = now-started
+        if elapsed >= .8:
+            self.actual_fps.setText(f"本机实时 {(count-previous)/elapsed:.0f} FPS")
+            self._fps_sample = (now, count)
 
     def pick_role(self):
         """选择器关闭后立即显示新角色。"""
@@ -246,6 +312,42 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.trust)
         layout.addStretch()
 
+    def support_page(self):
+        layout = self.page("帮助与支持")
+        self.copy_group = QPushButton("复制群号")
+        self.copy_group.clicked.connect(self.copy_support_group)
+        row(layout, f"QQ 群 {SUPPORT_GROUP}", self.copy_group, label("Rhine桌宠开发计划 · 使用帮助与反馈", self, 12))
+        self.repository = QPushButton("打开 GitHub")
+        self.repository.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(REPOSITORY_URL)))
+        row(layout, "项目代码仓库", self.repository)
+
+        layout.addSpacing(8)
+        section(layout, "版本更新")
+        self.auto_update = Switch(self.updates.automatic, self.updates.set_automatic)
+        row(layout, "自动检查更新", self.auto_update, label("启动后查询正式版，运行期间每天复查", self, 12))
+        self.check_update = QPushButton("检查更新")
+        self.check_update.clicked.connect(lambda: self.updates.check())
+        self.update_status = label("", self, 12)
+        self.update_status.setWordWrap(True)
+        row(layout, f"当前版本 {self.updates.version or '未知'}", self.check_update, self.update_status)
+        self.open_release = QPushButton()
+        self.open_release.clicked.connect(self.updates.open_release)
+        row(layout, "GitHub 发布页", self.open_release)
+        layout.addStretch()
+        self.updates.changed.connect(self.refresh_update)
+        self.refresh_update()
+
+    def copy_support_group(self):
+        QApplication.clipboard().setText(SUPPORT_GROUP)
+        self.copy_group.setText("已复制")
+        QTimer.singleShot(1500, self.copy_group, lambda: self.copy_group.setText("复制群号"))
+
+    def refresh_update(self):
+        self.update_status.setText(self.updates.status)
+        self.check_update.setEnabled(not self.updates.checking)
+        tag = self.updates.release_tag
+        self.open_release.setText(f"查看 {tag}" if tag else "打开发布页")
+
     def save_name(self):
         if self.name.text() != self.desk.net.name:
             self.desk.set_name(self.name.text())
@@ -256,19 +358,33 @@ class SettingsDialog(QDialog):
         self.refresh()
 
     def show_network(self):
+        if not self.desk:
+            return
         if self.tabs.currentIndex() == 1:
             self.refresh()
         else:
             self.tabs.setCurrentIndex(1)
 
     def refresh(self):
-        """只刷新正在查看的页面，不覆盖正在输入的名字。"""
+        """刷新实际帧率和当前页面，保留正在输入的名字。"""
+        self.refresh_frame_rate()
+        if hasattr(self, "gpu_status"):
+            display = self.home.gpu_display
+            if display and display.available and display.adapter:
+                status = f"当前使用 {display.adapter}。更改后重启桌宠。"
+            elif display and not display.available:
+                status = "当前使用软件渲染。更改后重启桌宠。"
+            else:
+                status = "更改后重启桌宠。"
+            self.gpu_status.setText(status)
         if self.tabs.currentIndex() == 0:
+            if self.desk:
+                self.social_status.setText(self.desk.social.status)
             self.passthrough.setChecked(self.home.mouse_passthrough)
             self.role.setText(self.home.rig.name + "…")
             self.role.setEnabled(self.home.can_switch_role and not self.home.pointer_locked())
             self.sizes.setEnabled(self.home.descent is None and not self.home.pointer_locked())
-        else:
+        elif self.desk and self.tabs.currentIndex() == 1:
             net = self.desk.net
             self.network.setChecked(bool(net.identity))
             self.discovered.setText(f"已发现 {len(net.destinations())} 台电脑" if net.identity else "已关闭")

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLa
                                QVBoxLayout, QWidget)
 
 from deskpet.animation.portraits import portrait
+from deskpet.desktop.window_edges import raise_overlay
 
 
 FILE_SHELF_MIME = "application/x-ark-desktop-pet-file-shelf"
@@ -371,7 +372,7 @@ class DiscardCorner(QWidget):
     """One drag-scoped drop target on each desktop's available top-right corner."""
     def __init__(self, screen, token):
         """在指定屏幕创建当前拖拽令牌专用的三角丢弃区。"""
-        super().__init__(None, overlay_flags())
+        super().__init__(None, overlay_flags() | Qt.NoDropShadowWindowHint)
         prepare_overlay(self)
         self.token = token
         self.discarded = self.hovering = False
@@ -606,17 +607,18 @@ class FileShelf(QWidget):
     def place(self, pet, stack_offset=0):
         """把浮条安排在角色或其按钮上方，并限制在对应的显示屏内。"""
         area = pet.display.availableGeometry()
-        if pet.mode in ("walk", "hover", "cross", "enter", "exit", "portal-enter", "portal-exit"):
+        if (pet.mode in ("walk", "hover", "cross", "enter", "exit", "portal-enter", "portal-exit")
+                and not pet.control.depth and not pet.control.jump):
             # The rig measures its full standing height over a walking cycle.
             # A moving hand, ear, or packet should never steer the label.
             center = round(pet.root.x())
             top = round(area.bottom() - 6 - pet.rig.standing_height)
-            if not pet.name_rect.isEmpty():
-                top -= 25
+            if not pet.badge_rect.isEmpty():
+                top -= pet.badge_rect.height()+3
         else:
             bounds = pet.body_region.boundingRect().translated(pet.pos())
             center, top = bounds.center().x(), bounds.top()
-        for rect in (pet.name_rect, pet.media_hover_bridge):
+        for rect in (pet.badge_rect, pet.media_hover_bridge):
             if not rect.isEmpty():
                 top = min(top, pet.y()+rect.top())
         x = min(max(area.left(), center-self.width()//2), max(area.left(), area.right()+1-self.width()))
@@ -708,7 +710,7 @@ class FileShelf(QWidget):
             self.dragActiveChanged.emit()
             for corner in corners:
                 corner.show()
-                corner.raise_()
+                raise_overlay(corner)
             action = mac_file_drag(payload, token) if available and QApplication.platformName() == "cocoa" else None
             if action is None:
                 action = drag.exec(Qt.CopyAction | Qt.LinkAction, Qt.CopyAction)

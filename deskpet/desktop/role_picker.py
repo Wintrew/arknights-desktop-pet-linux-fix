@@ -1,36 +1,102 @@
-"""Choose a desktop pet from a scrollable portrait grid."""
+"""Choose an operator and preview their outfits before switching."""
 from threading import Event
 
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, QThreadPool, QUrl, Signal, Slot
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtCore import QObject, QSize, Qt, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QDialog, QHBoxLayout, QLabel, QListView, QListWidget, QListWidgetItem,
-    QProgressBar, QPushButton, QStyle, QStyledItemDelegate, QVBoxLayout,
+    QAbstractItemView, QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMenu, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout,
 )
 
-from deskpet.animation.portraits import portrait
+from deskpet import SUPPORT_GROUP
+from deskpet.animation.outfits import CATEGORIES, CATEGORY_BY_ROLE, outfit_available, outfit_choices
+from deskpet.animation.portraits import portrait, portrait_preview
 from deskpet.animation.role_assets import (
-    PackError, copied_archive, download_role_pack, pack_directory, prepare_role, role_available,
+    PackError, copied_archive, download_role_pack, install_role_pack, pack_directory, prepare_role, role_available,
 )
 from deskpet.animation.roster import ROSTER
+from deskpet.desktop.role_cards import CARD, LOCAL_VISIT_BLOCKED, OUTFIT_ID, PACK_ACTION, PortraitList, icon
+from deskpet.desktop.role_preview import RolePreview
 
 
-CARD = QSize(120, 145)
-ACCENT = QColor("#83e8d6")
-TEXT = QColor("#e9f2f6")
-PACK_ACTION = Qt.UserRole + 1
+STYLE = """
+    QDialog { background: #142029; }
+    QLabel, QListWidget, QLineEdit, QPushButton { color: #eaf0f3; font-size: 13px; }
+    QLabel#title { font-size: 22px; font-weight: bold; }
+    QLabel#subtle { color: #a6bbc5; }
+    QLabel#name { font-size: 24px; font-weight: bold; }
+    QLabel#outfit { font-size: 16px; font-weight: bold; }
+    QFrame#stage {
+        background: qradialgradient(cx:.43, cy:.45, radius:.76, fx:.43, fy:.45,
+                    stop:0 #40525d, stop:.54 #293a46, stop:1 #21303a);
+        border: 1px solid #394c59; border-radius: 16px;
+    }
+    QFrame#summary { background: #1b2a34; border-bottom-left-radius: 15px; border-bottom-right-radius: 15px; }
+    QListWidget { background: transparent; border: none; outline: none; }
+    QListWidget#categories { font-size: 14px; }
+    QListWidget#categories::item { color: #c2d1da; padding-left: 10px; border-radius: 7px; }
+    QListWidget#categories::item:hover { background: #243642; }
+    QListWidget#categories::item:selected { background: #483937; color: #ffb494; font-weight: bold; }
+    QLineEdit { background: #1e2e39; border: 1px solid #374c58; border-radius: 8px; padding: 6px 8px; }
+    QPushButton { background: #21323d; border: 1px solid #3a505e; border-radius: 7px; padding: 7px 11px; }
+    QPushButton:hover { background: #304753; }
+    QPushButton:pressed { background: #182630; }
+    QPushButton#visit { font-size: 12px; padding: 4px 8px; }
+    QPushButton#visit:checked { background: #563541; color: #ffccd1; border-color: #995561; }
+    QPushButton#visit:checked:hover { background: #70404c; }
+    QMenu { color: #eaf0f3; background: #1e2e39; border: 1px solid #40525e; padding: 4px; }
+    QMenu::item { padding: 6px 12px; border-radius: 4px; }
+    QMenu::item:selected { background: #483937; color: #ffb494; }
+    QPushButton#apply { background: #ffa27d; color: #251e1b; padding: 9px 16px;
+                        font-size: 15px; font-weight: bold; border: 1px solid #ffa27d; }
+    QPushButton#apply:hover { background: #ffb394; }
+    QPushButton#apply:pressed { background: #e78764; }
+    QPushButton:disabled, QPushButton#apply:disabled { color: #78919f; background: #1a2932; border-color: #31424b; }
+    QLineEdit:focus, QPushButton:focus { border-color: #ffab89; }
+    QScrollBar:vertical { background: transparent; width: 7px; }
+    QScrollBar::handle:vertical { background: #4a6270; border-radius: 3px; min-height: 24px; }
+    QScrollBar::handle:vertical:hover { background: #7892a1; }
+    QScrollBar::handle:vertical:disabled { background: transparent; }
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+    QProgressBar { border: none; background: #314653; color: #edf4f7; }
+    QProgressBar::chunk { background-color: #ffa27d; }
+"""
+
+
+def button(text, callback, symbol=None):
+    control = QPushButton(text)
+    control.setAutoDefault(False)
+    if symbol:
+        control.setIcon(icon(symbol))
+    control.clicked.connect(callback)
+    return control
+
+
+def selection_available(role, outfit):
+    return role_available(role) and (not outfit or outfit_available(role, outfit))
+
+
+def all_outfits_available(role):
+    return all(outfit_available(role, asset) for asset, _ in outfit_choices(role) if asset)
 
 
 class RolePackTask(QObject):
-    """在工作线程下载并安装角色包，或导入用户已复制的压缩包。"""
+    """在工作线程依次安装所需的角色包。"""
 
+    role_started = Signal(int, str)
     progress = Signal(int)
-    finished = Signal(str)
+    finished = Signal(str, str)
 
-    def __init__(self, role, from_disk):
+    def __init__(self, roles, *, selected, from_disk, outfit=""):
         super().__init__()
-        self.role = role
+        self.roles = roles
+        self.selected = selected
         self.from_disk = from_disk
+        self.batch_import = from_disk and selected is None
+        self.imported = 0
+        self.failures = []
+        self.outfit = outfit
         self.cancelled = Event()
         self.percent = -1
 
@@ -41,194 +107,431 @@ class RolePackTask(QObject):
             self.progress.emit(percent)
 
     def run(self):
-        try:
-            if self.from_disk:
-                if not prepare_role(self.role, cancelled=self.cancelled.is_set):
-                    raise PackError("未找到已复制的资源包")
-            else:
-                download_role_pack(self.role, progress=self.report, cancelled=self.cancelled.is_set)
-            if not role_available(self.role):
-                raise PackError("资源包未安装成功")
-        except (OSError, PackError) as error:
-            self.finished.emit(str(error) or "无法安装资源包")
-        else:
-            self.finished.emit("")
-
-
-class RoleTile(QStyledItemDelegate):
-    def sizeHint(self, option, index):
-        """返回头像卡片在角色选择网格中的尺寸。"""
-        return CARD
-
-    def paint(self, painter, option, index):
-        """绘制卡片的角色头像、名称以及悬浮或选中的状态。"""
-        painter.save()
-        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        card = QRectF(option.rect).adjusted(4, 4, -4, -4)
-        active = bool(index.data(Qt.UserRole))
-        focused = bool(option.state & QStyle.State_Selected)
-        hovered = bool(option.state & QStyle.State_MouseOver)
-        painter.setPen(QPen(ACCENT if active or focused else QColor("#3e5664"), 1.5))
-        painter.setBrush(QColor("#284655" if focused or hovered else "#1e303b"))
-        painter.drawRoundedRect(card, 12, 12)
-
-        avatar = QRectF(card.center().x() - 34, card.top() + 7, 68, 68)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#314e5e" if active else "#273e4c"))
-        painter.drawRoundedRect(avatar, 17, 17)
-        image = index.data(Qt.DecorationRole)
-        name = index.data(Qt.DisplayRole)
-        if image and not image.isNull():
-            painter.drawPixmap(avatar.toRect().adjusted(2, 2, -2, -2), image)
-        else:
-            painter.setPen(TEXT)
-            painter.drawText(avatar, Qt.AlignCenter, name[:1])
-        if active:
-            badge = QRectF(card.right() - 23, card.top() + 7, 15, 15)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(ACCENT)
-            painter.drawEllipse(badge)
-            painter.setPen(QColor("#142f36"))
-            painter.drawText(badge, Qt.AlignCenter, "✓")
-
-        painter.setPen(ACCENT if active else TEXT)
-        painter.setFont(option.font)
-        caption = QRectF(card.left() + 4, avatar.bottom() + 4, card.width() - 8, 38)
-        if painter.fontMetrics().horizontalAdvance(name) > caption.width():
-            name = name.replace("（", "\n（", 1)
-        painter.drawText(caption, Qt.AlignCenter | Qt.TextWordWrap, name)
-        action = index.data(PACK_ACTION)
-        if action:
-            painter.setPen(ACCENT)
-            action_font = QFont(option.font)
-            action_font.setPixelSize(12)
-            painter.setFont(action_font)
-            status = QRectF(card.left() + 4, caption.bottom(), card.width() - 8, 19)
-            painter.drawText(status, Qt.AlignCenter, action)
-        painter.restore()
+        for number, role in enumerate(self.roles, 1):
+            if self.cancelled.is_set():
+                return
+            self.percent = -1
+            self.role_started.emit(number, role)
+            try:
+                if self.batch_import:
+                    archive = copied_archive(role)
+                    if archive is None:
+                        raise PackError("未找到已复制的资源包")
+                    if install_role_pack(role, archive, cancelled=self.cancelled.is_set, only_missing=True):
+                        self.imported += 1
+                    continue
+                if self.from_disk:
+                    options = {"outfit": self.outfit} if self.outfit else {}
+                    if not prepare_role(role, cancelled=self.cancelled.is_set, **options):
+                        raise PackError("未找到已复制的资源包")
+                elif not selection_available(role, self.outfit) or (
+                        self.selected is None and not all_outfits_available(role)):
+                    download_role_pack(role, progress=self.report, cancelled=self.cancelled.is_set)
+                if not role_available(role):
+                    raise PackError("资源包未安装成功")
+                if self.outfit and not outfit_available(role, self.outfit):
+                    raise PackError("资源包中没有这套服装，请使用新版角色包")
+                if self.selected is None and not all_outfits_available(role):
+                    raise PackError("资源包中的服装不完整，请使用新版角色包")
+            except (OSError, PackError) as error:
+                if self.batch_import:
+                    self.failures.append((role, str(error)))
+                    continue
+                if not self.cancelled.is_set():
+                    self.finished.emit(role, str(error) or "无法安装资源包")
+                return
+        if not self.cancelled.is_set():
+            self.finished.emit("", "")
 
 
 class RolePicker(QDialog):
-    def __init__(self, current, screen_area, parent=None):
-        """在目标显示屏上建立角色选择对话框，并预选当前角色。"""
+    def __init__(self, current, screen_area, parent=None, *, outfit="", selections=None, visit_blocks=None):
         super().__init__(parent)
-        self.role = None
         self.current = current
+        self.current_outfit = outfit
+        self.visit_blocks = visit_blocks
+        self.role = None
+        self.outfit = ""
         self.task = None
         self.retry_role = None
-        self.setWindowTitle("明日方舟桌宠")
+        # Browsing another outfit must not change saved preferences on cancel.
+        self.selections = dict(selections or {})
+        self.selections[current] = outfit
+        self.setWindowTitle("明日方舟桌宠 · 切换干员")
         self.setModal(True)
         self.setWindowFlag(Qt.WindowStaysOnTopHint)
-        self.setStyleSheet("""
-            QDialog {background: #14242e;}
-            QLabel, QListWidget {color: #e9f2f6;}
-            QListWidget {background: transparent; border: none; outline: none;}
-            QPushButton {background: #253d4b; color: #e9f2f6; border: 1px solid #527380;
-                         border-radius: 5px; padding: 5px 9px;}
-            QPushButton:hover {background: #355766;}
-            QPushButton:disabled {color: #7e9aa8;}
-            QScrollBar:vertical {background: transparent; width: 8px;}
-            QScrollBar::handle:vertical {background: #527380; border-radius: 4px; min-height: 24px;}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height: 0;}
-        """)
+        self.setStyleSheet(STYLE)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
-        title = QLabel("切换干员")
-        font = title.font()
-        font.setPixelSize(21)
-        font.setBold(True)
-        title.setFont(font)
-        layout.addWidget(title)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(14)
 
-        self.roles = QListWidget()
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        title = QLabel("切换干员")
+        title.setObjectName("title")
+        self.total = QLabel()
+        self.total.setObjectName("subtle")
+        self.total.setMinimumWidth(41)
+        self.search = QLineEdit()
+        self.search.addAction(icon("搜索"), QLineEdit.LeadingPosition)
+        self.search.setPlaceholderText("搜索干员")
+        self.search.setAccessibleName("搜索干员")
+        self.search.setClearButtonEnabled(True)
+        self.search.setMaximumWidth(245)
+        self.search.setMinimumWidth(88)
+        self.folder = button("资源文件夹", self.open_pack_directory, "目录")
+        self.refresh = button("刷新资源", self.refresh_packs, "刷新")
+        self.download_all = button("一键下载全部", lambda: self.start_task(), "下载")
+        self.download_all.setToolTip("下载缺少的干员和服装资源包")
+        header.addWidget(title)
+        header.addWidget(self.total)
+        header.addSpacing(8)
+        header.addWidget(self.search, 2)
+        header.addStretch(1)
+        for control in (self.folder, self.refresh, self.download_all):
+            header.addWidget(control)
+        layout.addLayout(header)
+
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        self.categories = QListWidget()
+        self.categories.setAccessibleName("职业分类")
+        self.categories.setObjectName("categories")
+        self.categories.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.categories.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.categories.setIconSize(QSize(18, 18))
+        self.categories.setSpacing(2)
+        for name in ("全部", *CATEGORIES):
+            item = QListWidgetItem(icon(name), name, self.categories)
+            item.setSizeHint(QSize(84, 42))
+        self.categories.setCurrentRow(0)
+        body.addWidget(self.categories)
+        self.roles = PortraitList()
         self.roles.setAccessibleName("可切换的干员")
-        self.roles.setViewMode(QListView.IconMode)
-        self.roles.setMovement(QListView.Static)
-        self.roles.setResizeMode(QListView.Adjust)
-        self.roles.setGridSize(CARD)
-        self.roles.setUniformItemSizes(True)
-        self.roles.setMouseTracking(True)
-        self.roles.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.roles.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.roles.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.roles.setItemDelegate(RoleTile(self.roles))
         for name in ROSTER:
             item = QListWidgetItem(name, self.roles)
             item.setData(Qt.UserRole, name == current)
             if name == current:
                 self.roles.setCurrentItem(item)
-        self.roles.itemClicked.connect(self.choose)
-        self.roles.itemActivated.connect(self.choose)
-        for key in (Qt.Key_Return, Qt.Key_Enter):
-            shortcut = QShortcut(QKeySequence(key), self)
-            shortcut.activated.connect(lambda: self.choose(self.roles.currentItem()))
-        layout.addWidget(self.roles, 1)
+        if not self.roles.currentItem():
+            self.roles.setCurrentRow(0)
+        body.addWidget(self.roles, 1)
+        self.empty = QLabel("没有匹配的干员", self.roles.viewport())
+        self.empty.setObjectName("subtle")
+        self.empty.hide()
+        body.addWidget(self.create_stage())
+        layout.addLayout(body, 1)
 
+        message_row = QHBoxLayout()
         self.message = QLabel()
         self.message.setTextFormat(Qt.PlainText)
+        self.message.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.message.setWordWrap(True)
         self.message.hide()
-        layout.addWidget(self.message)
-
+        message_row.addWidget(self.message, 1)
+        self.retry = button("从 GitHub 下载", self.retry_online)
+        self.retry.hide()
+        message_row.addWidget(self.retry)
+        layout.addLayout(message_row)
         self.progress_bar = QProgressBar()
-        self.progress_bar.setAccessibleName("角色资源下载进度")
+        self.progress_bar.setAccessibleName("角色资源安装进度")
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setFixedHeight(4)
         self.progress_bar.hide()
         layout.addWidget(self.progress_bar)
 
-        actions = QHBoxLayout()
-        self.folder = QPushButton("打开资源文件夹")
-        self.folder.clicked.connect(self.open_pack_directory)
-        self.refresh = QPushButton("刷新资源")
-        self.refresh.clicked.connect(self.refresh_packs)
-        self.retry = QPushButton("从 GitHub 下载")
-        self.retry.clicked.connect(self.retry_online)
-        self.retry.hide()
-        for button in (self.folder, self.refresh, self.retry):
-            button.setAutoDefault(False)
-            actions.addWidget(button)
-        actions.addStretch()
-        layout.addLayout(actions)
+        self.categories.currentTextChanged.connect(self.filter_roles)
+        self.search.textChanged.connect(self.filter_roles)
+        self.roles.currentItemChanged.connect(self.select_role)
+        self.roles.itemDoubleClicked.connect(self.choose)
+        if self.visit_blocks:
+            self.roles.setContextMenuPolicy(Qt.CustomContextMenu)
+            self.roles.customContextMenuRequested.connect(self.role_menu)
+            self.visit_blocks.changed.connect(self.visit_block_changed)
+        self.outfits.currentItemChanged.connect(self.select_outfit)
+        self.outfits.itemDoubleClicked.connect(self.apply_selection)
+        for key in (Qt.Key_Return, Qt.Key_Enter):
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.activated.connect(self.apply_selection)
         self.finished.connect(self.stop_task)
         QApplication.instance().aboutToQuit.connect(self.stop_task)
-
-        self.refresh_packs()
+        self.refresh_packs(initial=True)
         self.roles.setFocus()
-
-        columns = min(5, max(1, (screen_area.width() - 60) // CARD.width()))
-        rows = (len(ROSTER) + columns - 1) // columns
-        self.resize(columns * CARD.width() + 40,
-                    min(rows * CARD.height() + 98, screen_area.height() - 70))
+        width = min(1260, screen_area.width()-36)
+        self.configure_width(width)
+        self.resize(width, min(780, screen_area.height()-66))
         self.move(screen_area.center() - self.rect().center())
 
+    def create_stage(self):
+        self.stage = QFrame()
+        self.stage.setObjectName("stage")
+        panel = QVBoxLayout(self.stage)
+        panel.setSpacing(0)
+        panel.setContentsMargins(1, 1, 1, 1)
+        top = QHBoxLayout()
+        top.setContentsMargins(12, 13, 9, 8)
+        top.setSpacing(2)
+        left = QVBoxLayout()
+        left.setSpacing(2)
+        self.name_label = QLabel()
+        self.name_label.setObjectName("name")
+        self.name_label.setWordWrap(True)
+        self.category_label = QLabel()
+        self.category_label.setObjectName("subtle")
+        self.preview = RolePreview()
+        self.preview.failed.connect(self.preview_failed)
+        self.preview_error = False
+        left.addWidget(self.name_label)
+        details = QHBoxLayout()
+        details.addWidget(self.category_label)
+        details.addSpacing(8)
+        self.visit_button = button("", self.toggle_visit_block)
+        self.visit_button.setObjectName("visit")
+        self.visit_button.setCheckable(True)
+        self.visit_button.setToolTip("仅影响这位干员的单机随机串门，所有服装共用。右键干员头像也能更改。")
+        details.addWidget(self.visit_button)
+        details.addStretch()
+        left.addLayout(details)
+        left.addWidget(self.preview, 1)
+        top.addLayout(left, 1)
+        self.outfits = PortraitList(strip=True)
+        self.outfits.setAccessibleName("服装列表")
+        self.outfits.setToolTip("单击预览服装，双击应用")
+        top.addWidget(self.outfits)
+        panel.addLayout(top, 1)
+        summary = QFrame()
+        summary.setObjectName("summary")
+        footer = QHBoxLayout(summary)
+        footer.setContentsMargins(16, 14, 16, 14)
+        caption = QVBoxLayout()
+        caption.setSpacing(2)
+        self.number = QLabel()
+        self.number.setObjectName("subtle")
+        self.outfit_label = QLabel()
+        self.outfit_label.setObjectName("outfit")
+        self.outfit_label.setWordWrap(True)
+        self.outfit_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        caption.addWidget(self.number)
+        caption.addWidget(self.outfit_label)
+        footer.addLayout(caption, 1)
+        self.apply_button = button("应用", self.apply_selection)
+        self.apply_button.setMinimumWidth(90)
+        self.apply_button.setObjectName("apply")
+        footer.addWidget(self.apply_button)
+        panel.addWidget(summary)
+        return self.stage
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.configure_width(self.width())
+
+    def configure_width(self, width):
+        self.categories.setFixedWidth(95 if width < 1080 else 114)
+        self.stage.setFixedWidth(max(240, round(width*.375)))
+        self.outfits.setFixedWidth(max(64, min(86, round(width*.074))))
+        for control, label in ((self.folder, "资源文件夹"), (self.refresh, "刷新资源")):
+            control.setText("" if width < 840 else label)
+            control.setToolTip(label)
+            control.setAccessibleName(label)
+        self.total.setVisible(width >= 750)
+
     def showEvent(self, event):
-        """打开角色列表后将当前选中的头像滚动到可见区域。"""
         super().showEvent(event)
         self.roles.scrollToItem(self.roles.currentItem(), QAbstractItemView.EnsureVisible)
+        self.select_outfit()
+
+    def hideEvent(self, event):
+        self.preview.release()
+        super().hideEvent(event)
+
+    @Slot()
+    def filter_roles(self):
+        category = self.categories.currentItem().text()
+        text = self.search.text().strip().casefold()
+        first = None
+        count = 0
+        for row in range(self.roles.count()):
+            item = self.roles.item(row)
+            name = item.text()
+            matches = (category == "全部" or CATEGORY_BY_ROLE.get(name, "联动") == category)
+            matches = matches and text in name.casefold()
+            item.setHidden(not matches)
+            if matches:
+                first = first or item
+                count += 1
+        self.total.setText(f"{count} 位")
+        self.roles.fit_cards(count)
+        self.empty.setVisible(first is None)
+        if first is None:
+            self.empty.adjustSize()
+            self.empty.move(self.roles.viewport().rect().center()-self.empty.rect().center())
+        item = self.roles.currentItem()
+        if not item or item.isHidden():
+            self.roles.setCurrentItem(first)
+        if first:
+            self.roles.scrollToItem(self.roles.currentItem(), QAbstractItemView.EnsureVisible)
+
+    def role_menu(self, pos):
+        item = self.roles.itemAt(pos)
+        if item is None or self.task is not None:
+            return
+        role = item.text()
+        menu = QMenu(self.roles)
+        action = menu.addAction(self.visit_blocks.action_text(role))
+        if menu.exec(self.roles.viewport().mapToGlobal(pos)) == action:
+            self.visit_blocks.toggle(role)
+        menu.deleteLater()
+
+    @Slot()
+    def toggle_visit_block(self):
+        item = self.roles.currentItem()
+        if item and self.visit_blocks:
+            self.visit_blocks.toggle(item.text())
+
+    def update_visit_button(self):
+        item = self.roles.currentItem()
+        self.visit_button.setVisible(self.visit_blocks is not None and item is not None)
+        if item and self.visit_blocks:
+            blocked = bool(item.data(LOCAL_VISIT_BLOCKED))
+            self.visit_button.setChecked(blocked)
+            self.visit_button.setText("解除屏蔽" if blocked else "屏蔽单机串门")
+            self.visit_button.setAccessibleName(f"{item.text()} · {self.visit_blocks.action_text(item.text())}")
+
+    @Slot(str, bool)
+    def visit_block_changed(self, role, blocked):
+        for item in self.roles.findItems(role, Qt.MatchExactly):
+            self.describe_role(item, blocked)
+            if item == self.roles.currentItem():
+                self.update_visit_button()
+
+    def describe_role(self, item, blocked):
+        item.setData(LOCAL_VISIT_BLOCKED, blocked)
+        status = item.data(Qt.StatusTipRole)
+        if blocked:
+            status += " · 已屏蔽单机串门"
+        item.setToolTip(f"{item.text()} · {status}")
+        item.setData(Qt.AccessibleDescriptionRole, f"当前干员 · {status}" if item.data(Qt.UserRole) else status)
+
+    @Slot()
+    def select_role(self):
+        item = self.roles.currentItem()
+        self.update_visit_button()
+        self.outfits.blockSignals(True)
+        self.outfits.clear()
+        if item:
+            name = item.text()
+            self.name_label.setText(name)
+            self.category_label.setText(CATEGORY_BY_ROLE.get(name, "联动"))
+            row = 0
+            for asset, title in outfit_choices(name):
+                choice = QListWidgetItem(title, self.outfits)
+                choice.setData(OUTFIT_ID, asset)
+                choice.setData(Qt.UserRole, (name, asset) == (self.current, self.current_outfit))
+                choice.setData(Qt.DecorationRole, portrait(name, asset) if asset else item.data(Qt.DecorationRole))
+                missing = not outfit_available(name, asset) if asset else bool(item.data(PACK_ACTION))
+                choice.setData(PACK_ACTION, "缺少资源" if missing else "")
+                choice.setToolTip(title + (" · 未安装" if missing else ""))
+                if self.selections.get(name) == asset:
+                    row = self.outfits.row(choice)
+            self.outfits.setCurrentRow(row)
+            self.outfits.scrollToItem(self.outfits.currentItem(), QAbstractItemView.EnsureVisible)
+        self.outfits.blockSignals(False)
+        self.select_outfit()
+
+    @Slot()
+    def select_outfit(self):
+        if self.retry_role or self.preview_error:
+            self.preview_error = False
+            self.retry_role = None
+            self.retry.hide()
+            self.show_message("")
+        item = self.outfits.currentItem()
+        if item is None:
+            self.preview.release()
+            self.preview.hide()
+            self.apply_button.setEnabled(False)
+            for label in (self.name_label, self.category_label, self.number, self.outfit_label):
+                label.clear()
+            return
+        name = self.roles.currentItem().text()
+        asset = item.data(OUTFIT_ID)
+        self.selections[name] = asset
+        ready = selection_available(name, asset)
+        index = f"服装  {self.outfits.currentRow()+1} / {self.outfits.count()}"
+        self.number.setText(index if ready else f"{index} · 未安装")
+        self.outfit_label.setText(item.text())
+        self.outfit_label.setToolTip(item.toolTip())
+        self.apply_button.setEnabled(self.task is None)
+        self.apply_button.setText("应用" if ready else "导入资源" if copied_archive(name) else "下载资源")
+        self.preview.show()
+        self.preview.setAccessibleName(f"{name} · {item.text()}")
+        if self.isVisible():
+            self.preview.load(name, asset, item.data(Qt.DecorationRole), ready)
+
+    def preview_failed(self, reason):
+        self.preview_error = True
+        self.show_message(f"无法预览这套服装。{reason}")
+        self.apply_button.setEnabled(False)
+
+    @Slot()
+    def apply_selection(self):
+        if self.apply_button.isEnabled():
+            self.choose(self.roles.currentItem())
 
     def choose(self, item):
-        """立即切换到已安装角色，为其余角色准备资源包。"""
+        """Confirm a selected role, importing or downloading a missing pack."""
         if item is None or self.role is not None or self.task is not None:
             return
+        if item != self.roles.currentItem():
+            self.roles.setCurrentItem(item)
+        if not self.apply_button.isEnabled():
+            return
         name = item.text()
-        if role_available(name):
-            self.role = name
+        asset = self.selections[name]
+        if selection_available(name, asset):
+            self.role, self.outfit = name, asset
             self.accept()
         else:
             self.start_task(name, from_disk=copied_archive(name) is not None)
 
     @Slot()
-    def refresh_packs(self):
-        """刷新已安装角色和用户手动复制的资源包。"""
+    def refresh_packs(self, *, initial=False):
+        """打开选择器或手动刷新时，离线导入缺少的角色和服装。"""
+        if self.task is not None or self.role is not None:
+            return
+        pending = self._update_pack_list()
+        if pending:
+            self._run_task(RolePackTask(pending, selected=None, from_disk=True))
+        elif not initial and not self.preview_error:
+            self.show_message("资源已刷新，未发现需要导入的角色 ZIP。")
+
+    def _update_pack_list(self):
+        missing = False
+        pending = []
         for row in range(self.roles.count()):
             item = self.roles.item(row)
             role = item.text()
             installed = role_available(role)
             action = ""
-            if not installed:
-                action = "导入资源" if copied_archive(role) else "下载资源"
+            status = "已安装"
+            if not installed or not all_outfits_available(role):
+                missing = True
+                archive = copied_archive(role)
+                if archive:
+                    pending.append(role)
+                if not installed:
+                    action = "导入资源" if archive else "下载资源"
+                    status = action
+                else:
+                    status = "部分服装未安装"
             item.setData(PACK_ACTION, action)
-            item.setData(Qt.DecorationRole, portrait(role))
-            item.setData(Qt.AccessibleDescriptionRole, "当前干员" if role == self.current else action or "已安装")
+            item.setData(Qt.DecorationRole, portrait(role) if installed else portrait_preview(role))
+            item.setData(Qt.StatusTipRole, status)
+            self.describe_role(item, self.visit_blocks is not None and self.visit_blocks.is_blocked(role))
+        self.download_all.setEnabled(missing and self.task is None)
+        self.filter_roles()
+        self.select_role()
+        return tuple(pending)
 
     @Slot()
     def open_pack_directory(self):
@@ -237,7 +540,7 @@ class RolePicker(QDialog):
         try:
             directory.mkdir(parents=True, exist_ok=True)
             if QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory))):
-                self.show_message("将角色资源包 ZIP 复制到此文件夹，然后点击「刷新资源」。")
+                self.show_message("将角色 ZIP 原名复制到此文件夹，点击「刷新资源」自动解压，原 ZIP 会保留。")
                 return
         except OSError:
             pass
@@ -247,19 +550,45 @@ class RolePicker(QDialog):
         self.message.setText(message)
         self.message.setVisible(bool(message))
 
-    def start_task(self, role, *, from_disk):
+    def set_busy(self, busy):
+        for control in (self.roles, self.categories, self.search, self.outfits, self.apply_button, self.visit_button,
+                        self.refresh, self.folder, self.download_all):
+            control.setEnabled(not busy)
+
+    def start_task(self, role=None, *, from_disk=False):
+        """安装指定干员或在后台依次下载全部缺少的干员。"""
+        if self.task is not None or self.role is not None:
+            return
+        roles = (role,) if role is not None else tuple(
+            name for name in ROSTER if not role_available(name) or not all_outfits_available(name)
+        )
+        if not roles:
+            self._update_pack_list()
+            self.show_message("全部干员资源已安装。")
+            return
+        self._run_task(RolePackTask(roles, selected=role, from_disk=from_disk, outfit=self.selections.get(role, "")))
+
+    def _run_task(self, task):
         self.retry_role = None
         self.retry.hide()
-        self.task = RolePackTask(role, from_disk)
+        self.task = task
+        self.task.role_started.connect(self.show_task_role, Qt.QueuedConnection)
         self.task.progress.connect(self.update_progress, Qt.QueuedConnection)
         self.task.finished.connect(self.finish_task, Qt.QueuedConnection)
-        self.roles.setEnabled(False)
-        self.refresh.setEnabled(False)
-        self.folder.setEnabled(False)
-        self.show_message(f"正在{'导入' if from_disk else '下载'} {role} 的资源包…")
+        self.set_busy(True)
+        self.show_message("正在准备资源包…")
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()
         QThreadPool.globalInstance().start(self.task.run)
+
+    @Slot(int, str)
+    def show_task_role(self, number, role):
+        if self.task is None:
+            return
+        action = "导入" if self.task.from_disk else "下载"
+        progress = f"（{number}/{len(self.task.roles)}）" if self.task.selected is None else ""
+        self.show_message(f"正在{action} {role} 的资源包{progress}…")
+        self.progress_bar.setRange(0, 0)
 
     @Slot(int)
     def update_progress(self, percent):
@@ -268,25 +597,37 @@ class RolePicker(QDialog):
             if percent >= 0:
                 self.progress_bar.setValue(percent)
 
-    @Slot(str)
-    def finish_task(self, error):
+    @Slot(str, str)
+    def finish_task(self, failed_role, error):
         task, self.task = self.task, None
         if task is None:
             return
-        if not error:
-            self.role = task.role
-            self.accept()
-            return
         self.progress_bar.hide()
-        self.roles.setEnabled(True)
-        self.refresh.setEnabled(True)
-        self.folder.setEnabled(True)
-        self.refresh_packs()
+        self.set_busy(False)
+        self._update_pack_list()
         self.roles.setFocus()
-        self.show_message(f"{task.role} 资源包安装失败：{error}。可点击干员重试。")
-        if task.from_disk:
-            self.retry_role = task.role
+        if task.batch_import:
+            message = f"已导入 {task.imported} 个角色包，原 ZIP 已保留。"
+            if task.failures:
+                self.retry_role, reason = task.failures[0]
+                message += f"{len(task.failures)} 个导入失败：{self.retry_role}（{reason}）。"
+                self.retry.show()
+            self.show_message(message)
+            return
+        if not error and task.selected is not None:
+            if not self.preview_error:
+                self.role, self.outfit = task.selected, task.outfit
+                self.accept()
+            return
+        if not error:
+            self.show_message("全部干员资源已安装。")
+        elif task.from_disk:
+            self.show_message(f"{failed_role} 资源包导入失败。{error}。请重新导入或在线下载。")
+            self.retry_role = failed_role
             self.retry.show()
+        else:
+            self.show_message(f"{failed_role} 资源包下载失败。{error}。"
+                              f"请检查 VPN 连接，或前往 QQ 群 {SUPPORT_GROUP} 下载。")
 
     @Slot()
     def retry_online(self):
@@ -295,6 +636,7 @@ class RolePicker(QDialog):
 
     @Slot()
     def stop_task(self):
+        self.preview.release()
         if self.task is not None:
             self.task.cancelled.set()
             self.task = None

@@ -38,6 +38,7 @@ world_anchor(pet, kind, side=0) -> QPointF
 | `Rig.grip_point(grip, side)` | `grip` 为 `HAND`、`CHEST` 或 `LEG`。`side` 指定手或腿的骨骼侧索引，胸口抓点与侧别无关。 | 骨骼局部的 `QPointF`，使用角色缩放后的 Qt 逻辑像素，包含当前可用的转身投影。 |
 | `Rig.palm(side)`、`Rig.shoulder(side)` | `side` 使用 `ROSTER[rig.name].hand_sides` 中的值。 | 当前掌心或肩关节转轴在骨骼局部的位置。 |
 | `Rig.hip()` | 无参数。 | 髋部在骨骼局部的锚点。 |
+| `Rig.mouth()` | 无参数。 | 读取当前姿势下的嘴部接触点，用于吸口对齐。优先读取活动嘴部附件，整脸贴图的角色使用跟随头骨的定位点。先选择表情和头部姿势，再读取。 |
 | `Amiya.pick_grip(local)` | `local` 是窗体局部的 `QPointF`，通常传入鼠标事件的 `position()`。 | `(grip, side)` 或 `None`。点击可见头部时可得到 `CHEST`，贴近实际手掌或鞋子的点击优先匹配该部位。 |
 
 需要直接以桌面位置建立约束时，使用 [`world_anchor`](#world_anchor)。[骨骼源码](../../../deskpet/animation/rig.py) · [点击判定源码](../../../pet.py)

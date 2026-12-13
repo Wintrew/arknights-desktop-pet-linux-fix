@@ -123,7 +123,7 @@ class FileWidgetTest(unittest.TestCase):
         area = pet.display.availableGeometry()
         pet.move(area.right()-25, area.top()+100)
         pet.body_region = QRegion(QRect(0, 0, 50, 115))
-        pet.name_rect = QRect(0, -15, 45, 15)
+        pet.badge_rect = QRect(0, -15, 45, 15)
         pet.media_hover_bridge = QRect()
         shelf = self.window(FileShelf())
         shelf.set_content([], "正在接收", .25, True, offered_names=("分镜.png", "B", "C", "D", "E"))

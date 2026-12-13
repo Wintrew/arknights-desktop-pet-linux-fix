@@ -243,7 +243,7 @@ class MusicTest(unittest.TestCase):
     def test_switching_dancer_keeps_music_and_beat(self):
         """验证更换舞蹈角色时复用音乐采集和已有节拍。"""
         app = QApplication.instance() or QApplication([])
-        pet = Amiya(size=100)
+        pet = Amiya("阿米娅", size=100, outfit="")
         pet.timer.stop()
         self.addCleanup(lambda: pet.rig.close())
         self.addCleanup(pet.close)
@@ -263,7 +263,7 @@ class MusicTest(unittest.TestCase):
     def test_auto_completes_reference_phrase(self):
         """验证自动编舞能让参考舞步在切换前完成当前乐句。"""
         app = QApplication.instance() or QApplication([])
-        pet = Amiya(size=100)
+        pet = Amiya("阿米娅", size=100, outfit="")
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)
@@ -312,7 +312,7 @@ class MusicTest(unittest.TestCase):
     def test_pet_dances_switches_phrase_and_recovers(self):
         """验证桌宠开始跳舞、切换乐句后可以恢复常规姿态。"""
         app = QApplication.instance() or QApplication([])
-        pet = Amiya(size=100)
+        pet = Amiya("阿米娅", size=100, outfit="")
         self.addCleanup(pet.close)
         self.addCleanup(pet.rig.close)
         pet.timer.stop()

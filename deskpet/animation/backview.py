@@ -11,15 +11,16 @@ from deskpet.animation.roster import ROSTER
 class BackView:
     """A phase of one plays one complete rear-pose loop."""
 
-    def __init__(self, name, move=None):
+    def __init__(self, name, move=None, *, outfit=""):
         """确定角色背面图集的路径和行列数，准备按需读取帧。"""
-        profile = ROSTER[name]
+        asset = outfit or ROSTER[name].asset
         self.columns, self.rows = (6, 4) if move else (4, 2)
         if move:
             suffix = {"背身踏拍": "step", "背身回望": "glance"}[move]
-            self.path = asset_path(name, f"back-dance/{profile.asset.removeprefix('build_')}-{suffix}.webp")
+            relative = f"back-dance/{asset.removeprefix('build_')}-{suffix}.webp"
         else:
-            self.path = asset_path(name, f"back/{profile.asset}.png")
+            relative = f"back/{asset}.png"
+        self.path = asset_path(name, relative, outfit=outfit)
         self.available = self.path.is_file()
         self.sheet = QImage()
         self.last_index = None

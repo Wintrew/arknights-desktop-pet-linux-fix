@@ -3,6 +3,7 @@ from abc import abstractmethod
 from functools import partial
 
 from deskpet.animation.actions._base import PolicyAction
+from deskpet.desktop.screen_edges import DOWN, WALK_DIRECTION, grounded_point, project, surface_floor
 
 
 def _can_animate(pet):
@@ -29,7 +30,8 @@ class GestureAction(PolicyAction):
     @classmethod
     def can_start(cls, actor, target=None) -> bool:
         """判断发起者和可选目标是否满足手势的启动条件。"""
-        return actor.mode in ("walk", "hover") and _can_animate(actor) and _target_available(actor, target)
+        standing = actor.mode in ("walk", "hover") or (actor.mode == "exit" and actor.visible_departure())
+        return standing and _can_animate(actor) and _target_available(actor, target)
 
     def __init__(self, actor, *, duration: float, intensity: float, target=None):
         """记录手势参数和进入手势前的角色状态。
@@ -42,6 +44,8 @@ class GestureAction(PolicyAction):
         self.rig = actor.rig
         self.screen = actor.display
         self.area = self.screen.availableGeometry()
+        self.surface = getattr(actor, "surface", DOWN)
+        self.floor = surface_floor(self.area, self.surface)
         self.size = actor.size_percent
         self.mode, self.facing = actor.mode, actor.facing
         self.walk_phase = self.rig.walk_phase()
@@ -50,7 +54,7 @@ class GestureAction(PolicyAction):
         self.clipboard_dropped = self.rig.clipboard_dropped
         self.elapsed = 0.
         if target is not None:
-            dx = target.root.x()-actor.root.x()
+            dx = project(target.root-actor.root, WALK_DIRECTION[self.surface])
             if abs(dx) > 1.:
                 actor.facing = 1 if dx > 0 else -1
         self.rig.walk(False)
@@ -71,7 +75,11 @@ class GestureAction(PolicyAction):
         pet = self.actor
         impact, face = pet.reaction(dt)
         self.rig.step(dt, pet.side, 0., pet.angle*pet.facing, impact=impact, face=face, redraw=False)
-        pet.root.setY(self.screen.availableGeometry().bottom()-6+pet.ground_offset())
+        self.align_feet()
+
+    def align_feet(self):
+        pet = self.actor
+        pet.root = grounded_point(pet.root, self.surface, self.floor, pet.ground_offset())
 
     @abstractmethod
     def pose(self):
@@ -101,7 +109,7 @@ class GestureAction(PolicyAction):
                 self._step_base(0.)
                 self.rig.draw()
         pet.mode = self.mode
-        walking = self.mode == "walk" and not (pet.local_guest and pet.rig.carrying)
+        walking = self.mode in ("walk", "exit") and not (pet.local_guest and pet.rig.carrying)
         pet.rig.walk(walking)
         if walking and pet.rig is self.rig:
             pet.rig.set_walk_phase(self.walk_phase)

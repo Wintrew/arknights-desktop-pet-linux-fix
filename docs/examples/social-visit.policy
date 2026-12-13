@@ -1,0 +1,4 @@
+# 有搭档时拥抱，独处时也能行礼致意。
+attempt(hug(), otherwise=bow())
+wait(seconds=0.3)
+attempt(use_item(item="clipboard"), otherwise=nod())

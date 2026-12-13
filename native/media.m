@@ -127,8 +127,14 @@ int pet_visible_windows(PetWindow *out, int capacity) {
     }
 }
 
-// QWidget::winId() is an NSView on Cocoa. Order the existing panel without
-// making it key or changing the relative order of the host application's windows.
+// Restacking passive overlays must not activate the app, unhide it or move
+// windows between Spaces. QWidget::winId() is an NSView on Cocoa.
+void pet_raise_overlay(void *view) {
+    NSWindow *window = [(__bridge NSView *)view window];
+    if (window.visible) [window orderFrontRegardless];
+}
+
+// Reveal the existing panel without making it key or reordering the host's windows.
 void pet_reveal_here(void *view) {
     NSWindow *window = [(__bridge NSView *)view window];
     if (!window) return;
@@ -143,6 +149,38 @@ void pet_reveal_here(void *view) {
     if (window.miniaturized) [window deminiaturize:nil];
     [window orderFrontRegardless];
     window.collectionBehavior = overlay;
+}
+
+// Keep the sprite's alpha compositing independent of the input region.
+void pet_set_mouse_ignored(void *view, int ignore) {
+    NSWindow *window = [(__bridge NSView *)view window];
+    BOOL ignored = ignore != 0;
+    if (window && window.ignoresMouseEvents != ignored) window.ignoresMouseEvents = ignored;
+}
+
+typedef void (*PetMouseMoved)(void);
+
+void *pet_watch_mouse(PetMouseMoved moved) {
+    @autoreleasepool {
+        NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
+                           NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged;
+        NSMutableArray *monitors = [[NSMutableArray alloc] initWithCapacity:2];
+        id local = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) {
+            moved();
+            return event;
+        }];
+        id global = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *event) {
+            moved();
+        }];
+        if (local) [monitors addObject:local];
+        if (global) [monitors addObject:global];
+        return monitors;
+    }
+}
+
+void pet_unwatch_mouse(NSArray *monitors) {
+    for (id monitor in monitors) [NSEvent removeMonitor:monitor];
+    [monitors release];
 }
 
 int pet_host_layer(void *view, uint32_t host, int restoreLevel) {

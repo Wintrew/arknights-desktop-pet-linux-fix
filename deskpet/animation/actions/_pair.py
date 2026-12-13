@@ -6,28 +6,36 @@ import math
 from PySide6.QtCore import QPointF
 
 from deskpet.animation.actions._base import PolicyAction, ease
-from deskpet.animation.contacts import world_anchor
+from deskpet.animation.contacts import free_hands, world_anchor
 from deskpet.animation.recovery import GroundRise
-from deskpet.animation.roster import ROSTER
 
 
-def step_grounded(pet, x, dt, moving, floor, *, redraw=True):
+def step_grounded(pet, x, dt, moving, floor, *, redraw=True, walk_broom=False, scale=1., travel=None,
+                  jump=None):
     """移动角色并按脚底支撑调整根节点高度。
 
     pet 为移动的角色，x 和 floor 为桌面逻辑像素。
     moving 为真时按位移采样步态，待机时按 dt 秒采样。
     redraw 控制本次修改是否立即绘制到骨骼帧。
     """
-    travel = abs(x-pet.root.x())
+    if travel is None:
+        travel = abs(x-pet.root.x())
+    if jump:
+        moving = False
     pet.root.setX(x)
     pet.rig.walk(moving)
-    pet.rig.step(travel/max(1., pet.rig.walk_speed) if moving else dt, 0, 0., 0.,
-                 face=pet.face_override or 0, redraw=redraw)
-    pet.root.setY(floor+pet.rig.support()[2])
+    pet.rig.step(travel/max(1., pet.rig.walk_speed*scale) if moving else dt, 0, 0., 0.,
+                 face=pet.face_override or 0, redraw=redraw, walk_broom=walk_broom,
+                 flip=jump.pose(pet.rig, paired=True) if jump else None)
+    pet.root.setY(floor+pet.rig.support()[2]*scale)
 
 
 class PairAction(PolicyAction):
     """记录双人动作的参与者与屏幕约束，提供准备和释放流程。"""
+
+    front_index = 0
+    overlay = None
+    contact_active = False
 
     @classmethod
     def prepare(cls, desktop, node, actor, target):
@@ -38,12 +46,14 @@ class PairAction(PolicyAction):
     def __init__(self, actor, passenger):
         """记录发起者 actor、参与者 passenger 和两人所在屏幕的几何信息。"""
         self.actor, self.passenger = actor, passenger
-        self.pets = (actor, passenger)
+        self.pets = (actor,) if passenger is None else (actor, passenger)
         self.screen = actor.display
         self.area = self.screen.availableGeometry()
-        self.sizes = (actor.size_percent, passenger.size_percent)
-        self.toward = 1 if passenger.root.x() >= actor.root.x() else -1
+        self.sizes = tuple(pet.size_percent for pet in self.pets)
+        self.toward = actor.facing if passenger is None else (1 if passenger.root.x() >= actor.root.x() else -1)
         self.floor = self.area.bottom()-6
+        control = getattr(actor, "control", None)
+        self.manual = control if control and control.steers(self.action) else None
 
     def still_available(self):
         """检查两名角色是否仍处于同屏、可见且可继续合作的状态。"""
@@ -68,9 +78,73 @@ class PairAction(PolicyAction):
         interruptor 是由鼠标接手且需保留姿态的角色，可省略。
         interrupted 为真时使用中断流程恢复其余参与者。
         """
+        self.contact_active = False
+        if self.manual:
+            # Only the home pet remains on the perspective floor after release.
+            guest = self.passenger
+            elevated = guest.control.depth > 0. or self.manual.lift > 0.
+            guest.control.depth = 0.
+            if elevated and guest is not interruptor and guest.mode == "pair":
+                guest.leave_window()
         for pet in self.pets:
             if pet.mode == "pair":
                 self._release_pet(pet, interruptor, interrupted)
+        if self.manual and self.manual.active and self.actor is not interruptor and self.actor.mode == "walk":
+            self.actor.mode = "hover"
+            self.actor.rig.walk(False)
+
+
+class FaceToFaceAction(PairAction):
+    """两名干员按各自步速会合；子类只实现接触时的动作。"""
+
+    def __init__(self, actor, passenger):
+        super().__init__(actor, passenger)
+        self.heights = tuple(pet.rig.standing_height for pet in self.pets)
+        self.directions = (self.toward, -self.toward)
+        self.start = tuple(pet.root.x() for pet in self.pets)
+
+    def plan_meeting(self, gap):
+        """用根节点间距规划一个在当前屏幕内的面对面站位。"""
+        left, right = self.heights if self.toward > 0 else self.heights[::-1]
+        lo = self.area.left()+.42*left+gap/2
+        hi = self.area.right()-.42*right-gap/2
+        self.can_start = lo <= hi
+        speeds = tuple(max(1., pet.rig.walk_speed) for pet in self.pets)
+        distance = self.start[1]-self.start[0]-self.toward*gap
+        center = self.start[0]+self.toward*gap/2+distance*speeds[0]/sum(speeds)
+        center = max(lo, min(hi, center))
+        self.stage = (center-self.toward*gap/2, center+self.toward*gap/2)
+        travel_times = (abs(end-start)/speed for start, end, speed in zip(self.start, self.stage, speeds))
+        self.approach_time = max(.27, *travel_times)
+        self.elapsed = 0.
+
+    def approach(self, dt):
+        """让两名角色朝共同的互动站位靠近，抵达后开始手势。"""
+        progress = ease(self.elapsed/self.approach_time)
+        for pet, start, end, direction in zip(self.pets, self.start, self.stage, self.directions):
+            x = start+(end-start)*progress
+            moving = abs(end-start) > 1.
+            pet.facing = (1 if end > start else -1) if moving else direction
+            pet.angle = 0.
+            step_grounded(pet, x, dt, moving, self.floor, redraw=False)
+
+    @abstractmethod
+    def gesture(self, dt, elapsed):
+        """在相对站位或其附近完成动作，并在最后一帧松开接触。"""
+
+    def advance(self, dt):
+        """推进双人动作的靠近与接触阶段，完成后释放参与者。"""
+        self.elapsed += dt
+        elapsed = self.elapsed-self.approach_time
+        if elapsed < 0.:
+            self.approach(dt)
+        else:
+            self.gesture(min(dt, elapsed), elapsed)
+        for pet in self.pets:
+            pet.rig.draw()
+        for pet in self.pets:
+            pet.redraw()
+        return elapsed < self.end_time
 
 
 class TransportAction(PairAction):
@@ -90,17 +164,20 @@ class TransportAction(PairAction):
         self.staging_x = passenger.root.x()-self.toward*.32*self.height
         margin = .48*self.height
         passenger_room = max(margin, .36*self.height + .78*passenger.rig.standing_height)
-        lo = self.area.left()+(margin if self.toward > 0 else passenger_room)
-        hi = self.area.right()-(passenger_room if self.toward > 0 else margin)
+        self.margins = (margin, passenger_room) if self.toward > 0 else (passenger_room, margin)
+        lo = self.area.left()+self.margins[0]
+        hi = self.area.right()-self.margins[1]
         self.staging_x = max(lo, min(hi, self.staging_x))
         edge = lo if self.toward > 0 else hi
         self.distance = min(abs(edge-self.staging_x), .64*self.height) if hi > lo else 0.
         self.travel_time = max(.62, self.distance/max(1., actor.rig.walk_speed*.75))
-        self.can_start = self.distance >= .20*self.height
+        self.grip_hands = free_hands(actor.rig)
+        self.can_start = bool(self.grip_hands) and (hi >= lo if self.manual else self.distance >= .20*self.height)
         self.elapsed = None
         self.hand = 0
         self.passenger_start = QPointF(passenger.root)
-        self.hold = False
+        self.hold = self.manual is not None
+        self.moving = False
         self.release_before_contact = False
         self.release_at = None
         self.rise = None
@@ -116,6 +193,8 @@ class TransportAction(PairAction):
             return "approach"
         if self.elapsed < self.lift_time:
             return "lift"
+        if self.manual:
+            return "travel" if self.moving else "hold"
         if self.elapsed < self.lift_time+self.travel_time:
             return "travel"
         return "hold" if self.hold else "travel"
@@ -124,9 +203,17 @@ class TransportAction(PairAction):
         """根据倾斜姿态的最低可见部位计算乘员贴地时的根节点高度。"""
         pet = self.passenger
         # The lowest part becomes hair, torso or a boot as the body tilts.
-        sole = -pet.rig.support(angle*pet.facing)[2]
+        sole = -pet.rig.support(angle*pet.facing)[2]*self.scale
         lower = pet.basis().map(pet.silhouette()).boundingRect().bottom() if abs(angle) > .04 else sole
         return self.floor - max(sole, lower)
+
+    @property
+    def scale(self):
+        return self.manual.scale if self.manual else 1.
+
+    @property
+    def can_jump(self):
+        return self.phase in ("travel", "hold")
 
     def approach(self, dt):
         """让发起者走到预备站位，抵达后确定乘员的姿态和主力手。"""
@@ -145,7 +232,7 @@ class TransportAction(PairAction):
             self.elapsed = 0.
             actor.facing = -self.toward
             self.prepare_passenger()
-            self.hand = max(ROSTER[actor.rig.name].hand_sides,
+            self.hand = max(self.grip_hands,
                             key=lambda side: self.toward*world_anchor(actor, "hand", side).x())
             self.passenger_start = QPointF(passenger.root)
         return True
@@ -205,13 +292,20 @@ class TransportAction(PairAction):
         if self.release_at is None and not self.hold and self.elapsed >= travel_end:
             self.request_release()
         actor, passenger = self.actor, self.passenger
+        travel_px = None
         if self.release_at is None:
             lift = ease(self.elapsed/self.lift_time)
-            travel = ease((self.elapsed-self.lift_time)/self.travel_time)
-            x = self.staging_x-self.toward*self.distance*travel
+            if self.manual:
+                dx, dz = self.manual.move_pair(self, dt, *self.margins) if lift >= 1. else (0., 0.)
+                travel_px = math.hypot(dx, dz)
+                self.moving = moving = travel_px > .001
+                x = actor.root.x()
+            else:
+                travel = ease((self.elapsed-self.lift_time)/self.travel_time)
+                x = self.staging_x-self.toward*self.distance*travel
+                moving = 0. < travel < 1.
             weight = lift
             base = self.passenger_start
-            moving = 0. < travel < 1.
             passenger.angle = self.angle*lift
         else:
             lower = ease((self.elapsed-self.release_at)/self.lower_time)
@@ -221,10 +315,12 @@ class TransportAction(PairAction):
             base = self.release_passenger*(1.-lower)+end*lower
             moving = False
             passenger.angle = self.release_angle
-        step_grounded(actor, x, dt, moving, self.floor, redraw=False)
+        step_grounded(actor, x, dt, moving, self.floor, redraw=False, scale=self.scale, travel=travel_px,
+                      jump=self.manual.jump if self.manual else None)
         passenger.rig.walk(False)
         self.pose_passenger(dt, weight)
         self.apply_contact(dt, weight, base)
+        self.contact_active = weight > .60
         if self.release_at is not None and self.elapsed-self.release_at >= self.lower_time:
             self.rise = GroundRise.from_pet(passenger, self.floor, self.rise_keys)
             self.rise.advance(0.)

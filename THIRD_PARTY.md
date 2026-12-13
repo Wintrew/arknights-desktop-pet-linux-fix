@@ -6,6 +6,14 @@
 
 贝洛内（德米特里）、逻各斯、缄默德克萨斯、Mon3tr、异客、维什戴尔、左乐、电弧、纯烬艾雅法拉、旅骨、丰川祥子、刻俄柏、赫拉格、予愿安洁莉娜、莫菲丝、水灯心、余、提丰、莫斯提马和星极的默认服装基建模型来自 Ark-Models 的固定提交。[模型目录](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models)
 
+## 服装、预览与轮椅
+
+35 位《明日方舟》角色的 59 套额外服装使用本地提供的 [Ark-Models 基建模型](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models)。职业分类和服装名称对应 ArknightsResource 的[角色表](https://github.com/fexli/ArknightsResource/blob/97d32049b27929a9d5f4a18018a396d69b5e99d2/gamedata/excel/character_table.json)与[时装表](https://github.com/fexli/ArknightsResource/blob/97d32049b27929a9d5f4a18018a396d69b5e99d2/gamedata/excel/skin_table.json)。[服装目录](deskpet/animation/outfits.py)保留各套基建模型的标识。头像、动态预览、转身、背身舞步和扒窗图像均沿用对应服装的美术。背面骨骼来自同一份本地提供的 [ArknightsResource 战斗模型](https://github.com/fexli/ArknightsResource/tree/97d32049b27929a9d5f4a18018a396d69b5e99d2/spine)。
+
+通用轮椅的[前后两层图集](assets/wheelchair)由[提取脚本](packaging/extract_wheelchair.py)从[蕾缪安默认服装的基建模型](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/4193_lemuen)渲染。脚本保留车架和轮组，另外绘制推把。纯烬艾雅法拉「远行前的野餐」的小羊和下地站姿来自[该服装的基建模型](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/1016_agoat2_epoque%2334)。上述游戏素材及衍生画面涉及的原作权利仍归相应权利人。
+
+## 运行时与依赖
+
 Spine C Runtime 3.8 版权所有 Esoteric Software LLC。集成和分发适用随附的 2019 年版 Spine Runtimes License Agreement。如未按 Spine Editor License Agreement 第 2 节取得集成授权，则每位产品用户须取得自己的 Spine Editor 许可证。完整条款在仓库的 `vendor/spine-c/LICENSE` 及发行包的 Licenses/Spine 目录中。[Spine 运行时许可证](https://github.com/EsotericSoftware/spine-runtimes/blob/3.8/LICENSE)
 
 macOS、Windows 和 Linux 包动态加载 Qt、PySide6 和 Shiboken6（6.8.3）。这些组件按各自的开源许可证分发，LGPLv3 的库可按许可证规定进行替换，并可为调试修改后的库进行逆向工程。包内附有 GPLv3、LGPLv3 许可文本。对应源代码见 [Qt 6.8.3](https://download.qt.io/archive/qt/6.8/6.8.3/) 和 [Qt for Python](https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.8.3)。
@@ -18,19 +26,35 @@ Windows 与 Linux 安装包使用 cryptography 生成局域网文件传输的临
 
 Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库和依赖 six 的许可随 Linux 包分发。[python-xlib 源码](https://github.com/python-xlib/python-xlib) · [six 源码](https://github.com/benjaminp/six)
 
+## 《重返未来：1999》十四行诗、牙仙和 37
+
+角色形象、原始骨骼、纹理和游戏动作归深蓝互动及相应权利人。项目使用本地提供的[十四行诗](https://github.com/myssal/Reverse-1999-CN-Asset/tree/0d58a3479ea7ebe8641bd54d010e6701253da4d0/roles/302301_shisihangshi)、[牙仙](https://github.com/myssal/Reverse-1999-CN-Asset/tree/0d58a3479ea7ebe8641bd54d010e6701253da4d0/roles/305301_yaxian)和 [37](https://github.com/myssal/Reverse-1999-CN-Asset/tree/0d58a3479ea7ebe8641bd54d010e6701253da4d0/roles/v1a4_306601_37) 的默认服装素材，将荒原模型的 Spine 4.2 骨架和图集转换为适配本项目 Spine 3.8 运行时的资源，文件名以 `re1999_` 开头。
+
+头像取自待机姿势。十四行诗和牙仙的背面由模型分件重新组合，37 的背面使用战斗模型中的背面分件。背身舞步和扒窗动作为桌宠单独编排。项目代码许可证不涵盖原游戏素材。
+
+## PRTS 角色卡
+
+`assets/social/operator_cards.json` 依据 PRTS 贡献者整理的干员条目、密录和剧情索引，由千问生成中文摘要。每张卡附有来源修订链接，性格栏为桌宠互动使用的推断。角色设定及游戏原文归上海鹰角网络科技有限公司及相应权利人。PRTS 贡献者编写的内容及本项目对这些内容的改编按 CC BY-NC-SA 4.0 署名、非商业性使用、相同方式共享。[PRTS 干员一览](https://prts.wiki/w/干员一览) · [PRTS 剧情索引](https://prts.wiki/w/干员剧情一览) · [许可全文](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+
 ## 板凳素材
 
 休息用的板凳精灵由本项目使用 ImageGen 单独生成。导出时裁去了透明边距，并保留了透明通道。对于贡献者有权授权的部分，这张板凳图也按项目非商业许可证提供。[板凳精灵](assets/rest_bench.png)
 
 生成提示词为「透明背景的明日方舟基建小人家具精灵。单独一张矮而宽的无靠背木板凳，暖灰木面、深灰金属凳脚、细深色描边、简洁赛璐璐明暗。近正面略见右侧与少量坐面，长边接近水平。完整四脚，适合缩小显示，无人、无字、无地面或投影。」
 
+## 手持互动物件
+
+「查看板夹」沿用缪尔赛思默认基建模型已有的 `F_Board` 附件。桌宠从已安装的角色包读取这一区域，并按自定义抓点和手臂姿势绘制。[仓库中的基建图集定义](assets/build_char_249_mlyss.atlas) · [基建素材来源](https://github.com/isHarryh/Ark-Models)
+
 ## 转身的背面帧
 
-背身舞步和扒窗下落使用同一批默认服装的背面骨骼制作。`assets/back-dance` 收录「背身踏拍」和「背身回望」，`assets/hang` 收录每位干员抓住窗沿、屈膝以及放直身体的连续姿态和抓点。
+默认服装和额外服装分别制作背面帧。`assets/back-dance` 收录「背身踏拍」和「背身回望」，`assets/hang` 收录各套服装下抓住窗沿、屈膝以及放直身体的连续姿态和抓点。
 
 `assets/back` 中的透明帧图使用阿米娅、淬羽赫默、新约能天使、塞雷娅、缪尔赛思、霍尔海雅、万顷、塔露拉（友方）和复奏默认服装的战斗背面骨骼与原版 Idle 动作渲染。渲染时隐藏了战斗武器及其特效。新约能天使和塔露拉（友方）的基建图集还收录了同一服装的高分辨率背面部件，转身、背身舞步和扒窗动作均使用这些部件。角色美术、纹理和动作的权利归原权利人所有。[战斗背面素材来源](https://github.com/fexli/ArknightsResource/tree/53d2ac251329a54d714dec3b0b6fbdbedef1df17/spine) · [基建素材来源](https://github.com/isHarryh/Ark-Models)
 
 贝洛内（德米特里）、逻各斯、缄默德克萨斯、Mon3tr、异客、维什戴尔、左乐、电弧、纯烬艾雅法拉、旅骨、丰川祥子、刻俄柏、赫拉格、予愿安洁莉娜、莫菲丝、水灯心、余、提丰、莫斯提马和星极同样使用默认服装的战斗背面骨骼。缄默德克萨斯的背面帧搭配基建模型里的高清图集渲染。[新增角色背面素材来源](https://github.com/fexli/ArknightsResource/tree/344f8aea8fe5054168352c5b41032df73a2bb736/spine)
+
+圣约送葬人、蕾缪安、玛恩纳、棘刺、烛煌、妮芙、伊芙利特、荒芜拉普兰德、凯尔希、酒神、锏、白金、望和可露希尔使用本地提供的 [Ark-Models 默认基建模型](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models) 和 [ArknightsResource 战斗背面模型](https://github.com/fexli/ArknightsResource/tree/97d32049b27929a9d5f4a18018a396d69b5e99d2/spine)。头像和离线预览取自基建待机姿势，转身、背身舞步和扒窗图集由背面模型渲染。
 
 ## 大肥鱼与塔露拉火雨
 

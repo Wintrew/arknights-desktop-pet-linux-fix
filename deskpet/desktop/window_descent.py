@@ -3,7 +3,6 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QPainter
-from deskpet.animation.roster import ROSTER
 
 
 def ease(value):
@@ -23,7 +22,7 @@ class WindowDescent:
         """为角色创建从窗沿下来的动作，并准备背身扒窗素材。"""
         self.back = back
         hips = pet.root + pet.basis().map(pet.rig.hip())
-        hands = [pet.basis().map(pet.rig.palm(i)) for i in ROSTER[pet.rig.name].hand_sides]
+        hands = [pet.basis().map(pet.rig.palm(i)) for i in pet.rig.profile.hand_sides]
         self.start_hands = pet.root + sum(hands, QPointF())/len(hands) - pet.window_seat.point
         self.start_hips = hips - pet.window_seat.point
         self.time = self.turn = self.extension = self.air_time = 0.

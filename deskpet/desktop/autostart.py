@@ -59,6 +59,32 @@ def _desktop_exec(command):
     return " ".join(_desktop_arg(arg) for arg in command)
 
 
+def _write_entry(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(handle.name)
+    try:
+        with handle:
+            handle.write(payload)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def install_menu_launcher(icon):
+    """在当前 Linux 用户的应用菜单注册便携包及其图标。"""
+    data = Path(os.environ.get("XDG_DATA_HOME", ""))
+    if not data.is_absolute():
+        data = Path.home() / ".local/share"
+    launcher = data / "applications" / f"{APP_ID}.desktop"
+    icon_field = str(icon).replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    payload = ("[Desktop Entry]\nType=Application\nName=Arknights Desktop Pet\n"
+               f"Name[zh_CN]=明日方舟桌宠\nExec={_desktop_exec(_command())}\nIcon={icon_field}\n"
+               "Terminal=false\nCategories=Utility;\nStartupWMClass=ArknightsDesktopPet\n").encode("utf-8")
+    _write_entry(launcher, payload)
+    return launcher
+
+
 def is_enabled():
     """查询当前可执行文件是否已写入系统的桌宠登录项。"""
     command = _command()
@@ -127,13 +153,5 @@ def set_enabled(enabled):
         else:
             payload = ("[Desktop Entry]\nType=Application\nName=Arknights Desktop Pet\n"
                        f"Name[zh_CN]=明日方舟桌宠\nTerminal=false\nExec={_desktop_exec(command)}\n").encode()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = NamedTemporaryFile(dir=path.parent, delete=False)
-        temporary = Path(tmp.name)
-        try:
-            with tmp:
-                tmp.write(payload)
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+        _write_entry(path, payload)
     return is_enabled()

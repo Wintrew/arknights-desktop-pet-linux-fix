@@ -2,13 +2,13 @@
 
 import os
 from time import perf_counter
-from weakref import WeakSet
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal, qInfo, qWarning
 from PySide6.QtGui import QColor, QImage, QPainter, QRhiDriverInfo, QRegion
-from PySide6.QtQuick import QQuickItem, QQuickWindow, QSGImageNode, QSGTexture
+from PySide6.QtQuick import QQuickItem, QQuickWindow, QSGImageNode, QSGRendererInterface, QSGTexture
 from PySide6.QtWidgets import QApplication, QWidget
 
+from deskpet.desktop.frame_rate import log_render_error
 from deskpet.desktop.mesh_display import MeshItem
 
 
@@ -17,15 +17,23 @@ _INPUT_REFRESH = 1 / 20
 _INPUT_MARGIN = 96
 
 
-def enable_gpu_display(app):
+def enable_gpu_display(app, gpu_key=""):
     """在 Windows 桌面启用 Qt Quick 帧合成，保持 Python 场景图回调在 GUI 线程。"""
     if app.platformName() != "windows":
         return
+    if gpu_key:
+        from deskpet.desktop.windows_performance import render_adapters
+
+        adapter = next((gpu for gpu in render_adapters() if gpu.key == gpu_key), None)
+        if adapter is not None:
+            os.environ["QT_D3D_ADAPTER_INDEX"] = str(adapter.index)
+            QQuickWindow.setGraphicsApi(QSGRendererInterface.Direct3D11)
+        else:
+            qWarning("保存的桌宠 GPU 不可用，将使用默认适配器")
     os.environ["QSG_RENDER_LOOP"] = "basic"
     QQuickWindow.setDefaultAlphaBuffer(True)
     app.setProperty("gpuPetDisplay", True)
     app.setProperty("gpuPetMesh", True)
-    app.setProperty("gpuPetBatch", True)
 
 
 class FrameImage(QQuickItem):
@@ -36,6 +44,7 @@ class FrameImage(QQuickItem):
         self.setFlag(QQuickItem.Flag.ItemHasContents)
         self.frame = QImage()
         self.mirrored = False
+        self._texture_key = None
 
     def submit(self, frame, mirrored=False):
         self.frame = frame
@@ -49,56 +58,19 @@ class FrameImage(QQuickItem):
             node = self.window().createImageNode()
             node.setOwnsTexture(True)
             node.setFiltering(QSGTexture.Filtering.Linear)
-        node.setTexture(self.window().createTextureFromImage(self.frame))
+            self._texture_key = None
+        key = self.frame.cacheKey()
+        if key != self._texture_key:
+            node.setTexture(self.window().createTextureFromImage(self.frame))
+            self._texture_key = key
         node.setRect(QRectF(0, 0, self.width(), self.height()))
         transform = QSGImageNode.TextureCoordinatesTransformFlag
         node.setTextureCoordinatesTransform(transform.MirrorHorizontally if self.mirrored else transform.NoTransform)
         return node
 
 
-class WalkingCanvas(QObject):
-    """Share one transparent swap chain for walking pets on the same screen."""
-
-    def __init__(self, screen):
-        super().__init__(QApplication.instance())
-        self.pets = WeakSet()
-        self.failed = False
-        self.window = QQuickWindow()
-        self.window.setFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
-                             | Qt.WindowTransparentForInput | Qt.NoDropShadowWindowHint | Qt.WindowStaysOnTopHint)
-        surface = self.window.requestedFormat()
-        surface.setSwapInterval(0)
-        self.window.setFormat(surface)
-        self.window.setColor(QColor(0, 0, 0, 0))
-        self.window.setTitle("桌宠 · GPU")
-        self.window.setScreen(screen)
-        self.window.setGeometry(screen.geometry())
-        screen.geometryChanged.connect(self.window.setGeometry)
-        screen.destroyed.connect(self._close)
-        self.window.sceneGraphError.connect(self._fallback)
-        self.window.frameSwapped.connect(self._presented)
-
-    def _presented(self):
-        for pet in self.pets:
-            pet.framePresented.emit()
-
-    def _fallback(self, _error, message):
-        qWarning(f"桌宠 GPU 共享窗口已切换到独立窗口：{message}")
-        self.failed = True
-        for pet in tuple(self.pets):
-            pet._set_canvas(None)
-            pet._sync()
-
-    def _close(self):
-        self.failed = True
-        for pet in tuple(self.pets):
-            pet._set_canvas(None)
-        self.window.deleteLater()
-        self.deleteLater()
-
-
 class PetFrameDisplay(QObject):
-    """将实际桌宠帧交给 GPU，保留原窗体的输入命中、拖放和桌面层级。"""
+    """Keep one GPU surface per visible actor across pose and input changes."""
 
     framePresented = Signal()
 
@@ -120,10 +92,10 @@ class PetFrameDisplay(QObject):
         self._badge = None
         self._badge_key = None
         self._mesh_failed = False
-        self._canvas = None
         self._input_dirty = QRect()
         self._input_deadline = 0.
-        self._input_phase = 0.
+        self._awaiting_swap = None
+        self._last_submission = 0.
         self._controls = ()
         self._sync_timer = QTimer(self)
         self._sync_timer.setSingleShot(True)
@@ -137,17 +109,17 @@ class PetFrameDisplay(QObject):
         surface.setSwapInterval(0)
         self.window.setFormat(surface)
         self.window.setColor(QColor(0, 0, 0, 0))
-        self.content = QQuickItem(self.window.contentItem())
-        self.mesh_item = MeshItem(self.content, self._mesh_fallback)
-        self.mesh_item.setOpacity(opacity)
+        # Apply character opacity to the completed surface once, after
+        # Spine attachments, badges and controls have been blended.
+        self.window.setOpacity(opacity)
+        content = self.window.contentItem()
+        self.mesh_item = MeshItem(content, self._mesh_fallback)
         self.mesh_item.setVisible(False)
-        self.badge_item = FrameImage(self.content)
-        self.badge_item.setOpacity(opacity)
+        self.badge_item = FrameImage(content)
         self.badge_item.setVisible(False)
-        self.item = FrameImage(self.content)
-        self.item.setOpacity(opacity)
+        self.item = FrameImage(content)
         self.window.frameSwapped.connect(self._confirm_adapter)
-        self.window.frameSwapped.connect(self._private_presented)
+        self.window.frameSwapped.connect(self.framePresented)
         self.window.sceneGraphError.connect(self._fallback)
         self.window.sceneGraphInvalidated.connect(self.mesh_item.release_resources)
         self.widget.destroyed.connect(self.window.deleteLater)
@@ -161,18 +133,6 @@ class PetFrameDisplay(QObject):
         return self.parent()
 
     @property
-    def view_window(self):
-        return self._canvas.window if self._canvas else self.window
-
-    @property
-    def shared(self):
-        return self._canvas is not None
-
-    def _private_presented(self):
-        if self._canvas is None:
-            self.framePresented.emit()
-
-    @property
     def supports_mesh(self):
         return (self.available and not self._mesh_failed and self.backend == "D3D11"
                 and QApplication.instance().property("gpuPetMesh"))
@@ -184,9 +144,7 @@ class PetFrameDisplay(QObject):
     def set_opacity(self, value):
         self.opacity = value
         if self.available:
-            self.item.setOpacity(value)
-            self.mesh_item.setOpacity(value)
-            self.badge_item.setOpacity(value)
+            self.window.setOpacity(value)
         else:
             self.widget.setWindowOpacity(value)
 
@@ -197,30 +155,30 @@ class PetFrameDisplay(QObject):
 
     def can_reuse_input(self, bounds, corner, pointer):
         """Only a distant pet with a recently refreshed walking mask can reuse it."""
-        return (self.shared and perf_counter() < self._input_deadline
+        return (self.draws_mesh and self.widget.mode == "walk" and not self.widget.menu_open
+                and perf_counter() < self._input_deadline
                 and not self._input_near(self._input_dirty.united(bounds), corner, pointer))
 
     def update_input(self, dirty, corner, pointer, *, immediate=False):
-        """Pace distant walking masks and refresh them on every frame near the pointer."""
+        """Limit distant walking input repaints while keeping nearby input responsive."""
         self._input_dirty = self._input_dirty.united(dirty)
         now = perf_counter()
-        if self._canvas and not immediate:
+        if self.draws_mesh and self.widget.mode == "walk" and not self.widget.menu_open and not immediate:
             nearby = self._input_near(self._input_dirty, corner, pointer)
             if not nearby and now < self._input_deadline:
                 return
-            if nearby or not self._input_deadline:
-                self._input_deadline = now + _INPUT_REFRESH + self._input_phase
-            else:
-                # Keep neighboring pets' input repaints spread across frames.
-                self._input_deadline = max(now, self._input_deadline) + _INPUT_REFRESH
+            self._input_deadline = now + _INPUT_REFRESH
+        else:
+            self._input_deadline = 0.
         self.widget.update(self._input_dirty)
         self._input_dirty = QRect()
 
     def eventFilter(self, watched, event):
         kind = event.type()
         if kind in (QEvent.Hide, QEvent.Close):
+            self._input_deadline = 0.
+            self._awaiting_swap = None
             self._sync_timer.stop()
-            self._set_canvas(None)
             self.window.hide()
             self.mesh_item.release_resources()
             self.window.setTransientParent(None)
@@ -241,26 +199,26 @@ class PetFrameDisplay(QObject):
         self._sync()
 
     def _sync(self):
-        if not self.available or not self.widget.isVisible() or self.widget.isMinimized() or self._frame.isNull():
-            self._set_canvas(None)
+        # Seated sprites are already part of the same surface as their bench.
+        if (not self.available or not self.widget.isVisible() or self.widget.isMinimized()
+                or self._frame.isNull() or getattr(self.widget, "bench", None)):
+            self._awaiting_swap = None
             self.window.hide()
+            return
+        if self._swap_stalled():
+            self.use_software("可见窗口连续提交画面 2 秒未收到换帧信号")
             return
         owner = self.widget.windowHandle()
         if owner is None:
             return
         geometry = self.widget.geometry()
-        self._set_canvas(self._walking_canvas(owner.screen()))
-        window = self.view_window
-        if self._canvas:
-            self.content.setPosition(geometry.topLeft() - window.geometry().topLeft())
-            self.content.setSize(geometry.size())
-        else:
-            if window.transientParent() != owner:
-                window.setTransientParent(owner)
-            if window.screen() != owner.screen():
-                window.setScreen(owner.screen())
-            if window.geometry() != geometry:
-                window.setGeometry(geometry)
+        window = self.window
+        if window.transientParent() != owner:
+            window.setTransientParent(owner)
+        if window.screen() != owner.screen():
+            window.setScreen(owner.screen())
+        if window.geometry() != geometry:
+            window.setGeometry(geometry)
         buttons = [button for button in self._controls if button.isVisible()]
         mesh = self.draws_mesh
         if mesh:
@@ -274,59 +232,15 @@ class PetFrameDisplay(QObject):
         if not window.isVisible():
             window.show()
 
-    def _walking_canvas(self, screen):
-        app = QApplication.instance()
-        if (not app.property("gpuPetBatch") or not self.draws_mesh or screen is None
-                or getattr(self.widget, "mode", None) != "walk" or self.widget.menu_open):
-            return None
-        canvases = getattr(app, "_pet_canvases", None)
-        if canvases is None:
-            app._pet_canvases = canvases = {}
-        if screen not in canvases:
-            count = sum(w.isVisible() and w.screen() == screen and getattr(w, "mode", None) == "walk"
-                        and getattr(w, "gpu_display", None) is not None for w in app.topLevelWidgets())
-            if count < 2:
-                return None
-            canvases[screen] = WalkingCanvas(screen)
-            screen.destroyed.connect(lambda: canvases.pop(screen, None))
-        canvas = canvases[screen]
-        return None if canvas.failed else canvas
-
-    def _set_canvas(self, canvas):
-        previous = self._canvas
-        if previous is canvas:
-            return
-        old_window = self.view_window
-        old_window.sceneGraphInvalidated.disconnect(self.mesh_item.release_resources)
-        self.mesh_item.release_resources()
-        self._canvas = canvas
-        self._input_deadline = 0.
-        window = self.view_window
-        self.content.setParentItem(window.contentItem())
-        self.content.setClip(canvas is not None)
-        window.sceneGraphInvalidated.connect(self.mesh_item.release_resources)
-        if previous:
-            previous.pets.discard(self)
-            if not previous.pets:
-                previous.window.hide()
-                previous.window.releaseResources()
-                previous.window.destroy()
-        else:
-            old_window.hide()
-        if canvas:
-            self._input_phase = (len(canvas.pets) % 3) * _INPUT_REFRESH / 3
-            canvas.pets.add(self)
-        else:
-            self.content.setPosition(QPoint())
-
     def _present_badge(self, bounds):
         if bounds is None or bounds.isEmpty():
             self.badge_item.setVisible(False)
             return
         size = bounds.size()
-        ratio = self.view_window.devicePixelRatio()
+        ratio = self.window.devicePixelRatio()
         font = self.widget.font()
-        key = (self.widget.owner, font, size, ratio)
+        key = (self.widget.owner, self.widget.badge_arrow, self.widget.show_head_labels,
+               self.widget.badge_below, font, size, ratio)
         if key != self._badge_key:
             image = QImage(size * ratio, QImage.Format_ARGB32_Premultiplied)
             image.setDevicePixelRatio(ratio)
@@ -352,7 +266,7 @@ class PetFrameDisplay(QObject):
             for button in buttons:
                 bounds = bounds.united(button.geometry())
             offset, size = bounds.topLeft(), bounds.size()
-            ratio = self.view_window.devicePixelRatio()
+            ratio = self.window.devicePixelRatio()
             frame = QImage(size * ratio, QImage.Format_ARGB32_Premultiplied)
             frame.setDevicePixelRatio(ratio)
             frame.fill(Qt.transparent)
@@ -371,7 +285,19 @@ class PetFrameDisplay(QObject):
     def _set_title(self):
         self.window.setTitle(f"{self.widget.windowTitle()} · {self.backend or 'Qt Quick'}")
 
+    def _swap_stalled(self):
+        """只统计窗口可见且持续收到新帧的时间，不计入休眠和暂停。"""
+        if not self.window.isExposed():
+            self._awaiting_swap = None
+            return False
+        now = perf_counter()
+        if self._awaiting_swap is None or now-self._last_submission > .5:
+            self._awaiting_swap = now
+        self._last_submission = now
+        return now-self._awaiting_swap >= 2.
+
     def _confirm_adapter(self):
+        self._awaiting_swap = None
         if self.backend is not None or not self.available:
             return
         rhi = self.window.rhi()
@@ -390,17 +316,22 @@ class PetFrameDisplay(QObject):
     def _mesh_fallback(self, message):
         if self._mesh_failed:
             return
+        log_render_error(getattr(self.widget, "pet", self.widget), "mesh", message)
         self._mesh_failed = True
         self.mesh_item.release_resources()
         qWarning(f"Spine GPU 网格已切换到帧纹理：{message}")
         self.widget.redraw()
 
     def _fallback(self, _error, message):
+        self.use_software(message)
+
+    def use_software(self, message):
+        """这个窗口改用已有的 CPU 帧，不影响其他角色或全局 GPU 设置。"""
         if not self.available:
             return
+        log_render_error(getattr(self.widget, "pet", self.widget), "gpu", message)
         self.available = False
         self._sync_timer.stop()
-        self._set_canvas(None)
         self.window.hide()
         self.widget.setWindowOpacity(self.opacity)
         self.widget.update()
