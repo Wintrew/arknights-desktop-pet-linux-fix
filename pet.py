@@ -6,7 +6,7 @@ import random
 import sys
 import time
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QStandardPaths, Qt, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QStandardPaths, Qt, Signal, qWarning
 from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QPixmap, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTip, QWidget
 
@@ -28,6 +28,7 @@ from deskpet.network.file_portal import FilePortal
 from deskpet.network.file_hand import draw_packet, packet_rect
 from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
 from deskpet.desktop.pinned_pose import PinnedPose
+from deskpet.desktop.pointer_buttons import left_button_pressed
 from deskpet.desktop.pointer_motion import PinHold, TickleMotion
 from deskpet.desktop.screen_edges import (
     DOWN, UP, SURFACE_ANGLE, WALK_DIRECTION, along, edge_distance, edge_position, grounded_point,
@@ -197,11 +198,12 @@ SIZE_OPTIONS = {"大": 100, "中": 80, "小": 60}
 class Bench:
     gap = 12.
 
-    def __init__(self, pet, area):
+    def __init__(self, pet, area, image):
         """根据屏幕和角色尺寸创建可容纳两名角色的板凳。"""
+        self.image = image
         factor = pet.size_percent/100
         height = max(18.*factor, pet.rig.seated_height-6.*factor)/.90
-        width = max(height*bench_image().width()/bench_image().height(), 150.*factor)
+        width = max(height*image.width()/image.height(), 150.*factor)
         self.occupants = {}
         self.area = QRect(area)
         half = width/2
@@ -249,7 +251,7 @@ class Bench:
             if other.background_layer is not None:
                 other.background_layer.hide()
         progress = max(p.rest_progress for p in sitters)
-        owner.background_layer.show_bench(self.rect, bench_image(), smooth(min(1., progress*2.5)), sitters)
+        owner.background_layer.show_bench(self.rect, self.image, smooth(min(1., progress*2.5)), sitters)
 
     def vacancy(self):
         """返回尚可入座的一侧朝向，没有空位时返回 None。"""
@@ -1658,6 +1660,12 @@ class Amiya(QWidget):
             return
         local = self.mapFromGlobal(cursor.toPoint())
         over_body = tickling or self.input_contains(local)
+        if self.file_drag_over and not self.rect().contains(local):
+            self.file_drag_over = False
+        if not over_body and self.captures_pointer() and not left_button_pressed():
+            self.file_press = None
+            for button in self.buttons:
+                button.setDown(False)
         if self.rig.carrying and self.desktop:
             over_body |= self.desktop.files.over_shelf(self, cursor.toPoint())
         if self.mode != "hover":
@@ -2155,6 +2163,7 @@ class Amiya(QWidget):
         """移除角色的板凳占用，将显示板凳的职责转交给仍在座的角色。"""
         if self.bench:
             bench = self.bench
+            self.rest_press = None
             del bench.occupants[self.facing]
             self.bench = None
             if bench.occupants:
@@ -2432,6 +2441,7 @@ class Amiya(QWidget):
             self.sit_start_x = self.rest_x
         self.mode = "rise"
         self.rest_until = None
+        self.rest_press = None
         self.rig.walk(True)
         self.skip_hover = True
         self.unsetCursor()
@@ -2457,7 +2467,15 @@ class Amiya(QWidget):
 
     def choose_rest_bench(self, area, automatic):
         """为当前角色选择附近可共享或新建的板凳。"""
-        bench = Bench(self, area)
+        try:
+            image = bench_image()
+        except (OSError, RuntimeError) as error:
+            self.next_rest = time.monotonic()+random.uniform(120, 240)
+            qWarning(f"已跳过本次休息：{error}")
+            if not automatic:
+                QToolTip.showText(QCursor.pos(), "板凳素材不可用，请检查安装目录中的 assets/rest_bench.png。", self)
+            return None
+        bench = Bench(self, area, image)
         preferred = bench.rect.left()
         if not bench.fit(self, area):
             if automatic:
@@ -2519,7 +2537,7 @@ class Amiya(QWidget):
         """在体型改变时重新安置由当前角色独坐的板凳。"""
         if len(self.bench.occupants) == 1:
             area = self.rest_area()
-            replacement = Bench(self, area)
+            replacement = Bench(self, area, self.bench.image)
             if replacement.fit(self, area):
                 self.bench.rect = replacement.rect
                 self.bench.area = replacement.area

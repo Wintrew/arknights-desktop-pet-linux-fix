@@ -276,13 +276,36 @@ def check_transitions(settings):
                 break
         assert actor.mode == "walk" and visibility.count() == 0, (actor.mode, visibility.count())
 
+        away = desktop.rect(back).topLeft()+QPoint(10, 10)
+        desktop.move(away.x(), away.y())
+        actor.next_rest = 0.
+        for visitor in actors:
+            visitor.timer.start()
+        wait_for(lambda: actor.mode == "rest" and actor.rest_progress == 1., "Automatic rest never settled")
+        assert actor.background_layer.isVisible() and not window.isVisible()
+        actor.rest_until = 0.
+        wait_for(lambda: actor.mode == "walk" and not actor.skip_hover and window.isExposed(),
+                 "The GPU window did not resume after automatic rest")
+        origin = desktop.rect(int(actor.winId())).topLeft()
+        _, body = sprite_samples(actor.frame, actor.size())
+        desktop.move(origin.x()+round(body.x()*ratio), origin.y()+round(body.y()*ratio))
+        wait_for(lambda: actor.mode == "hover" and actor.buttons[0].isVisible(), "Hover after rest failed")
+        desktop.move(away.x(), away.y())
+        wait_for(lambda: actor.mode == "walk", "Mouse departure did not release hover")
+        position, frames = actor.root.x(), actor.rendered_frame_count
+        wait_for(lambda: abs(actor.root.x()-position) > 5 and actor.rendered_frame_count >= frames+3,
+                 "The GPU window stopped moving or presenting after hover")
+        assert actor.gpu_display.draws_mesh and not actor.background_layer.isVisible()
+
         for actor in actors:
+            actor.timer.stop()
             actor.hide()
             assert not actor.gpu_display.window.isVisible()
         print("Two pets kept their GPU windows through hover, the context menu, grab, lift and drop.")
     finally:
         desktop.button(False)
         for actor in actors:
+            actor.timer.stop()
             actor.close()
             actor.rig.close()
         backdrop.close()

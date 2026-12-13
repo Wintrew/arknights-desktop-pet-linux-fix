@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QPoint, QSettings
 from PySide6.QtNetwork import QTcpSocket
 from PySide6.QtWidgets import QApplication
 
@@ -174,6 +174,29 @@ class FrameRateTest(unittest.TestCase):
         first.timer.start()
         clock.frame.emit()
         self.assertEqual(frames[-1], 1)
+
+    def test_failed_draw_or_present_does_not_freeze_other_pets(self):
+        broken, healthy = self.pet(), self.pet()
+        clock = healthy.timer._clock
+        with patch("pet.QCursor.pos", return_value=QPoint(-500, -500)), patch("sys.excepthook") as report:
+            for mode in ("walk", "rest"):
+                if mode == "rest":
+                    healthy.start_rest(automatic=True)
+                with self.subTest(mode=mode), patch.object(broken, "redraw") as present:
+                    before = healthy.frame.cacheKey()
+                    with patch.object(broken.rig, "draw", side_effect=RuntimeError("绘制失败")):
+                        clock._advance()
+                    present.assert_not_called()
+                    self.assertNotEqual(healthy.frame.cacheKey(), before)
+                    before = healthy.frame.cacheKey()
+                    present.side_effect = RuntimeError("显示失败")
+                    clock._advance()
+                    self.assertNotEqual(healthy.frame.cacheKey(), before)
+                    self.assertEqual(healthy.mode, mode)
+            self.assertEqual(report.call_count, 4)
+            before = broken.frame.cacheKey()
+            clock._advance()
+            self.assertNotEqual(broken.frame.cacheKey(), before)
 
     def test_walking_speed_tracks_elapsed_time(self):
         pet = self.pet()

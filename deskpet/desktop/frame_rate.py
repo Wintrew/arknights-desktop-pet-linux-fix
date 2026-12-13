@@ -1,5 +1,5 @@
 """Keep all active pets at a given frame rate on the same Qt wake-up."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from functools import lru_cache
 import math
 import sys
@@ -55,11 +55,16 @@ class FrameClock(QTimer):
             # Each job owns a different Spine model and QImage. QWidget and
             # Qt Quick access stays on this thread after all jobs have joined.
             jobs = [_pose_workers().submit(draw) for draw, _ in draws]
-            for job in jobs:
-                job.result()
+            wait(jobs)
+            for job, (_, present) in zip(jobs, draws):
+                try:
+                    job.result()
+                    present()
+                except Exception:
+                    sys.excepthook(*sys.exc_info())
         elif draws:
-            draws[0][0]()
-        for _, present in draws:
+            draw, present = draws[0]
+            draw()
             present()
         if sys.platform == "win32" and self._deadline <= perf_counter() and self.isActive():
             # An overdue precise timer can run again before Windows input and paint events.

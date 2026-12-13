@@ -69,6 +69,46 @@ class RestTest(unittest.TestCase):
         self.assertEqual(pet.mode, "walk")
         self.assertEqual(pet.y(), seated_y)
 
+    def test_unreadable_bench_does_not_block_walking_after_hover(self):
+        pet = self.pet
+        pet.show()
+        pet.next_rest = 0.
+        away = QPoint(-500, -500)
+        with patch("pet.QCursor.pos", return_value=away) as cursor:
+            with patch("pet.bench_image", side_effect=RuntimeError("板凳不可读")) as load:
+                self.step(2)
+                chest = pet.origin + pet.basis().map(pet.rig.grip_point(CHEST, 0))
+                cursor.return_value = pet.mapToGlobal(chest.toPoint())
+                self.step(3)
+                self.assertEqual(pet.mode, "hover")
+                cursor.return_value = away
+                before = pet.root.x()
+                self.step()
+                self.assertEqual(pet.mode, "walk")
+                self.assertNotEqual(pet.root.x(), before)
+                self.assertIsNone(pet.bench)
+                load.assert_called_once()
+            pet.next_rest = 0.
+            self.step()
+            self.assertEqual(pet.mode, "rest")
+            pet.rest_until = 0.
+            self.step()
+            self.assertEqual(pet.mode, "walk")
+            self.assertIsNone(pet.bench)
+
+    def test_automatic_rise_clears_unfinished_seat_click(self):
+        pet = self.pet
+        pet.show()
+        pet.start_rest(automatic=True)
+        self.step()
+        chest = pet.origin + pet.basis().map(pet.rig.grip_point(CHEST, 0))
+        self.mouse(QMouseEvent.MouseButtonPress, chest)
+        self.assertTrue(pet.captures_pointer())
+        pet.rest_until = 0.
+        self.step()
+        self.assertEqual(pet.mode, "walk")
+        self.assertFalse(pet.captures_pointer())
+
     def test_sit_cannot_be_dragged_and_click_resumes_walk(self):
         """验证坐下时拖不动角色，单击会让它起身恢复走路。"""
         p = self.pet

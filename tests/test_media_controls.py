@@ -150,6 +150,29 @@ class MediaControlsTest(unittest.TestCase):
             self.assertGreater(pet.name_rect.top(), row.bottom())
             self.assertTrue(pet.display.availableGeometry().contains(pet.name_rect.translated(pet.pos())))
 
+    def test_lost_button_release_does_not_hold_hover_after_pointer_leaves(self):
+        with self.open_pet() as pet, patch("pet.left_button_pressed", return_value=True) as pressed:
+            self.hover_at(pet, self.chest(pet), 30)
+            button = pet.buttons[0]
+            button.setDown(True)
+            away = QPoint(-500, -500)
+            self.hover_at(pet, away, 15)
+            self.assertEqual(pet.mode, "hover")
+            pressed.return_value = False
+            self.hover_at(pet, away, 15)
+            self.assertFalse(button.isDown())
+            self.assertEqual(pet.mode, "walk")
+
+    def test_missed_file_drag_leave_does_not_stop_walking(self):
+        with self.open_pet() as pet:
+            pet.file_drag_over = True
+            self.hover_at(pet, self.chest(pet), 4)
+            self.assertTrue(pet.file_drag_over)
+            before = pet.root.x()
+            self.hover_at(pet, QPoint(-500, -500), 20)
+            self.assertFalse(pet.file_drag_over)
+            self.assertNotEqual(pet.root.x(), before)
+
     def test_slow_approach_padded_clicks_and_leave(self):
         """验证慢速移向按钮仍可点击透明边缘，离开后恢复走路。"""
         with self.open_pet(size=60) as pet:
