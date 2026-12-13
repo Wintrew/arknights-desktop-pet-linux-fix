@@ -20,6 +20,7 @@ from deskpet.animation.portraits import portrait
 from deskpet.animation.rig import Rig
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.window_hang import WindowHang
+from deskpet.network.roaming_ui import RoamingDesktop
 from pet import Amiya
 
 
@@ -39,6 +40,12 @@ class OutfitTest(unittest.TestCase):
         self.addCleanup(pet.close)
         pet.timer.stop()
         return pet
+
+    def preview_role(self, pet, role):
+        pet.show_role_picker()
+        picker = pet.role_picker
+        picker.roles.setCurrentItem(picker.roles.findItems(role, Qt.MatchExactly)[0])
+        return picker
 
     def test_every_outfit_has_one_owner_and_a_matching_front_and_back(self):
         self.assertEqual(set(CATEGORY_BY_ROLE), set(ROSTER))
@@ -102,6 +109,113 @@ class OutfitTest(unittest.TestCase):
         self.assertEqual(self.pet(role="阿米娅").rig.outfit, chosen)
         pet.select_home_role("阿米娅", "")
         self.assertEqual(self.pet().rig.outfit, "")
+
+    def test_default_outfit_for_another_role_survives_cancel_and_can_be_cleared(self):
+        preferred, last = (asset for asset, _ in outfit_choices("阿米娅")[1:3])
+        # An existing installation only recorded the last applied outfit.
+        self.settings.setValue("role", "万顷")
+        self.settings.setValue("outfits/build_char_002_amiya", last)
+        pet = self.pet()
+        original = pet.rig
+        picker = self.preview_role(pet, "阿米娅")
+        self.assertEqual(picker.preview.rig.outfit, last)
+        self.assertFalse(picker.default_button.isChecked())
+        picker.outfits.setCurrentRow(1)
+        picker.default_button.click()
+        self.assertTrue(picker.isVisible())
+        self.assertTrue(picker.default_button.isChecked())
+        self.assertIsNone(picker.role)
+        self.assertIs(pet.rig, original)
+        self.assertEqual(self.settings.value("role"), "万顷")
+        self.assertEqual(self.pet(role="阿米娅").rig.outfit, preferred)
+        picker.outfits.setCurrentRow(0)
+        picker.reject()
+
+        picker = self.preview_role(pet, "阿米娅")
+        self.assertEqual(picker.preview.rig.outfit, preferred)
+        self.assertTrue(picker.default_button.isChecked())
+        picker.default_button.click()
+        self.assertTrue(picker.isVisible())
+        self.assertFalse(picker.default_button.isChecked())
+        picker.reject()
+        self.assertIs(pet.rig, original)
+        picker = self.preview_role(pet, "阿米娅")
+        self.assertEqual(picker.preview.rig.outfit, last)
+        picker.reject()
+
+    def test_default_outfit_takes_priority_on_restart_and_local_visits_after_a_temporary_switch(self):
+        preferred, temporary = (asset for asset, _ in outfit_choices("阿米娅")[1:3])
+        home = Amiya()
+        desk = RoamingDesktop(home, identity_directory=self.root / "identity")
+        self.addCleanup(desk.close)
+        home.timer.stop()
+        home.select_home_role("阿米娅", preferred)
+        picker = self.preview_role(home, "阿米娅")
+        picker.default_button.click()
+        picker.outfits.setCurrentRow(2)
+        picker.apply_button.click()
+        self.assertEqual(home.rig.outfit, temporary)
+        picker = self.preview_role(home, "阿米娅")
+        self.assertEqual(picker.preview.rig.outfit, preferred)
+        self.assertTrue(picker.default_button.isChecked())
+        self.assertFalse(picker.outfits.currentItem().data(Qt.UserRole))
+        self.assertTrue(picker.outfits.item(2).data(Qt.UserRole))
+        picker.reject()
+        self.assertEqual(self.pet().rig.outfit, preferred)
+        self.assertEqual(self.pet(role="阿米娅", owner="好友", outfit=temporary).rig.outfit, temporary)
+
+        home.select_home_role("万顷")
+        home.show()
+        desk.set_local_visits(True)
+        with patch("deskpet.network.roaming_ui.installed_roles", return_value=("阿米娅",)):
+            desk.local_visit_tick()
+        guest, = desk.local_guests
+        self.assertEqual((guest.rig.name, guest.rig.outfit), ("阿米娅", preferred))
+
+    def test_original_outfit_is_an_explicit_default_distinct_from_no_preference(self):
+        alternate = outfit_choices("阿米娅")[1][0]
+        pet = self.pet()
+        pet.select_home_role("阿米娅", alternate)
+        picker = self.preview_role(pet, "阿米娅")
+        picker.outfits.setCurrentRow(0)
+        picker.default_button.click()
+        picker.reject()
+        self.assertEqual(pet.rig.outfit, alternate)
+        restarted = self.pet()
+        self.assertEqual(restarted.rig.outfit, "")
+        picker = self.preview_role(restarted, "阿米娅")
+        picker.default_button.click()
+        picker.reject()
+        self.assertEqual(self.pet().rig.outfit, alternate)
+
+    def test_missing_and_unreadable_outfits_cannot_be_set_as_default(self):
+        pet = self.pet()
+        missing = outfit_choices("阿米娅")[1][0]
+        with (
+            patch("deskpet.desktop.role_picker.outfit_available",
+                  side_effect=lambda role, asset: asset != missing and outfit_available(role, asset)),
+            patch("deskpet.desktop.role_picker.copied_archive", return_value=None),
+        ):
+            picker = self.preview_role(pet, "阿米娅")
+            picker.outfits.setCurrentRow(1)
+            self.assertIsNone(picker.preview.rig)
+            self.assertFalse(picker.default_button.isEnabled())
+        with patch("deskpet.desktop.role_preview.Rig", side_effect=RuntimeError("模型无法读取")):
+            picker.outfits.setCurrentRow(2)
+        self.assertIsNone(picker.preview.rig)
+        self.assertFalse(picker.default_button.isEnabled())
+        picker.outfits.setCurrentRow(0)
+        self.assertTrue(picker.default_button.isEnabled())
+        picker.reject()
+        self.assertEqual(self.pet().rig.outfit, "")
+
+    def test_invalid_default_outfit_falls_back_to_the_last_applied_skin(self):
+        last = outfit_choices("阿米娅")[1][0]
+        self.settings.setValue("outfits/build_char_002_amiya", last)
+        for value in ("../elsewhere", outfit_choices("万顷")[1][0], ["a"]):
+            with self.subTest(value=value):
+                self.settings.setValue("defaultOutfits/build_char_002_amiya", value)
+                self.assertEqual(self.pet().rig.outfit, last)
 
     def test_unknown_or_unrelated_outfit_falls_back_for_visitors_and_saved_settings(self):
         for value in ("../elsewhere", outfit_choices("万顷")[1][0], ["a"]):

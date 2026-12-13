@@ -104,7 +104,25 @@ def outfit_available(role, outfit):
     return role_asset_root(role, outfit) is not None
 
 
+def default_outfit(settings, role):
+    """只有明确指定了默认皮肤才返回标识。空串代表指定了原装。"""
+    outfit = settings.value(f"defaultOutfits/{ROSTER[role].asset}")
+    return outfit if valid_outfit(role, outfit) and outfit_available(role, outfit) else None
+
+
+def set_default_outfit(settings, role, outfit):
+    """独立保存默认皮肤，取消时恢复按上次应用的服装选择。"""
+    key = f"defaultOutfits/{ROSTER[role].asset}"
+    if outfit is None:
+        settings.remove(key)
+    elif valid_outfit(role, outfit) and outfit_available(role, outfit):
+        settings.setValue(key, outfit)
+
+
 def saved_outfit(settings, role):
-    """读取这位角色上次应用的服装。资源移除后仍可使用默认模型。"""
+    """优先使用指定的默认皮肤，未指定时沿用上次应用的服装。"""
+    preferred = default_outfit(settings, role)
+    if preferred is not None:
+        return preferred
     outfit = settings.value(f"outfits/{ROSTER[role].asset}", "")
     return outfit if outfit and outfit_available(role, outfit) else ""

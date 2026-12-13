@@ -15,7 +15,9 @@ from deskpet.animation.role_assets import (
     PackError, copied_archive, download_role_pack, install_role_pack, pack_directory, prepare_role, role_available,
 )
 from deskpet.animation.roster import ROSTER
-from deskpet.desktop.role_cards import CARD, LOCAL_VISIT_BLOCKED, OUTFIT_ID, PACK_ACTION, PortraitList, icon
+from deskpet.desktop.role_cards import (
+    CARD, DEFAULT_OUTFIT, LOCAL_VISIT_BLOCKED, OUTFIT_ID, PACK_ACTION, PortraitList, icon,
+)
 from deskpet.desktop.role_preview import RolePreview
 
 
@@ -44,6 +46,9 @@ STYLE = """
     QPushButton#visit { font-size: 12px; padding: 4px 8px; }
     QPushButton#visit:checked { background: #563541; color: #ffccd1; border-color: #995561; }
     QPushButton#visit:checked:hover { background: #70404c; }
+    QPushButton#defaultSkin { font-size: 12px; padding: 5px 10px; }
+    QPushButton#defaultSkin:checked { background: #473e2b; color: #ffda80; border-color: #94743c; }
+    QPushButton#defaultSkin:checked:hover { background: #5a492e; }
     QMenu { color: #eaf0f3; background: #1e2e39; border: 1px solid #40525e; padding: 4px; }
     QMenu::item { padding: 6px 12px; border-radius: 4px; }
     QMenu::item:selected { background: #483937; color: #ffb494; }
@@ -145,7 +150,10 @@ class RolePackTask(QObject):
 
 
 class RolePicker(QDialog):
-    def __init__(self, current, screen_area, parent=None, *, outfit="", selections=None, visit_blocks=None):
+    default_changed = Signal(str, object)
+
+    def __init__(self, current, screen_area, parent=None, *, outfit="", selections=None, defaults=None,
+                 visit_blocks=None):
         super().__init__(parent)
         self.current = current
         self.current_outfit = outfit
@@ -157,6 +165,8 @@ class RolePicker(QDialog):
         # Browsing another outfit must not change saved preferences on cancel.
         self.selections = dict(selections or {})
         self.selections[current] = outfit
+        self.defaults = dict(defaults or {})
+        self.selections.update(self.defaults)
         self.setWindowTitle("明日方舟桌宠 · 切换干员")
         self.setModal(True)
         self.setWindowFlag(Qt.WindowStaysOnTopHint)
@@ -250,6 +260,8 @@ class RolePicker(QDialog):
             self.visit_blocks.changed.connect(self.visit_block_changed)
         self.outfits.currentItemChanged.connect(self.select_outfit)
         self.outfits.itemDoubleClicked.connect(self.apply_selection)
+        self.outfits.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.outfits.customContextMenuRequested.connect(self.outfit_menu)
         for key in (Qt.Key_Return, Qt.Key_Enter):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(self.apply_selection)
@@ -293,10 +305,14 @@ class RolePicker(QDialog):
         details.addStretch()
         left.addLayout(details)
         left.addWidget(self.preview, 1)
+        self.default_button = button("设为默认皮肤", self.toggle_default)
+        self.default_button.setObjectName("defaultSkin")
+        self.default_button.setCheckable(True)
+        left.addWidget(self.default_button, 0, Qt.AlignHCenter)
         top.addLayout(left, 1)
         self.outfits = PortraitList(strip=True)
         self.outfits.setAccessibleName("服装列表")
-        self.outfits.setToolTip("单击预览服装，双击应用")
+        self.outfits.setToolTip("单击预览服装，双击应用，右键设置默认皮肤")
         top.addWidget(self.outfits)
         panel.addLayout(top, 1)
         summary = QFrame()
@@ -382,6 +398,66 @@ class RolePicker(QDialog):
             self.visit_blocks.toggle(role)
         menu.deleteLater()
 
+    def outfit_menu(self, pos):
+        item = self.outfits.itemAt(pos)
+        if item is None or self.task is not None or self.outfits.count() < 2:
+            return
+        self.outfits.setCurrentItem(item)
+        menu = QMenu(self.outfits)
+        action = menu.addAction(self.default_button.text())
+        action.setEnabled(self.default_button.isEnabled())
+        if menu.exec(self.outfits.viewport().mapToGlobal(pos)) == action and item is self.outfits.currentItem():
+            self.toggle_default()
+        menu.deleteLater()
+
+    def describe_outfits(self):
+        name = self.roles.currentItem().text()
+        for row in range(self.outfits.count()):
+            item = self.outfits.item(row)
+            preferred = self.defaults.get(name) == item.data(OUTFIT_ID)
+            item.setData(DEFAULT_OUTFIT, preferred)
+            text = item.text()
+            if item.data(PACK_ACTION):
+                text += " · 未安装"
+            if preferred:
+                text += " · 默认皮肤"
+            if item.data(Qt.UserRole):
+                text += " · 使用中"
+            item.setToolTip(text + "（右键设置默认皮肤）" if self.outfits.count() > 1 else text)
+            item.setData(Qt.AccessibleDescriptionRole, text)
+
+    def update_default_button(self):
+        item = self.outfits.currentItem()
+        self.default_button.setVisible(self.outfits.count() > 1)
+        preferred = bool(item and item.data(DEFAULT_OUTFIT))
+        self.default_button.setChecked(preferred)
+        self.default_button.setText("取消默认皮肤" if preferred else "设为默认皮肤")
+        self.default_button.setToolTip("取消后沿用上次应用的服装" if preferred else
+                                       "下次选择、启动或单机串门时优先使用这套皮肤，不改变当前主控")
+        self.default_button.setEnabled(bool(item and not item.data(PACK_ACTION)
+                                            and self.task is None and not self.preview_error))
+
+    @Slot()
+    def toggle_default(self):
+        """只在用户明确指定时保存。单击、键盘浏览和关闭选择器均不会写入。"""
+        item = self.outfits.currentItem()
+        if not item or not self.default_button.isEnabled():
+            return
+        role = self.roles.currentItem()
+        name, asset = role.text(), item.data(OUTFIT_ID)
+        if not selection_available(name, asset):
+            self.refresh_packs()
+            return
+        if item.data(DEFAULT_OUTFIT):
+            del self.defaults[name]
+        else:
+            self.defaults[name] = asset
+        self.default_changed.emit(name, self.defaults.get(name))
+        role.setData(Qt.DecorationRole, portrait(name, self.defaults.get(name, "")))
+        self.describe_outfits()
+        self.outfit_label.setToolTip(item.toolTip())
+        self.update_default_button()
+
     @Slot()
     def toggle_visit_block(self):
         item = self.roles.currentItem()
@@ -427,12 +503,13 @@ class RolePicker(QDialog):
                 choice = QListWidgetItem(title, self.outfits)
                 choice.setData(OUTFIT_ID, asset)
                 choice.setData(Qt.UserRole, (name, asset) == (self.current, self.current_outfit))
-                choice.setData(Qt.DecorationRole, portrait(name, asset) if asset else item.data(Qt.DecorationRole))
+                choice.setData(Qt.DecorationRole, portrait(name, asset) if asset or self.defaults.get(name)
+                               else item.data(Qt.DecorationRole))
                 missing = not outfit_available(name, asset) if asset else bool(item.data(PACK_ACTION))
                 choice.setData(PACK_ACTION, "缺少资源" if missing else "")
-                choice.setToolTip(title + (" · 未安装" if missing else ""))
                 if self.selections.get(name) == asset:
                     row = self.outfits.row(choice)
+            self.describe_outfits()
             self.outfits.setCurrentRow(row)
             self.outfits.scrollToItem(self.outfits.currentItem(), QAbstractItemView.EnsureVisible)
         self.outfits.blockSignals(False)
@@ -446,6 +523,7 @@ class RolePicker(QDialog):
             self.retry.hide()
             self.show_message("")
         item = self.outfits.currentItem()
+        self.update_default_button()
         if item is None:
             self.preview.release()
             self.preview.hide()
@@ -470,6 +548,7 @@ class RolePicker(QDialog):
 
     def preview_failed(self, reason):
         self.preview_error = True
+        self.default_button.setEnabled(False)
         self.show_message(f"无法预览这套服装。{reason}")
         self.apply_button.setEnabled(False)
 
@@ -525,7 +604,8 @@ class RolePicker(QDialog):
                 else:
                     status = "部分服装未安装"
             item.setData(PACK_ACTION, action)
-            item.setData(Qt.DecorationRole, portrait(role) if installed else portrait_preview(role))
+            item.setData(Qt.DecorationRole, portrait(role, self.defaults.get(role, "")) if installed
+                         else portrait_preview(role))
             item.setData(Qt.StatusTipRole, status)
             self.describe_role(item, self.visit_blocks is not None and self.visit_blocks.is_blocked(role))
         self.download_all.setEnabled(missing and self.task is None)
@@ -552,7 +632,7 @@ class RolePicker(QDialog):
 
     def set_busy(self, busy):
         for control in (self.roles, self.categories, self.search, self.outfits, self.apply_button, self.visit_button,
-                        self.refresh, self.folder, self.download_all):
+                        self.default_button, self.refresh, self.folder, self.download_all):
             control.setEnabled(not busy)
 
     def start_task(self, role=None, *, from_disk=False):

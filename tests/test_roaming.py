@@ -11,11 +11,13 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QRect, QSettings
+from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtNetwork import QHostAddress
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu
 
 from deskpet.network.lan import Roaming
 from deskpet.animation.music import Rhythm
+from deskpet.animation.outfits import saved_outfit
 from deskpet.animation.rig import CHEST
 from deskpet.desktop.screen_edges import LEFT, UP, DOWN, along, edge_distance
 from pet import Amiya, display_neighbor
@@ -232,6 +234,61 @@ class RoamingTest(unittest.TestCase):
         visitor = self.visit()
         self.assertEqual(visitor.rig.outfit, outfit)
         self.assertEqual(self.host.home.rig.outfit, "")
+
+    def test_guest_menu_previews_an_outfit_locally_then_applies_it_to_the_host(self):
+        """临时换肤只影响来访窗口，好友召回后仍穿来访时的服装。"""
+        source, preview = "build_char_002_amiya_winter#1", "build_char_002_amiya_epoque#4"
+        owner, home = self.owner.home, self.host.home
+        owner.select_home_role("阿米娅", source)
+        home.select_home_role("万顷")
+        self.discover_mesh()
+        guest = self.visit()
+        guest.timer.stop()
+        self.finish_walk(guest)
+        self.finish_walk(owner)
+        active, incoming = self.owner.net.active, guest.visit_link
+        self.assertEqual(guest.rig.outfit, source)
+
+        def settings(pet):
+            return {key: pet.settings.value(key) for key in pet.settings.allKeys()}
+
+        def select(label, outfit=None):
+            class GuestMenu(QMenu):
+                def exec(menu, pos):
+                    action, = (a for a in menu.actions() if a.text() == label)
+                    self.assertTrue(action.isEnabled())
+                    if outfit is not None:
+                        action, = (a for a in action.menu().actions() if a.data() == outfit)
+                        self.assertTrue(action.isEnabled())
+                    return action
+
+            with patch("pet.QMenu", GuestMenu):
+                guest.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
+
+        owner_before, host_before, guest_before = settings(owner), settings(home), settings(guest)
+        select("切换皮肤", preview)
+        self.assertEqual((guest.rig.name, guest.rig.outfit), ("阿米娅", preview))
+        self.assertEqual((home.rig.name, home.rig.outfit), ("万顷", ""))
+        self.assertEqual((self.host.net.role, self.host.net.outfit), ("万顷", ""))
+        self.assertEqual((owner.rig.name, owner.rig.outfit), ("阿米娅", source))
+        self.assertEqual((settings(owner), settings(home), settings(guest)),
+                         (owner_before, host_before, guest_before))
+
+        select("切换为我的主控")
+        self.assertEqual((home.rig.name, home.rig.outfit), ("阿米娅", preview))
+        self.assertEqual(saved_outfit(home.settings, "阿米娅"), preview)
+        self.assertIs(self.host.guests[incoming], guest)
+        self.assertIs(self.owner.net.active, active)
+        self.assertEqual(incoming.offer["outfit"], source)
+        self.assertEqual(guest.rig.outfit, preview)
+        self.assertEqual((self.owner.net.role, self.owner.net.outfit), ("阿米娅", source))
+        self.assertEqual((owner.rig.name, owner.rig.outfit), ("阿米娅", source))
+        self.assertEqual((settings(owner), settings(guest)), (owner_before, guest_before))
+
+        self.owner.net.recall()
+        self.until(lambda: not self.host.guests and self.owner.net.active is None and owner.isVisible())
+        self.assertEqual((owner.rig.name, owner.rig.outfit), ("阿米娅", source))
+        self.assertEqual((home.rig.name, home.rig.outfit), ("阿米娅", preview))
 
     def test_friend_replaces_same_local_visitor_even_during_walkout(self):
         self.discover_mesh()

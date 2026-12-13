@@ -7,11 +7,13 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QMenu
 
 from deskpet.animation.outfits import CATEGORIES, CATEGORY_BY_ROLE, outfit_choices
 from deskpet.animation.roster import ROSTER
+from deskpet.desktop.role_cards import DEFAULT_OUTFIT
 from deskpet.desktop.role_picker import RolePicker
 
 
@@ -91,6 +93,35 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(picker.result(), QDialog.Accepted)
         self.assertEqual(accepted.count(), 1)
         self.assertEqual((picker.role, picker.outfit), ("阿米娅", outfit_choices("阿米娅")[1][0]))
+
+    def test_outfit_context_menu_marks_default_without_changing_current_or_original_portrait(self):
+        picker = self.picker()
+        saved = QSignalSpy(picker.default_changed)
+        strip = picker.outfits
+        original = strip.item(0).data(Qt.DecorationRole).toImage()
+        skin = strip.item(1)
+        point = strip.visualItemRect(skin).center()
+
+        class Menu(QMenu):
+            def exec(menu, pos):
+                action, = menu.actions()
+                self.assertEqual(action.text(), "设为默认皮肤")
+                return action
+
+        with patch("deskpet.desktop.role_picker.QMenu", Menu):
+            self.app.sendEvent(strip.viewport(), QContextMenuEvent(
+                QContextMenuEvent.Mouse, point, strip.viewport().mapToGlobal(point)))
+        self.assertEqual(saved.count(), 1)
+        self.assertEqual(saved.at(0), ["阿米娅", outfit_choices("阿米娅")[1][0]])
+        self.assertTrue(skin.data(DEFAULT_OUTFIT))
+        self.assertFalse(skin.data(Qt.UserRole))
+        self.assertTrue(strip.item(0).data(Qt.UserRole))
+        self.assertEqual(picker.roles.currentItem().data(Qt.DecorationRole).toImage(),
+                         skin.data(Qt.DecorationRole).toImage())
+        picker.refresh_packs()
+        self.assertEqual(strip.item(0).data(Qt.DecorationRole).toImage(), original)
+        self.assertTrue(strip.item(1).data(DEFAULT_OUTFIT))
+        self.assertIsNone(picker.role)
 
     def test_saved_choices_are_copied_and_current_outfit_has_priority(self):
         amiya = outfit_choices("阿米娅")[1][0]

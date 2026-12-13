@@ -231,6 +231,22 @@ class RoamingDesktop:
         """返回局域网访客与单机来访角色的合并序列。"""
         return (*self.guests.values(), *self.local_guests)
 
+    def can_switch_to_visitor(self, guest):
+        home = self.home
+        return (guest in self.visitor_pets and not self.net.active
+                and home.can_switch_role and not home.pointer_locked() and home.role_picker is None
+                and (home.rig.name, home.rig.outfit) != (guest.rig.name, guest.rig.outfit))
+
+    def switch_to_visitor(self, guest):
+        """菜单打开期间访客可能离场。只复制仍在场的造型，保留好友的连接和控制权。"""
+        if not self.can_switch_to_visitor(guest):
+            return
+        name, outfit = guest.rig.name, guest.rig.outfit
+        self.home.interactionStarted.emit()
+        self.home.select_home_role(name, outfit)
+        if self.home.settings_dialog:
+            self.home.settings_dialog.refresh()
+
     @property
     def frame_rate(self):
         """返回本机桌宠与访客共用的动画帧率。"""

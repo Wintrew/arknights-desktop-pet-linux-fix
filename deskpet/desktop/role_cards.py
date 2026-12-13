@@ -10,6 +10,7 @@ TEXT = QColor("#edf2f5")
 PACK_ACTION = Qt.UserRole + 1
 OUTFIT_ID = Qt.UserRole + 2
 LOCAL_VISIT_BLOCKED = Qt.UserRole + 3
+DEFAULT_OUTFIT = Qt.UserRole + 4
 
 # Small outline symbols drawn at the display's pixel density.
 _SYMBOLS = {
@@ -168,6 +169,16 @@ class RoleTile(QStyledItemDelegate):
             else:
                 painter.drawLine(QPointF(x-3.5, y), QPointF(x-1, y+2.5))
                 painter.drawLine(QPointF(x-1, y+2.5), QPointF(x+4, y-2.5))
+        if strip and index.data(DEFAULT_OUTFIT):
+            badge = QRectF(rect.right()-21, rect.bottom()-21, 18, 18)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#28313a"))
+            painter.drawEllipse(badge)
+            font = QFont(option.font)
+            font.setPixelSize(14)
+            painter.setFont(font)
+            painter.setPen(QColor("#ffda80"))
+            painter.drawText(badge, Qt.AlignCenter, "★")
         painter.setClipping(False)
         edge = ACCENT if selected else QColor("#a7bec9" if hovered else "#40515c")
         painter.setPen(QPen(edge, 2.5 if selected else 1.))

@@ -10,6 +10,7 @@ from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
+from deskpet.animation.outfits import default_outfit, outfit_choices, set_default_outfit
 from deskpet.animation.roster import ROSTER
 from deskpet.network.roaming_ui import RoamingDesktop
 from pet import Amiya
@@ -41,7 +42,7 @@ class LoginMenuTest(unittest.TestCase):
         class Menu(QMenu):
             def exec(self, pos):
                 """将菜单项按文本索引后交给测试回调处理。"""
-                select({action.text(): action for action in self.actions()})
+                return select({action.text(): action for action in self.actions()})
         with patch("pet.QMenu", Menu):
             pet.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
 
@@ -86,6 +87,49 @@ class LoginMenuTest(unittest.TestCase):
             self.assertFalse(any(action.menu() for action in actions.values()))
         self.with_menu(visitor, check_guest)
         self.assertEqual(self.settings.value("role"), "万顷")
+
+    def test_quick_outfit_change_keeps_seat_and_explicit_default(self):
+        home = self.pet()
+        home.show()
+        home.start_rest()
+        seat = home.bench
+        preferred, temporary = (key for key, _ in outfit_choices("阿米娅")[1:3])
+        set_default_outfit(self.settings, "阿米娅", preferred)
+
+        def select(actions):
+            skins = {a.data(): a for a in actions["切换皮肤"].menu().actions()}
+            self.assertTrue(skins[""].isChecked())
+            self.assertFalse(skins[""].isEnabled())
+            self.assertIn("默认", skins[preferred].text())
+            self.assertFalse(skins[temporary].icon().isNull())
+            return skins[temporary]
+
+        self.with_menu(home, select)
+        self.assertEqual(home.rig.outfit, temporary)
+        self.assertIs(home.bench, seat)
+        self.assertEqual(home.mode, "rest")
+        self.assertIsNone(home.role_picker)
+        self.assertEqual(default_outfit(self.settings, "阿米娅"), preferred)
+        self.assertEqual(self.pet().rig.outfit, preferred)
+        set_default_outfit(self.settings, "阿米娅", None)
+        self.assertEqual(self.pet().rig.outfit, temporary)
+
+    def test_quick_outfit_blocks_missing_skins_and_omits_single_outfit_menu(self):
+        home = self.pet()
+        original = home.rig
+
+        def select_missing(actions):
+            missing = actions["切换皮肤"].menu().actions()[1]
+            self.assertIn("未安装", missing.text())
+            self.assertFalse(missing.isEnabled())
+            return missing
+
+        with patch("pet.outfit_available", side_effect=lambda role, asset: not asset):
+            self.with_menu(home, select_missing)
+        self.assertIs(home.rig, original)
+        self.assertFalse(self.settings.contains("role"))
+        single = next(name for name in ROSTER if len(outfit_choices(name)) == 1)
+        self.with_menu(self.pet(role=single), lambda actions: self.assertNotIn("切换皮肤", actions))
 
     def test_dance_choice_can_be_set_before_playback(self):
         """验证尚未开启系统音频采集时也能选择固定舞步。"""
@@ -148,7 +192,7 @@ class LoginMenuTest(unittest.TestCase):
         self.assertTrue(home.window_seating_enabled)
         def toggle(actions):
             """核对一级动作与独立设置窗口，并关闭窗沿入座。"""
-            self.assertFalse(any(action.menu() for action in actions.values()))
+            self.assertEqual([name for name, action in actions.items() if action.menu()], ["切换皮肤"])
             actions["设置"].trigger()
             self.assertNotIn("允许坐上窗沿", actions)
             self.assertTrue({"坐下休息", "后空翻", "随音乐起舞", "退出桌宠"} <= actions.keys())

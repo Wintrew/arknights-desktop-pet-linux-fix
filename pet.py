@@ -7,7 +7,7 @@ import sys
 import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QSize, QStandardPaths, Qt, QTimer, Signal, qWarning
-from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QPixmap, QRegion, QTransform
+from PySide6.QtGui import QBitmap, QColor, QCursor, QIcon, QImage, QPainter, QPixmap, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTip, QWidget
 from shiboken6 import Shiboken
 
@@ -39,8 +39,10 @@ from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput
 from deskpet.animation.rig import (
     CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_coverage, native_alpha_region, native_alpha_top,
 )
-from deskpet.animation.outfits import outfit_available, outfit_choices, saved_outfit
-from deskpet.animation.portraits import portrait_preview
+from deskpet.animation.outfits import (
+    default_outfit, outfit_available, outfit_choices, saved_outfit, set_default_outfit,
+)
+from deskpet.animation.portraits import portrait, portrait_preview
 from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_pose
 from deskpet.animation.role_assets import BUILTIN_ROLES, installed_roles, role_asset_root, role_available
 from deskpet.animation.roster import ROSTER
@@ -1846,10 +1848,12 @@ class Amiya(QWidget):
             return
         from deskpet.desktop.role_picker import RolePicker
 
-        selections = {name: saved_outfit(self.settings, name) for name in ROSTER}
+        defaults = {name: asset for name in ROSTER if (asset := default_outfit(self.settings, name)) is not None}
+        selections = {name: saved_outfit(self.settings, name) for name in ROSTER if name not in defaults}
         picker = RolePicker(self.rig.name, self.display.availableGeometry(), self,
-                            outfit=self.rig.outfit, selections=selections,
+                            outfit=self.rig.outfit, selections=selections, defaults=defaults,
                             visit_blocks=self.desktop.visit_blocks if self.desktop else None)
+        picker.default_changed.connect(partial(set_default_outfit, self.settings))
         self.role_picker = picker
 
         def finish(result):
@@ -1954,6 +1958,7 @@ class Amiya(QWidget):
         self._menu_open = True
         menu = QMenu(self)
         menu.addAction("单人操作").setEnabled(False)
+        outfit_actions = self.add_outfit_actions(menu)
         rest = menu.addAction("坐下休息")
         flip = menu.addAction("后空翻")
         unpin = menu.addAction("解除固定") if self.mode == "pinned" else None
@@ -2011,8 +2016,11 @@ class Amiya(QWidget):
         if self.desktop:
             load_policy_action = menu.addAction("执行动作策略…")
             menu.addSeparator()
-        send_home = block_visit = None
+        send_home = block_visit = switch_home = None
         if self.owner:
+            if self.desktop:
+                switch_home = menu.addAction("切换为我的主控")
+                switch_home.setEnabled(self.desktop.can_switch_to_visitor(self))
             send_home = menu.addAction("请访客离开" if self.local_guest else "送回主人身边")
             if self.local_guest and self.desktop:
                 blocks = self.desktop.visit_blocks
@@ -2024,7 +2032,15 @@ class Amiya(QWidget):
             menu.addAction("退出桌宠", QApplication.quit)
         selected = menu.exec(event.globalPos())
         self._menu_open = False
-        if unpin is not None and selected == unpin:
+        if selected in outfit_actions:
+            outfit_role, outfit = outfit_actions[selected]
+            if (outfit_role == self.rig.name and self.can_switch_role
+                    and not self.pointer_locked() and outfit_available(outfit_role, outfit)):
+                if not self.owner:
+                    self.select_home_role(outfit_role, outfit)
+                elif self.desktop and self in self.desktop.visitor_pets:
+                    self.switch_role(outfit_role, outfit)
+        elif unpin is not None and selected == unpin:
             self.unpin()
         elif selected == rest:
             self.start_rest()
@@ -2047,11 +2063,46 @@ class Amiya(QWidget):
                 QToolTip.showText(event.globalPos(), "当前站位或状态无法执行这个动作", self)
         elif load_policy_action is not None and selected == load_policy_action:
             self.desktop.open_policy(self, partner)
+        elif switch_home is not None and selected == switch_home:
+            # Switching to a local visitor disposes this widget and its menus.
+            menu.deleteLater()
+            self.desktop.switch_to_visitor(self)
+            return
         elif send_home is not None and selected == send_home:
             self.sendHome.emit()
         elif block_visit is not None and selected == block_visit:
             blocks.toggle(self.rig.name)
         menu.deleteLater()
+
+    def add_outfit_actions(self, menu):
+        """主控换装沿用选择器的保存逻辑，访客换装只影响本机这次显示。"""
+        name = self.rig.name
+        choices = outfit_choices(name)
+        if len(choices) < 2 or (self.owner and not self.desktop):
+            return {}
+        submenu = QMenu("切换皮肤", menu)
+        menu.addMenu(submenu)
+        submenu.setEnabled(self.can_switch_role)
+        preferred = default_outfit(self.settings, name)
+        actions = {}
+        for asset, title in choices:
+            available = outfit_available(name, asset)
+            current = asset == self.rig.outfit
+            if current:
+                title += "（使用中）"
+            if asset == preferred:
+                title += "  ★ 默认"
+            if not available:
+                title += "（未安装）"
+            action = submenu.addAction(QIcon(portrait(name, asset)), title)
+            action.setIconVisibleInMenu(True)
+            action.setData(asset)
+            action.setCheckable(True)
+            action.setChecked(current)
+            action.setEnabled(available and not current)
+            if action.isEnabled():
+                actions[action] = (name, asset)
+        return actions
 
     def add_dance_actions(self, menu):
         """向菜单添加随音乐起舞开关，开启时显示节拍、情绪和段落。"""
