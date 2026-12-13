@@ -1030,6 +1030,8 @@ class Amiya(QWidget):
         mesh = self.rig.mesh_frame
         if self.rig.mesh_only:
             pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y())
+            # New geometry reuses the input image. Count it once on framePresented.
+            self._last_rendered_frame = None
             self.gpu_display.present(self.frame, mesh=mesh, pose=pose, badge=self.badge_rect)
             self.redraw_background(self, self.origin, self.basis(), self.rect())
             return

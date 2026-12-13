@@ -95,6 +95,24 @@ class FrameRateTest(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(pet.rendered_frame_count, before+1)
 
+    def test_presented_mesh_counts_once_even_when_reusing_input_image(self):
+        pet = self.pet()
+        pet.timer.stop()
+        with patch.object(pet, "gpu_display", Mock(supports_mesh=True, available=True)):
+            pet.redraw()
+            pet.record_rendered_frame()
+            before = pet.rendered_frame_count
+            key = pet.frame.cacheKey()
+            pet.rig.step(.04, 0, 0, 0, redraw=False)
+            pet.rig.draw_mesh()
+            pet.redraw(reuse_input=True)
+            self.assertTrue(pet.rig.mesh_only)
+            self.assertEqual(pet.frame.cacheKey(), key)
+            self.assertEqual(pet.rendered_frame_count, before)
+            pet.record_rendered_frame()
+            pet.record_rendered_frame()
+            self.assertEqual(pet.rendered_frame_count, before+1)
+
     def test_settings_samples_rendered_frames_and_resets_on_limit_change(self):
         pet = self.pet()
         pet.timer.stop()
