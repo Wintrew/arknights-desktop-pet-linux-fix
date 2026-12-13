@@ -6,10 +6,11 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-from PySide6.QtCore import QPoint, QPointF, QSettings, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QSettings, Qt, QTimer
 from PySide6.QtGui import QContextMenuEvent, QImage
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
+from shiboken6 import Shiboken
 
 from benchmark_qt_quick import desktop_pixels, sprite_samples
 from deskpet.animation.actions.broom_ride import ANGELINA
@@ -143,12 +144,16 @@ def main():
     parser.add_argument("--guest", action="store_true", help="also verify the GPU visitor name label")
     parser.add_argument("--transitions", action="store_true", help="verify two pets keep their windows during input")
     parser.add_argument("--broom", action="store_true", help="verify both riders remain visible at landing")
+    parser.add_argument("--departure", action="store_true", help="check screen lifetime when the last GPU visitor leaves")
     args = parser.parse_args()
     app = QApplication([])
     assert app.platformName() == "windows"
     enable_gpu_display(app)
     with tempfile.TemporaryDirectory() as temporary:
         settings = QSettings(str(Path(temporary) / "gpu.ini"), QSettings.IniFormat)
+        if args.departure:
+            check_departure(settings, Path(temporary))
+            return
         if args.broom:
             check_broom_landing(settings, Path(temporary))
             return
@@ -164,6 +169,57 @@ def main():
             actor.close()
             actor.rig.close()
             backdrop.close()
+
+
+def check_departure(settings, directory):
+    """Dispose the last walking GPU window while five pets share the same QScreen."""
+    settings.setValue("frameRate", 90)
+    settings.setValue("orbitEnabled", True)
+    with patch("pet.QSettings", return_value=settings), patch("pet.QCursor.pos", return_value=QPoint(-5000, -5000)):
+        home = Amiya("莫斯提马", size=100)
+        desk = RoamingDesktop(home, identity_directory=directory)
+        screen = home.display
+        area = screen.availableGeometry()
+
+        def add_guest(role):
+            actor = Amiya(role, size=100, owner=role)
+            actor.local_guest = True
+            actor.desktop = desk
+            desk.local_guests[actor] = float("inf")
+            actor.join_after = actor.next_rest = float("inf")
+            actor.show()
+            return actor
+
+        try:
+            home.show()
+            sitters = [home, *(add_guest(name) for name in ("刻俄柏", "霍尔海雅", "玛恩纳", "缪尔赛思"))]
+            for index, actor in enumerate(sitters):
+                actor.root.setX(area.left()+(index+.5)*area.width()/len(sitters))
+                actor.start_rest()
+            wait_for(lambda: all(p.bench and p.rest_progress == 1. for p in sitters), "Seats did not settle")
+            guest = add_guest(ANGELINA)
+            wait_for(lambda: guest.gpu_display.draws_mesh, "Visitor did not start GPU rendering")
+            desk.end_local_visit(guest)
+            edge = area.right()+1 if guest.facing > 0 else area.left()
+            guest.root.setX(edge+guest.facing*(guest.edge_span()+3))
+            guest.advance_crossing(.02)
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            wait_for(lambda: not Shiboken.isValid(guest), "Visitor window was not destroyed")
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            assert Shiboken.isValid(screen), "Visitor destruction invalidated the shared QScreen"
+            counts = [p.rendered_frame_count for p in sitters]
+            wait_for(lambda: all(p.rendered_frame_count >= count+5 for p, count in zip(sitters, counts)),
+                     "Seated pets stopped rendering after the visitor left")
+            assert all(p.mode == "rest" and p.display is screen for p in sitters)
+            home.start_rise()
+            wait_for(lambda: home.mode == "walk" and home.gpu_display.draws_mesh, "Home could not resume walking")
+            home.show_role_picker()
+            home.role_picker.search.setText("新约能天使")
+            home.role_picker.apply_button.click()
+            assert home.rig.name == "新约能天使"
+            print("After Angelina left, five sitters kept rendering and the home pet switched roles.")
+        finally:
+            desk.close()
 
 
 def check_transitions(settings):

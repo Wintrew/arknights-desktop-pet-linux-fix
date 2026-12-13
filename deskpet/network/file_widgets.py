@@ -576,7 +576,8 @@ class FileShelf(QWidget):
         if self._hint_needs_layout:
             hint.adjustSize()
             self._hint_needs_layout = False
-        bounds = self.screen().availableGeometry()
+        screen = QApplication.screenAt(self.geometry().center()) or QApplication.primaryScreen()
+        bounds = screen.availableGeometry()
         x = self.x() + (self.width() - hint.width()) // 2
         y = self.y() - hint.height() - 3
         if y < bounds.top():

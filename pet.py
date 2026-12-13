@@ -9,6 +9,7 @@ import time
 from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QSize, QStandardPaths, Qt, QTimer, Signal, qWarning
 from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QPixmap, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTip, QWidget
+from shiboken6 import Shiboken
 
 from deskpet import APP_ICON
 from deskpet.animation.operator_effects import OperatorEffects, TALULAH
@@ -446,6 +447,17 @@ class Amiya(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.render_failed.connect(self.recover_frame)
         self.timer.start()
+
+    @property
+    def display(self):
+        """临时窗体销毁可能使 PySide 的屏幕包装对象失效，即使显示器仍然连接。"""
+        if not Shiboken.isValid(self._display):
+            self._display = QApplication.screenAt(self.geometry().center()) or QApplication.primaryScreen()
+        return self._display
+
+    @display.setter
+    def display(self, screen):
+        self._display = screen
 
     @property
     def frame_rate(self):

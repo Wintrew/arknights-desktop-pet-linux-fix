@@ -18,6 +18,7 @@ class WindowHighlight(QWidget):
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.target = None
+        self.target_screen = None
         self.strength = 0.
         self.fade = QVariantAnimation(self)
         self.fade.setStartValue(0.)
@@ -34,11 +35,12 @@ class WindowHighlight(QWidget):
         if rect.isEmpty():
             self.clear()
             return
-        changed = self.target != seat.window_id or self.screen() != screen
+        changed = self.target != seat.window_id or self.target_screen is not screen
         self.target = seat.window_id
         self.strength = min(1., max(0., strength))
-        if self.screen() != screen:
+        if self.target_screen is not screen:
             self.setScreen(screen)
+            self.target_screen = screen
         if self.geometry() != rect:
             self.setGeometry(rect)
         if changed or not self.isVisible():

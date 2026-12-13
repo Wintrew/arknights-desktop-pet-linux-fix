@@ -97,6 +97,7 @@ class PetFrameDisplay(QObject):
         self._awaiting_swap = None
         self._last_submission = 0.
         self._controls = ()
+        self._target_screen = None
         self._sync_timer = QTimer(self)
         self._sync_timer.setSingleShot(True)
         self._sync_timer.timeout.connect(self._sync)
@@ -183,6 +184,7 @@ class PetFrameDisplay(QObject):
             self.mesh_item.release_resources()
             self.window.setTransientParent(None)
             self.window.destroy()
+            self._target_screen = None
         elif self.available and kind in (QEvent.Show, QEvent.Move, QEvent.Resize, QEvent.WinIdChange,
                                          QEvent.WindowStateChange, QEvent.DevicePixelRatioChange):
             self._sync_timer.start(0)
@@ -215,8 +217,13 @@ class PetFrameDisplay(QObject):
         window = self.window
         if window.transientParent() != owner:
             window.setTransientParent(owner)
-        if window.screen() != owner.screen():
-            window.setScreen(owner.screen())
+        # PySide can tie the shared QScreen wrapper to the last QWindow that
+        # called screen(). Destroying a visitor then invalidates every sitter's
+        # screen. Use the application's screen and never borrow it from a window.
+        screen = getattr(self.widget, "display", None) or QApplication.screenAt(geometry.center())
+        if screen is not None and self._target_screen is not screen:
+            window.setScreen(screen)
+            self._target_screen = screen
         if window.geometry() != geometry:
             window.setGeometry(geometry)
         buttons = [button for button in self._controls if button.isVisible()]

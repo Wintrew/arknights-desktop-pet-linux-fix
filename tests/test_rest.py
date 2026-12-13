@@ -198,6 +198,26 @@ class RestTest(unittest.TestCase):
         self.assertIsNot(pet.background_layer, stalled_layer)
         self.assertTrue(pet.background_layer.updatesEnabled())
 
+    def test_rest_and_picker_reacquire_an_invalidated_screen(self):
+        pet = self.pet
+        pet.show()
+        self.select_rest()
+        self.step()
+        screen = pet.display
+        stale = object()
+        with (patch("pet.Shiboken.isValid", side_effect=lambda obj: obj is not stale),
+              patch("pet.QApplication.screenAt", return_value=screen)):
+            pet.display = stale
+            before = pet.frame.cacheKey()
+            pet.tick()
+            self.assertIs(pet.display, screen)
+            self.assertNotEqual(pet.frame.cacheKey(), before)
+            pet.display = stale
+            pet.show_role_picker()
+            self.assertIsNotNone(pet.role_picker)
+            pet.role_picker.reject()
+            self.assertIs(pet.display, screen)
+
     def test_roles_sizes_and_visitor(self):
         """验证不同干员、体型和访客身份都能正确入座。"""
         p = self.pet
