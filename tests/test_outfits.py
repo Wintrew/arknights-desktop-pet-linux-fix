@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 from deskpet.animation import role_assets
 from deskpet.animation.outfit_bindings import OUTFIT_PROFILES
-from deskpet.animation.outfits import CATEGORY_BY_ROLE, CATEGORIES, outfit_available, outfit_choices
+from deskpet.animation.outfits import CATEGORY_BY_ROLE, CATEGORIES, CLOUD_STUDIO, outfit_available, outfit_choices
 from deskpet.animation.portraits import portrait
 from deskpet.animation.rig import Rig
 from deskpet.animation.roster import ROSTER
@@ -84,7 +84,13 @@ class OutfitTest(unittest.TestCase):
                             rear = rig.turn_view.rear_view
                             self.assertTrue(rear.available)
                             self.assertEqual(rear.path.stem, f"{key.removeprefix('build_')}-{label}")
-        self.assertEqual(seen, set(OUTFIT_PROFILES))
+        self.assertNotIn(CLOUD_STUDIO, seen)
+        self.assertEqual(seen | {CLOUD_STUDIO}, set(OUTFIT_PROFILES))
+
+    def test_studio_skin_never_becomes_the_desktop_or_visitor_outfit(self):
+        self.settings.setValue("outfits/build_char_4091_ulika", CLOUD_STUDIO)
+        self.assertEqual(self.pet(role="尤里卡").rig.outfit, "")
+        self.assertEqual(self.pet(role="尤里卡", owner="好友", outfit=CLOUD_STUDIO).rig.outfit, "")
 
     def test_applying_on_the_same_role_replaces_the_rig_and_survives_relaunch(self):
         pet = self.pet()

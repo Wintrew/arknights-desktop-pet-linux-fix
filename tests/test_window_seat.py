@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QMenu
 from deskpet.animation.music import Rhythm
 from pet import Amiya
 from deskpet.animation.rig import CHEST, LEG, Rig
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import STANDING_ROLES
 from deskpet.desktop.window_seat import find_seat
 
 
@@ -44,7 +44,7 @@ class WindowSeatTest(unittest.TestCase):
 
     def test_music_moves_both_boots_without_unseating_any_role(self):
         """验证所有角色在窗沿随音乐晃动双脚时仍保持坐姿。"""
-        for name in ROSTER:
+        for name in STANDING_ROLES:
             with self.subTest(name=name):
                 rig = Rig(name)
                 try:

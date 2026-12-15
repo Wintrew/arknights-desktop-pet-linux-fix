@@ -62,6 +62,7 @@ class Character:
     ankles: tuple[str, str] = ("", "")
     drag_tail_turn: float = -65.
     walk_broom: bool = False
+    chair_only: bool = False
 
     @property
     def hand_sides(self):
@@ -394,6 +395,17 @@ ROSTER = {
         foreground_dance_arm=True,
         dance=DanceStyle(stance=18., sway=.6, dip=.8, jump=.83, arm_open=5., smile=.83),
     ),
+    "尤里卡": Character(
+        "build_char_4091_ulika",
+        # The streamer moves on her own chair. The visible right glove in
+        # both Move and Relax is attached to the second left-labelled wrist.
+        Gait(7, 0., 150., -2.37, Sole(0., 0., 0., 0.), Sole(0., 0., 0., 0.),
+             keep_authored_pose=True),
+        ("F_L_Hand_01", "F_L_Hand_01", "F_S_L_Claf_01", "F_S_L_Leg_01", "F_S_L_Claf_01"),
+        ("F_L_Hand_1", "F_L_Hand_1", "F_S_R_Claf_01", "F_S_R_Leg_01", "F_S_R_Claf_01"),
+        ankles=("F_S_L_Claf_1", "F_S_R_Claf_1"),
+        head="F_Head_01", waist="F_Chest_01", chair_only=True,
+    ),
     "玛恩纳": Character(
         "build_char_4064_mlynar",
         Gait(2, 0.75, 199., .5,
@@ -557,10 +569,14 @@ ROSTER = {
 # The whale maid wears project-drawn parts on the existing two-arm motion rig.
 ROSTER["大肥鱼"] = replace(ROSTER["塞雷娅"], asset="dafeiyu", motion_asset=ROSTER["塞雷娅"].asset)
 
+# These packs provide separate standing, rear and window poses.
+STANDING_ROLES = {role: profile for role, profile in ROSTER.items() if not profile.chair_only}
+
 
 # Cloth slots grouped by fastening bone. An empty name pins the panel to
 # the trunk. Keep the real sleeves, glove layers and finger IK on the arm.
 DRAPES = {
+    "尤里卡": {"": ("F_Skirt_02", "F_L_Coat_03", "F_Accessory_03", "F_Accessory_04")},
     "淬羽赫默": {"": ("F_L_Collar", "F_Cloth_A", "F_R_Sleeve_D", "F_R_Sleeve_A", "F_R_Sleeve_B",
                     "F_L_Sleeve_A", "F_L_Sleeve_B", "F_L_Sleeve_C")},
     "逻各斯": {

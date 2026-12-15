@@ -99,18 +99,22 @@ class ContactLayerTests(unittest.TestCase):
         pair.hands = [1]
         self.assertEqual(contact_layers(pair).passes, ((0, FOREARM[1] | PALM[1]),))
 
-    def test_carry_support_and_face_stay_behind_near_boot_on_rotated_rider(self):
+    def test_carry_both_boots_behind_carrier_and_hands_clear_of_face(self):
         carrier = Chip([(FOREARM[0], 0, 14, 'red'), (HEAD, 6, 7, 'blue')])
         rider = Chip([(SHIN[1], 3, 2, 'white'), (FOOT[1], 5, 1, 'white'),
-                      (FOOT[0], 7, 1, 'white'), (HEAD, 10, 2, 'white')], QPointF(12, 0))
+                      (FOOT[0], 7, 1, 'white'), (PALM[1], 8, 2, 'green'),
+                      (HEAD, 10, 2, 'white')], QPointF(12, 0))
         rider.basis = lambda: QTransform().rotate(90)
-        pair = SimpleNamespace(pets=(carrier, rider), front_index=1, contact_active=True,
-                               action="carry", hand=0, near_leg=1)
+        pair = SimpleNamespace(pets=(carrier, rider), front_index=Carry.front_index,
+                               contact_active=True, action="carry")
         q = render_patch(pair, QRect(0, 0, 24, 24), 1.)
-        self.assertEqual(q.pixelColor(4, 7), QColor('red'))
-        self.assertEqual(q.pixelColor(8, 7), QColor('blue'))
-        for x, y in ((4, 3), (8, 5), (8, 10), (15, 7)):
-            self.assertEqual(q.pixelColor(x, y).alpha(), 0)
+        self.assertEqual(q.pixelColor(4, 8), QColor('green'))
+        self.assertEqual(q.pixelColor(4, 10), QColor('white'))
+        for x in (4, 8):
+            for y in (3, 5, 7):
+                self.assertEqual(q.pixelColor(x, y).alpha(), 0)
+        for y in (8, 10):
+            self.assertEqual(q.pixelColor(8, y).alpha(), 0)
 
     def test_long_bangs_leave_room_for_both_faces_during_a_one_arm_hug(self):
         screen = SimpleNamespace(availableGeometry=lambda: QRect(0, 0, 900, 600))

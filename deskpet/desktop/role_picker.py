@@ -1,7 +1,11 @@
 """Choose an operator and preview their outfits before switching."""
+import os
+import subprocess
+import sys
 from threading import Event
+from time import monotonic
 
-from PySide6.QtCore import QObject, QSize, Qt, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QTimer, QSize, Qt, QThreadPool, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
@@ -82,8 +86,8 @@ def selection_available(role, outfit):
     return role_available(role) and (not outfit or outfit_available(role, outfit))
 
 
-def all_outfits_available(role):
-    return all(outfit_available(role, asset) for asset, _ in outfit_choices(role) if asset)
+def all_outfits_available(role, *, studio=False):
+    return all(outfit_available(role, asset) for asset, _ in outfit_choices(role, studio=studio) if asset)
 
 
 class RolePackTask(QObject):
@@ -93,7 +97,7 @@ class RolePackTask(QObject):
     progress = Signal(int)
     finished = Signal(str, str)
 
-    def __init__(self, roles, *, selected, from_disk, outfit=""):
+    def __init__(self, roles, *, selected, from_disk, outfit="", studio=False):
         super().__init__()
         self.roles = roles
         self.selected = selected
@@ -102,6 +106,7 @@ class RolePackTask(QObject):
         self.imported = 0
         self.failures = []
         self.outfit = outfit
+        self.studio = studio
         self.cancelled = Event()
         self.percent = -1
 
@@ -130,13 +135,13 @@ class RolePackTask(QObject):
                     if not prepare_role(role, cancelled=self.cancelled.is_set, **options):
                         raise PackError("未找到已复制的资源包")
                 elif not selection_available(role, self.outfit) or (
-                        self.selected is None and not all_outfits_available(role)):
+                        self.selected is None and not all_outfits_available(role, studio=self.studio)):
                     download_role_pack(role, progress=self.report, cancelled=self.cancelled.is_set)
                 if not role_available(role):
                     raise PackError("资源包未安装成功")
                 if self.outfit and not outfit_available(role, self.outfit):
                     raise PackError("资源包中没有这套服装，请使用新版角色包")
-                if self.selected is None and not all_outfits_available(role):
+                if self.selected is None and not all_outfits_available(role, studio=self.studio):
                     raise PackError("资源包中的服装不完整，请使用新版角色包")
             except (OSError, PackError) as error:
                 if self.batch_import:
@@ -149,14 +154,76 @@ class RolePackTask(QObject):
             self.finished.emit("", "")
 
 
+class LinuxDirectoryOpener(QTimer):
+    """异步检查启动器的退出状态，防止 xdg-open 已启动但实际打开失败。"""
+
+    completed = Signal(str, bool)
+
+    def __init__(self, directory):
+        # Some launchers keep running until the file manager closes. Closing
+        # the picker must not kill one of them or block the UI waiting for it.
+        super().__init__(QApplication.instance())
+        self.directory = str(directory)
+        self.commands = iter((["xdg-open", self.directory], ["gio", "open", self.directory]))
+        self.requested_at = monotonic()
+        self.process = None
+        self.timeout.connect(self.check)
+        self.env = os.environ.copy()
+        if getattr(sys, "frozen", False):
+            # Keep PyInstaller's bundled libraries out of the desktop session.
+            if "LD_LIBRARY_PATH_ORIG" in self.env:
+                self.env["LD_LIBRARY_PATH"] = self.env["LD_LIBRARY_PATH_ORIG"]
+            else:
+                self.env.pop("LD_LIBRARY_PATH", None)
+            for key in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML2_IMPORT_PATH", "QML_IMPORT_PATH"):
+                self.env.pop(key, None)
+
+    def launch(self):
+        for command in self.commands:
+            try:
+                self.process = subprocess.Popen(command, env=self.env, start_new_session=True,
+                                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                                stderr=subprocess.DEVNULL)
+            except OSError:
+                continue
+            self.start(100)
+            return
+        # A desktop portal may still be available when neither command exists.
+        self.complete(self.process is None and QDesktopServices.openUrl(QUrl.fromLocalFile(self.directory)))
+
+    def check(self):
+        code = self.process.poll()
+        if code is None:
+            if self.interval() == 100 and monotonic()-self.requested_at > 3.:
+                self.setInterval(2000)
+            return
+        self.stop()
+        if code == 0:
+            self.complete(True)
+        else:
+            self.launch()
+
+    def complete(self, opened):
+        self.completed.emit(self.directory, opened)
+        self.deleteLater()
+
+
 class RolePicker(QDialog):
     default_changed = Signal(str, object)
 
     def __init__(self, current, screen_area, parent=None, *, outfit="", selections=None, defaults=None,
-                 visit_blocks=None):
-        super().__init__(parent)
+                 visit_blocks=None, studio=False):
+        # A transient of the pinned, non-focusable pet can stay above the file
+        # manager even without its own "always on top" flag on X11/XWayland.
+        linux = sys.platform.startswith("linux")
+        detached = linux and parent is not None and bool(parent.windowFlags() & Qt.WindowStaysOnTopHint)
+        super().__init__(None if detached else parent)
+        if detached:
+            self.setWindowIcon(parent.windowIcon())
+            parent.destroyed.connect(self.reject)
         self.current = current
         self.current_outfit = outfit
+        self.studio = studio
         self.visit_blocks = visit_blocks
         self.role = None
         self.outfit = ""
@@ -169,7 +236,7 @@ class RolePicker(QDialog):
         self.selections.update(self.defaults)
         self.setWindowTitle("明日方舟桌宠 · 切换干员")
         self.setModal(True)
-        self.setWindowFlag(Qt.WindowStaysOnTopHint)
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, not linux)
         self.setStyleSheet(STYLE)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
@@ -370,7 +437,8 @@ class RolePicker(QDialog):
             item = self.roles.item(row)
             name = item.text()
             matches = (category == "全部" or CATEGORY_BY_ROLE.get(name, "联动") == category)
-            matches = matches and text in name.casefold()
+            matches = matches and (text in name.casefold() or
+                                   (name == "尤里卡" and text in "u-official"))
             item.setHidden(not matches)
             if matches:
                 first = first or item
@@ -499,7 +567,7 @@ class RolePicker(QDialog):
             self.name_label.setText(name)
             self.category_label.setText(CATEGORY_BY_ROLE.get(name, "联动"))
             row = 0
-            for asset, title in outfit_choices(name):
+            for asset, title in outfit_choices(name, studio=self.studio):
                 choice = QListWidgetItem(title, self.outfits)
                 choice.setData(OUTFIT_ID, asset)
                 choice.setData(Qt.UserRole, (name, asset) == (self.current, self.current_outfit))
@@ -580,7 +648,7 @@ class RolePicker(QDialog):
             return
         pending = self._update_pack_list()
         if pending:
-            self._run_task(RolePackTask(pending, selected=None, from_disk=True))
+            self._run_task(RolePackTask(pending, selected=None, from_disk=True, studio=self.studio))
         elif not initial and not self.preview_error:
             self.show_message("资源已刷新，未发现需要导入的角色 ZIP。")
 
@@ -593,7 +661,7 @@ class RolePicker(QDialog):
             installed = role_available(role)
             action = ""
             status = "已安装"
-            if not installed or not all_outfits_available(role):
+            if not installed or not all_outfits_available(role, studio=self.studio):
                 missing = True
                 archive = copied_archive(role)
                 if archive:
@@ -619,14 +687,35 @@ class RolePicker(QDialog):
         directory = pack_directory()
         try:
             directory.mkdir(parents=True, exist_ok=True)
-            if QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory))):
-                self.show_message("将角色 ZIP 原名复制到此文件夹，点击「刷新资源」自动解压，原 ZIP 会保留。")
-                return
         except OSError:
-            pass
-        self.show_message(f"无法打开资源文件夹。可手动打开：{directory}")
+            self.show_message(f"无法创建资源文件夹，请检查目录权限：{directory}")
+            return
+        if sys.platform.startswith("linux"):
+            self.show_message(f"资源文件夹：{directory}")
+            self.folder_opener = LinuxDirectoryOpener(directory)
+            self.folder_opener.completed.connect(self.directory_opened)
+            self.folder_opener.launch()
+        else:
+            self.directory_opened(str(directory), QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory))))
+
+    @Slot(str, bool)
+    def directory_opened(self, directory, opened):
+        linux = sys.platform.startswith("linux")
+        if linux and self.sender() is not self.folder_opener:
+            return  # The user has already moved on, e.g. to refreshing packs.
+        if not opened:
+            self.show_message(f"无法打开资源文件夹。可手动打开：{directory}")
+            return
+        message = "将角色 ZIP 原名复制到此文件夹，点击「刷新资源」自动解压，原 ZIP 会保留。"
+        if linux:
+            message += f"\n资源文件夹：{directory}"
+            # A helper can also exit *after* the user closes the file manager.
+            if QApplication.platformName() == "xcb" and monotonic() - self.folder_opener.requested_at < 3:
+                self.lower()
+        self.show_message(message)
 
     def show_message(self, message):
+        self.folder_opener = None
         self.message.setText(message)
         self.message.setVisible(bool(message))
 
@@ -640,13 +729,14 @@ class RolePicker(QDialog):
         if self.task is not None or self.role is not None:
             return
         roles = (role,) if role is not None else tuple(
-            name for name in ROSTER if not role_available(name) or not all_outfits_available(name)
+            name for name in ROSTER if not role_available(name) or not all_outfits_available(name, studio=self.studio)
         )
         if not roles:
             self._update_pack_list()
             self.show_message("全部干员资源已安装。")
             return
-        self._run_task(RolePackTask(roles, selected=role, from_disk=from_disk, outfit=self.selections.get(role, "")))
+        self._run_task(RolePackTask(roles, selected=role, from_disk=from_disk, studio=self.studio,
+                                    outfit=self.selections.get(role, "")))
 
     def _run_task(self, task):
         self.retry_role = None

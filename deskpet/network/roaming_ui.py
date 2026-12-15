@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QAction, QCursor, QIcon
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QToolTip
 
@@ -13,14 +13,16 @@ from deskpet import APP_ICON
 from deskpet.animation.actions import ACTION_HANDLERS
 from deskpet.animation.actions.broom_ride import ANGELINA, BroomRide
 from deskpet.animation.duet import Duet
-from deskpet.animation.wheelchair import pair_allowed, uses_wheelchair
+from deskpet.animation.wheelchair import pair_allowed, uses_seat
 from deskpet.animation.policy import ActionReceipt, GESTURES, MAX_POLICY_BYTES, PAIR_ACTIONS, PolicyRunner, validate_policy
 from deskpet.animation.policy_source import load_policy_source
 from deskpet.animation.outfits import saved_outfit
 from deskpet.animation.role_assets import installed_roles, role_available
+from deskpet.animation.roster import ROSTER
 from deskpet.desktop.depth_order import raise_on_fullscreen
 from deskpet.desktop.displays import display_distance, display_neighbor
 from deskpet.desktop.fullscreen import fullscreen_screens
+from deskpet.desktop.residents import MAX_RESIDENTS, RESIDENTS_KEY, place_resident, saved_companions, validate_roster
 from deskpet.desktop.screen_edges import DOWN, WALK_DIRECTION, edge_distance
 from deskpet.desktop.social import SocialDirector
 from deskpet.desktop.updates import ReleaseChecker
@@ -45,7 +47,7 @@ class RecallButton(QPushButton):
         super().closeEvent(event)
 
 
-class RoamingDesktop:
+class RoamingDesktop(QObject):
     """协调本机与访客角色的动作、穿屏和文件投递，向策略提供桌面状态。"""
 
     PET_LIMITS = range(3, 11)
@@ -56,12 +58,13 @@ class RoamingDesktop:
 
         identity_directory 可指定文件传输身份存放目录，默认用系统应用数据目录。
         """
+        super().__init__()
         self.home = home
         self.settings = home.settings
         self.show_in_fullscreen = self.settings.value("showInFullscreen", True, type=bool)
         self.fullscreen_displays = ()
         self.hidden_screens = ()
-        self.fullscreen_timer = QTimer(home)
+        self.fullscreen_timer = QTimer(self)
         self.fullscreen_timer.setInterval(350)
         self.fullscreen_timer.timeout.connect(self.refresh_fullscreen)
         try:
@@ -72,17 +75,18 @@ class RoamingDesktop:
         if identity_directory is None:
             data = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
             identity_directory = Path(data) / "ArknightsDesktopPet"
-        self.net = Roaming(name, home, identity_directory=identity_directory)
+        self.net = Roaming(name, self, identity_directory=identity_directory)
         self.net.role = home.rig.name
         self.net.outfit = home.rig.outfit
         self.guests = {}
+        self.residents = []
         self.local_guests = {}
         self.visit_blocks = LocalVisitBlocks(self.settings)
         self.visit_blocks.changed.connect(self.local_visit_block_changed)
         saved = self.settings.value("desktopPetLimit", self.DEFAULT_PET_LIMIT)
         self.desktop_pet_limit = next((limit for limit in self.PET_LIMITS if str(limit) == str(saved)),
                                       self.DEFAULT_PET_LIMIT)
-        self.local_visit_timer = QTimer(home)
+        self.local_visit_timer = QTimer(self)
         self.local_visit_timer.setInterval(1000)
         self.local_visit_timer.timeout.connect(self.local_visit_tick)
         self.next_local_visit = 0.
@@ -93,7 +97,7 @@ class RoamingDesktop:
         self.gesture_action = None
         self.policy_runner = None
         self.policy_status = "idle"
-        self.policy_timer = QTimer(home)
+        self.policy_timer = QTimer(self)
         self.policy_timer.setInterval(16)
         self.policy_timer.timeout.connect(self.advance_policy)
         self.net.awayChanged.connect(self.away_changed)
@@ -101,41 +105,37 @@ class RoamingDesktop:
         self.net.visitorArrived.connect(self.arrive)
         self.net.visitorLeft.connect(self.depart)
         self.net.visitorRenamed.connect(self.rename_guest)
-        home.wallHit.connect(lambda direction: self.net.wall(direction, home.rig.name, home.size_percent,
-                                                              **self.walk_pose(home, direction))
-                             if not home.rig.carrying and not self.files.sender_busy() else None)
         self.leaving = set()
-        home.interactionStarted.connect(self.cancel_departure)
-        home.interactionStarted.connect(lambda: self.drop_duet(home))
-        home.interactionStarted.connect(lambda: self.interrupt_actions(home))
-        home.desktop = self
+        self.bind_local_pet(home)
         self.files = FileCourier(self)
         if self.settings.value("localVisitsEnabled", False, type=bool):
             self.local_visit_timer.start()
         self.outbound_delivery = ""
         self.social = SocialDirector(self)
-        self.courier_wait = QTimer(home)
+        self.courier_wait = QTimer(self)
         self.courier_wait.setSingleShot(True)
         self.courier_wait.setInterval(6000)
         self.courier_wait.timeout.connect(self.net.recall)
-        home.walkedOut.connect(self.courier_exited)
         icon = QIcon(str(APP_ICON))
         QApplication.setWindowIcon(icon)
-        self.tray = QSystemTrayIcon(icon, home)
+        self.tray = QSystemTrayIcon(icon, self)
         self.tray_menu = QMenu()
         self.tray_recall = self.add_recall_action(self.tray_menu)
         self.tray_passthrough = self.tray_menu.addAction("鼠标穿透")
         self.tray_passthrough.setCheckable(True)
         self.tray_passthrough.setChecked(home.mouse_passthrough)
-        self.tray_passthrough.triggered.connect(home.set_mouse_passthrough)
-        self.tray_menu.addAction("设置", home.show_settings)
+        self.tray_passthrough.triggered.connect(lambda checked: self.home.set_mouse_passthrough(checked))
+        self.studio = None
+        if sys.platform == "win32":
+            self.tray_menu.addAction("动捕直播间…", self.show_studio)
+        self.tray_menu.addAction("设置", lambda: self.home.show_settings())
         self.tray_menu.addAction("退出桌宠", QApplication.quit)
         self.tray.setContextMenu(self.tray_menu)
         self.tray.setToolTip("明日方舟桌宠")
         self.tray.show()
         self.tray_update = None
         self.release_notice = None
-        self.updates = ReleaseChecker(self.settings, home)
+        self.updates = ReleaseChecker(self.settings, self)
         self.updates.changed.connect(self.sync_update_action)
         self.updates.new_release.connect(self.notify_update)
         self.tray.messageClicked.connect(self.updates.open_release)
@@ -143,13 +143,27 @@ class RoamingDesktop:
         self.tray_watch = None
         if sys.platform.startswith("linux"):
             self.recall_button = RecallButton(icon, self.recall_or_settings)
-            self.tray_watch = QTimer(home)
+            self.tray_watch = QTimer(self)
             self.tray_watch.setInterval(1500)
             self.tray_watch.timeout.connect(self.sync_recall_button)
         if self.settings.value("lan/enabled", False, type=bool):
             self.set_enabled(True)
         self.sync_recall_button()
         self.refresh_fullscreen()
+        for name in saved_companions(self.settings, home.rig.name):
+            try:
+                self.set_resident_roles((*self.resident_roles, name), remember=False)
+            except (ValueError, RuntimeError) as error:
+                print(f"无法恢复常驻干员 {name}：{error}", file=sys.stderr)
+
+    def show_studio(self):
+        """Open a session independent of visitors, delivery and the saved home outfit."""
+        if self.studio is None:
+            from deskpet.mocap.studio import Studio
+            self.studio = Studio(self.home)
+        self.studio.showNormal()
+        self.studio.raise_()
+        self.studio.activateWindow()
 
     def set_show_in_fullscreen(self, enabled):
         self.show_in_fullscreen = enabled
@@ -228,24 +242,175 @@ class RoamingDesktop:
 
     @property
     def visitor_pets(self):
-        """返回局域网访客与单机来访角色的合并序列。"""
-        return (*self.guests.values(), *self.local_guests)
+        """统一遍历主控以外的常驻干员和访客，供绘制、设置与双人动作使用。"""
+        return (*self.residents, *self.guests.values(), *self.local_guests)
 
-    def can_switch_to_visitor(self, guest):
+    @property
+    def resident_roles(self):
+        return (self.home.rig.name, *(pet.rig.name for pet in self.residents))
+
+    def bind_local_pet(self, pet):
+        """The primary can change without rebuilding its window or its rig."""
+        pet.desktop = self
+
+        def wall(direction):
+            if pet is self.home and not pet.rig.carrying and not self.files.sender_busy():
+                self.net.wall(direction, pet.rig.name, pet.size_percent, **self.walk_pose(pet, direction))
+
+        def interact():
+            if pet is self.home:
+                self.cancel_departure()
+            self.drop_duet(pet)
+            self.interrupt_actions(pet)
+
+        pet.wallHit.connect(wall)
+        pet.walkedOut.connect(lambda: self.courier_exited() if pet is self.home else None)
+        pet.interactionStarted.connect(interact)
+        pet.sendHome.connect(lambda: self.end_local_visit(pet))
+
+    def new_local_pet(self, role, outfit=None):
+        pet = type(self.home)(role=role, size=self.home.size_percent, owner=role,
+                              outfit=saved_outfit(self.settings, role) if outfit is None else outfit)
+        pet.local_guest = True
+        pet.settings = self.settings
+        self.bind_local_pet(pet)
+        pet.gravity_direction = self.home.gravity_direction
+        pet.orbit_enabled = self.home.orbit_enabled
+        pet.timer.set_frame_rate(self.frame_rate)
+        return pet
+
+    def remember_outfit(self, pet):
+        self.settings.setValue(f"outfits/{ROSTER[pet.rig.name].asset}", pet.rig.outfit)
+
+    def can_change_primary(self):
         home = self.home
-        return (guest in self.visitor_pets and not self.net.active
-                and home.can_switch_role and not home.pointer_locked() and home.role_picker is None
-                and (home.rig.name, home.rig.outfit) != (guest.rig.name, guest.rig.outfit))
+        return (not self.net.active and not self.outbound_delivery and not self.files.sender_busy()
+                and home.role_picker is None and not home.pointer_locked() and not home.file_drag_over)
 
-    def switch_to_visitor(self, guest):
-        """菜单打开期间访客可能离场。只复制仍在场的造型，保留好友的连接和控制权。"""
-        if not self.can_switch_to_visitor(guest):
-            return
-        name, outfit = guest.rig.name, guest.rig.outfit
-        self.home.interactionStarted.emit()
-        self.home.select_home_role(name, outfit)
+    def make_primary(self, pet):
+        """把主控交给点中的常驻窗体，保留两边的骨骼、位置和文件归属。"""
+        if (pet not in self.residents or not self.can_change_primary() or pet.pointer_locked()
+                or pet.menu_open or pet.exit_direction is not None or pet.file_drag_over):
+            return False
+        selected = self.residents.copy()
+        selected[selected.index(pet)] = self.home
+        self._commit_residents([pet, *selected], [])
+        return True
+
+    def _change_primary(self, pet):
+        old = self.home
+        old.control.stop()
+        old.interactionStarted.emit()
+        pet.interactionStarted.emit()
+        old.owner, old.local_guest = old.rig.name, True
+        pet.owner, pet.local_guest = "", False
+        pet._show_head_labels = old._show_head_labels
+        pet._window_seating_enabled = old._window_seating_enabled
+        pet.music, old.music = old.music, None
+        pet.dance_choice = old.dance_choice
+        pet.face_override, old.face_override = old.face_override, None
+        self.home = pet
+        if old.settings_dialog is not None:
+            pet.settings_dialog, old.settings_dialog = old.settings_dialog, None
+            pet.settings_dialog.home = pet
+        if self.studio is not None:
+            self.studio.home = pet
+        self.net.role, self.net.outfit = pet.rig.name, pet.rig.outfit
+        self.net.refresh_profile()
+        for actor in (old, pet):
+            actor.wall_attempt = 0
+            actor._badge_head_y = None
+            actor.redraw(refresh_hover_area=True)
+
+    def set_resident_roles(self, roles, *, remember=True):
+        """先准备全部新角色，资源损坏时保留原来的常驻名单。"""
+        roles = tuple(roles)
+        validate_roster(roles, self.home.rig.name)
+        existing = {pet.rig.name: pet for pet in self.residents}
+        visiting = {pet.rig.name: pet for pet in self.local_guests if pet.exit_direction is None}
+        selected, created = [], []
+        try:
+            for name in roles[1:]:
+                pet = existing.get(name) or visiting.get(name)
+                if pet is None:
+                    pet = self.new_local_pet(name)
+                    created.append(pet)
+                selected.append(pet)
+        except (RuntimeError, OSError) as error:
+            for pet in created:
+                self.dispose_pet(pet)
+            raise RuntimeError(f"无法载入{name}的角色资源") from error
+
+        self._commit_residents([self.home, *selected], created, remember=remember)
+
+    def remove_resident(self, pet):
+        if pet in self.residents:
+            self._commit_residents([self.home, *(p for p in self.residents if p is not pet)], [])
+
+    def _commit_residents(self, members, created, *, remember=True):
+        previous = (self.home, *self.residents)
+        removed = [pet for pet in previous if pet not in members]
+        for pet in members:
+            if self.local_guests.pop(pet, None) is not None:
+                self.remember_outfit(pet)
+            if pet not in previous:
+                self.end_local_visits_for_role(pet.rig.name, immediate=True)
+        if members[0] is not self.home:
+            self._change_primary(members[0])
+        self.residents = members[1:]
+        present = [pet for pet in members if pet not in created]
+        for pet in created:
+            place_resident(pet, previous[0], present)
+            present.append(pet)
+        for pet in removed:
+            self.interrupt_actions(pet)
+            self.drop_duet(pet)
+            self.files.guest_left(pet)
+            self.dispose_pet(pet)
+        control = self.home.control
+        if control.active:
+            if control.pending and control.pending[1] in removed:
+                control.pending = None
+                control.hint.set_status("")
+            control._sync_target()
+        if remember:
+            self.settings.setValue("role", self.home.rig.name)
+            self.settings.setValue(RESIDENTS_KEY, list(self.resident_roles[1:]))
+        self.make_room_for_remote_guests()
         if self.home.settings_dialog:
             self.home.settings_dialog.refresh()
+
+    def add_visitor_to_residents(self, guest, replace=None):
+        """菜单展开期间名单可能变化，替换前重新核对访客和被选中的名额。"""
+        members = [self.home, *self.residents]
+        if (guest not in self.local_guests and guest not in self.guests.values()
+                or guest.exit_direction is not None or guest.rig.name in self.resident_roles):
+            return False
+        if replace is None:
+            if len(members) >= MAX_RESIDENTS:
+                return False
+        elif (replace not in members or len(members) != MAX_RESIDENTS
+              or (replace is self.home and not self.can_change_primary())):
+            return False
+
+        created = []
+        if guest in self.local_guests:
+            pet = guest
+        else:
+            # A friend's window still belongs to the remote session.
+            try:
+                pet = self.new_local_pet(guest.rig.name, guest.rig.outfit)
+            except (OSError, RuntimeError) as error:
+                QToolTip.showText(QCursor.pos(), f"加入常驻失败，{error}")
+                return False
+            created.append(pet)
+            self.remember_outfit(pet)
+        if replace is None:
+            members.append(pet)
+        else:
+            members[members.index(replace)] = pet
+        self._commit_residents(members, created)
+        return True
 
     @property
     def frame_rate(self):
@@ -300,12 +465,12 @@ class RoamingDesktop:
         """Reserve the home pet's place and give accepted remote entries first choice."""
         visiting_peers = {link.peer for link in self.guests}
         reserved = len(self.net.pending_visitor_peers()-visiting_peers)
-        occupied = 1+len(self.guests)+len(self.leaving)+reserved+len(self.local_guests)
+        occupied = 1+len(self.visitor_pets)+len(self.leaving)+reserved
         return occupied < self.desktop_pet_limit
 
     def make_room_for_remote_guests(self):
         local = [guest for guest in self.local_guests if guest.exit_direction is None]
-        remaining = max(0, self.desktop_pet_limit-1-len(self.guests))
+        remaining = max(0, self.desktop_pet_limit-1-len(self.residents)-len(self.guests))
         excess = len(local)-remaining
         if excess <= 0:
             return
@@ -339,20 +504,11 @@ class RoamingDesktop:
             return
         role = random.choice(choices)
         try:
-            guest = type(self.home)(role=role, size=self.home.size_percent, owner=role,
-                                    outfit=saved_outfit(self.settings, role))
+            guest = self.new_local_pet(role)
         except (RuntimeError, OSError) as error:
             print(f"无法创建单机访客 {role}：{error}", file=sys.stderr)
             return
-        guest.local_guest = True
-        guest.desktop = self
-        guest.gravity_direction = self.home.gravity_direction
-        guest.orbit_enabled = self.home.orbit_enabled
-        guest.timer.set_frame_rate(self.frame_rate)
         self.local_guests[guest] = now + random.uniform(90., 180.)
-        guest.sendHome.connect(lambda: self.end_local_visit(guest))
-        guest.interactionStarted.connect(lambda: self.drop_duet(guest))
-        guest.interactionStarted.connect(lambda: self.interrupt_actions(guest))
         surface = self.home.surface
         axis = WALK_DIRECTION[surface]
         directions = tuple(WALK_DIRECTION) if guest.orbit_enabled else (-axis, axis)
@@ -440,18 +596,28 @@ class RoamingDesktop:
                 and pet.portal is None and pet.file_press is None and pet.window_seat is None
                 and pet.control.jump is None)
 
+    def contact_candidates(self, actor, passenger=None):
+        """按常驻名单和访客顺序列出同屏可互动对象，不随走动改变顺序。"""
+        for pet in (self.home, *self.visitor_pets, *self.leaving):
+            if (pet is not actor and (passenger is None or pet is passenger)
+                    and pet.display == actor.display and self.contact_available(pet)):
+                yield pet
+
+    @staticmethod
+    def _contact_distance(actor, partner):
+        return math.hypot(partner.root.x()-actor.root.x(), partner.control.depth-actor.control.depth)
+
+    def in_contact_range(self, actor, partner):
+        return self._contact_distance(actor, partner) < 2.6*max(actor.rig.standing_height, partner.rig.standing_height)
+
     def nearby_contact_partner(self, actor, passenger=None, *, allow_approach=False):
         """只有自动靠近时可以跨深度选人。真正开始接触仍须同层。"""
         if self.pair_contact is not None or not self.contact_available(actor):
             return None
-        def distance(pet):
-            return math.hypot(pet.root.x()-actor.root.x(), pet.control.depth-actor.control.depth)
-        return min((pet for pet in (self.home, *self.visitor_pets, *self.leaving)
-                    if (passenger is None or pet is passenger) and pet is not actor
-                    and (allow_approach or pet.control.depth == actor.control.depth)
-                    and pet.display == actor.display and self.contact_available(pet)
-                    and distance(pet) < 2.6*max(actor.rig.standing_height, pet.rig.standing_height)),
-                   key=distance, default=None)
+        return min((pet for pet in self.contact_candidates(actor, passenger)
+                    if (allow_approach or pet.control.depth == actor.control.depth)
+                    and self.in_contact_range(actor, pet)),
+                   key=lambda pet: self._contact_distance(actor, pet), default=None)
 
     def start_pair_contact(self, actor, action, passenger=None):
         """尝试启动指定的双人动作，并返回是否接受。"""
@@ -667,7 +833,7 @@ class RoamingDesktop:
         link = getattr(pet, "visit_link", None)
         departing = allow_departing and pet.visible_departure()
         return (pet.surface == DOWN and (pet.mode in modes or departing) and (pet.exit_direction is None or departing)
-                and ("dance" not in modes or not uses_wheelchair(pet.rig))
+                and ("dance" not in modes or not uses_seat(pet.rig))
                 and not pet.rig.carrying and not pet.file_drag_over
                 and not (pet.desktop and pet in pet.desktop.files.fallen_packets)
                 and (departing or not (link and (link.wait_for_handoff or link.closed)))
@@ -681,7 +847,7 @@ class RoamingDesktop:
             self.drop_duet(home)
             return False
         state = source.state
-        if (pet.local_guest and uses_wheelchair(pet.rig) and not self.policy_controls(pet)
+        if (pet.local_guest and uses_seat(pet.rig) and not self.policy_controls(pet)
                 and pet.display == home.display and not self.net.active and not self.net.pending):
             # A seated guest can follow the shared beat without entering the duet route.
             return pet.dance_tick(dt, now, area.bottom()-6, state=state)
@@ -941,9 +1107,12 @@ class RoamingDesktop:
     def dispose_pet(pet):
         """停止角色活动并延迟回收窗体，避开仍在执行的原生输入或菜单回调。"""
         pet.timer.stop()
+        pet.control.stop()
         pet.setEnabled(False)
         pet.cancel_pointer_interaction()
         pet.clear_crossing()
+        pet.clear_window_highlight()
+        pet.detach_window()
         pet.leave_bench()
         for menu in pet.findChildren(QMenu):
             menu.close()
@@ -957,6 +1126,8 @@ class RoamingDesktop:
         """停止局域网服务和本机定时器，并销毁访客与辅助界面。"""
         self.fullscreen_timer.stop()
         self.social.close()
+        if self.studio is not None:
+            self.studio.close()
         self.local_visit_timer.stop()
         self.updates.stop()
         if self.release_notice is not None:
@@ -974,8 +1145,9 @@ class RoamingDesktop:
             self.home.settings_dialog.close()
         self.files.close()
         self.net.stop()
-        for guest in self.local_guests:
+        for guest in (*self.residents, *self.local_guests):
             self.dispose_pet(guest)
+        self.residents.clear()
         self.local_guests.clear()
         for guest in self.leaving:
             self.dispose_pet(guest)

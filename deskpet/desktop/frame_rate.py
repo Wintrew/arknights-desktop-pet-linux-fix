@@ -53,6 +53,7 @@ class FrameClock(QTimer):
         self.setTimerType(Qt.PreciseTimer)
         self.setSingleShot(True)
         self.timeout.connect(self._advance)
+        self.frame_time = None
         self.pending_draws = None
         self.pending_layers = None
 
@@ -77,7 +78,7 @@ class FrameClock(QTimer):
         previous_layers = self.pending_layers
         layers = self.pending_layers = {}
         try:
-            self._render_actors()
+            self._render_actors(now)
         finally:
             self.pending_layers = previous_layers
         for compose, timer in layers.items():
@@ -87,13 +88,14 @@ class FrameClock(QTimer):
             # Give those events a turn when animation work has already consumed the budget.
             super().start(2)
 
-    def _render_actors(self):
-        previous = self.pending_draws
+    def _render_actors(self, now):
+        previous, previous_time = self.pending_draws, self.frame_time
         draws = self.pending_draws = []
+        self.frame_time = now
         try:
             self.frame.emit()
         finally:
-            self.pending_draws = previous
+            self.pending_draws, self.frame_time = previous, previous_time
         if len(draws) > 1:
             # Each job owns a different Spine model and QImage. QWidget and
             # Qt Quick access stays on this thread after all jobs have joined.
@@ -142,6 +144,20 @@ class FrameTimer(QObject):
     def isActive(self):
         return self._clock is not None
 
+    def frame_delta(self, fallback):
+        """用本次唤醒的高精度时间推进动画，直接调用 tick 时沿用调用方的时间差。"""
+        # On Windows with Python 3.12, monotonic() advances in 15.625 ms steps.
+        # Sample once per wake-up so earlier pets' work cannot skew later pets.
+        if self._clock is None:
+            return fallback
+        now = self._clock.frame_time
+        if now is None:
+            self._last_frame_time = perf_counter()
+            return fallback
+        elapsed = now - self._last_frame_time
+        self._last_frame_time = now
+        return elapsed
+
     def render(self, draw, present, *, immediate=False):
         """批量绘制失败后，短时间内仅让这个角色在主线程绘制。"""
         pending = self._clock.pending_draws if self._clock else None
@@ -186,6 +202,7 @@ class FrameTimer(QObject):
 
     def start(self):
         if self._clock is None:
+            self._last_frame_time = perf_counter()
             self._clock = _clock(self.frame_rate)
             self._clock.frame.connect(self.timeout)
         if not self._clock.isActive():

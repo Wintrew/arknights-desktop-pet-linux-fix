@@ -227,7 +227,7 @@ class RestTest(unittest.TestCase):
         self.step()
         for name in ROSTER:
             p.switch_role(name)
-            if name == "蕾缪安":
+            if name in ("蕾缪安", "尤里卡"):
                 self.assertIsNone(p.bench)
                 self.assertEqual(p.mode, "walk")
                 for size in (60, 80, 100):

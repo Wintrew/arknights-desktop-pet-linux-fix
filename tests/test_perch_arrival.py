@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from pet import Amiya
 from deskpet.animation.rig import HAND, CHEST, LEG
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import STANDING_ROLES
 from deskpet.desktop.window_seat import Seat
 
 
@@ -97,7 +97,7 @@ class PerchArrivalTest(unittest.TestCase):
             x, y = rig.support(), rig.support(math.pi/2)
             return [QPointF(x[i], -y[i])-rig.grip_point(LEG, i) for i in (0, 1)]
 
-        for role in ROSTER:
+        for role in STANDING_ROLES:
             with self.subTest(role=role):
                 pet = self.release(role, HAND, .16)
                 previous = sole_offsets(pet.rig)

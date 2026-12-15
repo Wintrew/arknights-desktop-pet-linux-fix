@@ -293,6 +293,20 @@ def _layer_display():
     return Display()
 
 
+def ignore_x11_pointer(wid):
+    """让控制提示窗只穿透鼠标，保留 Qt 对按键事件的订阅。"""
+    from Xlib import X, error
+    from Xlib.ext import shape
+    try:
+        display = _layer_display()
+        if display.has_extension("SHAPE"):
+            window = display.create_resource_object("window", wid)
+            window.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
+            display.flush()
+    except (error.DisplayError, error.ConnectionClosedError, OSError):
+        _layer_display.cache_clear()
+
+
 def window_exists(host):
     """判断宿主窗口是否仍然存在，以区分被销毁和暂时离屏。"""
     platform = QGuiApplication.platformName()

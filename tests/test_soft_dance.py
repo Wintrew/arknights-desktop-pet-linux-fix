@@ -2,7 +2,7 @@ import math
 import unittest
 
 from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, Rig
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import STANDING_ROLES
 
 
 class SoftDanceTest(unittest.TestCase):
@@ -22,7 +22,7 @@ class SoftDanceTest(unittest.TestCase):
 
     def test_courtesy_brushes_and_closes_each_foot_on_the_floor(self):
         """验证轻柔礼步中两脚交替点地并回拢。"""
-        for role in ROSTER:
+        for role in STANDING_ROLES:
             with self.subTest(role=role):
                 rig = self.rig(role)
                 height = rig.standing_height
@@ -47,7 +47,7 @@ class SoftDanceTest(unittest.TestCase):
 
     def test_flower_holds_one_palm_by_the_lower_cheek_and_plants_both_feet(self):
         """验证花手动作一只手停在下脸颊旁，双脚维持接地。"""
-        for role in ROSTER:
+        for role in STANDING_ROLES:
             with self.subTest(role=role):
                 rig = self.rig(role)
                 height = rig.standing_height
@@ -60,7 +60,7 @@ class SoftDanceTest(unittest.TestCase):
                     if 2.5 <= beat <= 6.:
                         near, far = sorted((rig.palm(0),rig.palm(1)), key=lambda p:p.x())
                         chest = rig.grip_point(CHEST, 0)
-                        if len(ROSTER[role].hand_sides) == 2:
+                        if len(STANDING_ROLES[role].hand_sides) == 2:
                             self.assertGreater(far.x()-near.x(), .07*height)
                             self.assertGreater(far.y()-near.y(), .04*height)
                         else:
@@ -72,7 +72,7 @@ class SoftDanceTest(unittest.TestCase):
 
     def test_palms_take_a_continuous_arc_between_soft_poses_and_nodding(self):
         """验证柔和姿势与点头之间切换时掌心沿连续轨迹移动。"""
-        for role in ROSTER:
+        for role in STANDING_ROLES:
             rig = self.rig(role)
             for start,end in ((0,1), (1,0), (1,2), (2,1)):
                 with self.subTest(role=role, fading=(start,end)):

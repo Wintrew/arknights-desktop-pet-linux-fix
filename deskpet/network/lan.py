@@ -4,7 +4,7 @@ import json
 import random
 import time
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtNetwork import QAbstractSocket, QHostAddress, QNetworkInterface, QTcpServer, QTcpSocket, QUdpSocket
 
 from deskpet.desktop.screen_edges import WALK_DIRECTION
@@ -277,8 +277,12 @@ class Roaming(QObject):
                     link = self.watch(QTcpSocket())
                     link.peer = key
                     self.inviting[key] = link
-                    link.sock.connected.connect(lambda conn=link: conn.send("invite", app=PROTOCOL,
-                                                src=self.identity, dst=conn.peer, **self.profile()))
+                    # Release the closure after the handshake. Otherwise deleting
+                    # the socket can drop the last reference to its own parent.
+                    link.sock.connected.connect(
+                        lambda conn=link: conn.send("invite", app=PROTOCOL, src=self.identity,
+                                                   dst=conn.peer, **self.profile()),
+                        Qt.SingleShotConnection)
                     link.sock.connectToHost(peer.address, peer.port)
                     break
         for link in (*self.incoming, *self.inviting.values(), *self.invited.values(), self.pending, self.active):
@@ -411,7 +415,7 @@ class Roaming(QObject):
             request()
         else:
             peer = self.peers[target]
-            link.sock.connected.connect(request)
+            link.sock.connected.connect(request, Qt.SingleShotConnection)
             link.sock.connectToHost(peer.address, peer.port)
 
     def guest_wall(self, link, direction, **pose):

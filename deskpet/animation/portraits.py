@@ -26,7 +26,7 @@ def portrait_preview(role):
 def portrait(role, outfit=""):
     """优先使用已安装的头像，资源缺失时显示预览。"""
     profile = ROSTER.get(role)
-    if profile is None or not valid_outfit(role, outfit):
+    if profile is None or not valid_outfit(role, outfit, studio=True):
         return QPixmap()
     relative = f"portraits/{outfit or profile.asset}.png"
     path = role_assets.ASSET_ROOT / relative

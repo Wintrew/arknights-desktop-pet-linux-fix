@@ -10,7 +10,7 @@ from deskpet.animation.backview import BackView
 from deskpet.animation.music import Rhythm
 from pet import Amiya
 from deskpet.animation.rig import DANCE_AUTO_FACE, Rig
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import STANDING_ROLES
 
 
 class DanceTurnTest(unittest.TestCase):
@@ -21,7 +21,7 @@ class DanceTurnTest(unittest.TestCase):
 
     def test_rear_idle_frames_are_animated_and_keep_the_soles_on_the_floor(self):
         """验证各角色背身待机帧随相位移动，脚底仍在地面高度。"""
-        for name in ROSTER:
+        for name in STANDING_ROLES:
             with self.subTest(name=name):
                 rear = BackView(name)
                 poses = set()
@@ -36,7 +36,7 @@ class DanceTurnTest(unittest.TestCase):
 
     def test_whole_roster_pivots_and_finishes_on_the_original_pose(self):
         """验证所有角色可以完成转身并恢复原正面姿势。"""
-        for name in ROSTER:
+        for name in STANDING_ROLES:
             with self.subTest(name=name):
                 rear = BackView(name).frame(.5, 240)
                 self.assertEqual(rear.height(), 240)

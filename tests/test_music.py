@@ -167,8 +167,8 @@ class MusicTest(unittest.TestCase):
     def test_cheer_holds_the_reach_and_nape_through_consecutive_jumps(self):
         """验证连续应援跳中伸出的手保持伸展，另一只手留在后颈。"""
         from deskpet.animation.rig import CHEST, Rig
-        from deskpet.animation.roster import ROSTER
-        for name in ROSTER:
+        from deskpet.animation.roster import STANDING_ROLES
+        for name in STANDING_ROLES:
             with self.subTest(name=name):
                 rig = Rig(name)
                 try:
@@ -182,7 +182,7 @@ class MusicTest(unittest.TestCase):
                         back, front = sorted((rig.palm(0)-collar, rig.palm(1)-collar), key=lambda p: p.x())
                         self.assertGreater(front.x(), .15*rig.standing_height)
                         self.assertLess(front.y(), -.045*rig.standing_height)
-                        if len(ROSTER[name].hand_sides) == 2:
+                        if len(STANDING_ROLES[name].hand_sides) == 2:
                             self.assertLess(back.x(), .005*rig.standing_height)
                             self.assertLess(back.y(), .005*rig.standing_height)
                             self.assertLess(back.manhattanLength(), .15*rig.standing_height)
@@ -217,8 +217,8 @@ class MusicTest(unittest.TestCase):
     def test_roster_smiles_during_airtime_and_restores_the_landing_face(self):
         """验证角色腾空时切入笑脸，落地后恢复正常表情。"""
         from deskpet.animation.rig import DANCE_AUTO_FACE, Rig
-        from deskpet.animation.roster import ROSTER
-        for name in ROSTER:
+        from deskpet.animation.roster import STANDING_ROLES
+        for name in STANDING_ROLES:
             with self.subTest(name=name):
                 rig = Rig(name)
                 try:
@@ -288,8 +288,8 @@ class MusicTest(unittest.TestCase):
     def test_supporting_boot_stays_planted(self):
         """验证腿部舞步中承重脚的鞋底保持接地。"""
         from deskpet.animation.rig import Rig
-        from deskpet.animation.roster import ROSTER
-        for name in ROSTER:
+        from deskpet.animation.roster import STANDING_ROLES
+        for name in STANDING_ROLES:
             with self.subTest(name=name):
                 rig = Rig(name)
                 try:

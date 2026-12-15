@@ -1,6 +1,7 @@
 """Exercise offline visitors through the desktop controller and actual Qt pets."""
 import math
 import os
+import sys
 from pathlib import Path
 import tempfile
 from threading import Event
@@ -128,12 +129,22 @@ class LocalVisitsTest(unittest.TestCase):
             self.desk.visit_blocks.set_blocked("万顷", False)
             self.assertEqual(self.spawn().rig.name, "万顷")
 
-    def choose_guest_as_home(self, guest, *, during_menu=None):
-        """用真实访客菜单选中换人操作，允许在菜单打开期间改变桌面状态。"""
+    def join_residents(self, guest, *, replace=None, during_menu=None):
+        """通过访客菜单加入常驻，队列已满时选择要替换的具体角色。"""
         class GuestMenu(QMenu):
             def exec(menu, pos):
-                action, = (a for a in menu.actions() if a.text() == "切换为我的主控")
-                self.assertTrue(action.isEnabled())
+                join, = (a for a in menu.actions() if a.text() == "加入常驻队列")
+                self.assertTrue(join.isEnabled())
+                if replace is None:
+                    self.assertIsNone(join.menu())
+                    action = join
+                else:
+                    choices = {child.text(): child for child in join.menu().actions()}
+                    labels = {pet: f"替换 {pet.rig.name}" for pet in self.desk.residents}
+                    labels[self.desk.home] = f"替换 {self.desk.home.rig.name}（主控）"
+                    self.assertCountEqual(choices, labels.values())
+                    action = choices[labels[replace]]
+                    self.assertTrue(action.isEnabled())
                 if during_menu:
                     during_menu()
                 return action
@@ -141,10 +152,11 @@ class LocalVisitsTest(unittest.TestCase):
         with patch("pet.QMenu", GuestMenu):
             guest.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
 
-    def test_guest_menu_applies_local_outfit_and_returns_files_without_dismissing_others(self):
+    def test_guest_menu_keeps_local_visitor_outfit_and_files_without_dismissing_others(self):
         guest = self.pair_on_desktop("万顷")
         outfit = outfit_choices("万顷")[1][0]
         guest.switch_role("万顷", outfit)
+        guest_rig = guest.rig
         other = self.pair_on_desktop("塞雷娅")
         other_rig = other.rig
         path = self.folder / "暂存.txt"
@@ -154,22 +166,25 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertIsNotNone(parcel)
         dialog = self.home.show_settings()
 
-        self.choose_guest_as_home(guest)
+        self.join_residents(guest)
 
         self.assertIs(self.desk.home, self.home)
-        self.assertEqual((self.home.rig.name, self.home.rig.outfit), ("万顷", outfit))
-        self.assertIn("万顷", dialog.role.text())
-        self.assertEqual((self.desk.net.role, self.desk.net.outfit), ("万顷", outfit))
-        self.assertEqual(self.settings.value("role"), "万顷")
+        self.assertEqual(self.desk.resident_roles, ("阿米娅", "万顷"))
+        self.assertEqual(tuple(self.desk.residents), (guest,))
+        self.assertEqual(tuple(self.desk.local_guests), (other,))
+        self.assertIn("阿米娅", dialog.role.text())
+        self.assertEqual((self.desk.net.role, self.desk.net.outfit), ("阿米娅", ""))
+        self.assertIs(guest.rig, guest_rig)
+        self.assertEqual(guest.rig.outfit, outfit)
         self.assertEqual(saved_outfit(self.settings, "万顷"), outfit)
-        self.assertIs(self.desk.files.parcel_in_hand(self.home), parcel)
-        self.assertTrue(self.home.rig.carrying and parcel.local_only)
-        self.assertTrue(guest.isHidden())
-        self.assertEqual(self.desk.visitor_pets, (other,))
+        self.assertIs(self.desk.files.parcel_in_hand(guest), parcel)
+        self.assertTrue(guest.rig.carrying and parcel.local_only)
+        self.assertTrue(guest.isVisible())
+        self.assertCountEqual(self.desk.visitor_pets, (guest, other))
         self.assertIs(other.rig, other_rig)
         self.assertTrue(other.isVisible())
 
-    def test_guest_menu_transfers_shared_bench_to_home(self):
+    def test_guest_menu_preserves_both_seats_on_a_shared_bench(self):
         guest = self.pair_on_desktop("伊芙利特")
         area = self.home.rest_area()
         guest.start_rest()
@@ -179,21 +194,20 @@ class LocalVisitsTest(unittest.TestCase):
         self.home.advance_rest(.3, area)
         self.assertEqual(list(bench.occupants.values()), [guest, self.home])
 
-        self.choose_guest_as_home(guest)
+        self.join_residents(guest)
 
-        self.assertEqual((self.home.rig.name, self.home.mode), ("伊芙利特", "rest"))
+        self.assertEqual(self.desk.resident_roles, ("阿米娅", "伊芙利特"))
+        self.assertEqual((self.home.mode, guest.mode), ("rest", "rest"))
         self.assertIs(self.home.bench, bench)
-        self.assertEqual(list(bench.occupants.values()), [self.home])
-        self.assertTrue(self.home.background_layer.isVisible())
-        self.assertTrue(guest.background_layer.isHidden())
-        self.assertIsNone(guest.bench)
+        self.assertIs(guest.bench, bench)
+        self.assertEqual(list(bench.occupants.values()), [guest, self.home])
 
     def test_guest_menu_copies_remote_outfit_without_ending_visit(self):
-        outfit = "build_char_002_amiya_winter#1"
+        outfit = outfit_choices("万顷")[1][0]
         link = self.desk.net.watch(QTcpSocket())
         self.addCleanup(link.close)
         link.live = True
-        link.offer = dict(role="阿米娅", outfit=outfit, size=60, direction=1)
+        link.offer = dict(role="万顷", outfit=outfit, size=60, direction=1)
         self.desk.net.incoming.add(link)
         self.desk.arrive(link, dict(link.offer, name="好友"))
         guest = self.desk.guests[link]
@@ -203,34 +217,97 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertEqual(rig.outfit, outfit)
         self.assertEqual(self.home.rig.outfit, "")
 
-        self.choose_guest_as_home(guest)
+        self.join_residents(guest)
 
-        self.assertEqual((self.home.rig.name, self.home.rig.outfit), ("阿米娅", outfit))
-        self.assertEqual(saved_outfit(self.settings, "阿米娅"), outfit)
+        resident, = self.desk.residents
+        self.assertEqual(self.desk.resident_roles, ("阿米娅", "万顷"))
+        self.assertEqual(resident.rig.outfit, outfit)
+        self.assertEqual(saved_outfit(self.settings, "万顷"), outfit)
+        self.assertTrue(resident.local_guest)
+        self.assertIsNot(resident.rig, rig)
+
+        class DuplicateMenu(QMenu):
+            def exec(menu, pos):
+                actions = {a.text(): a for a in menu.actions()}
+                self.assertNotIn("加入常驻队列", actions)
+                self.assertFalse(actions["已在常驻队列"].isEnabled())
+
+        with patch("pet.QMenu", DuplicateMenu):
+            guest.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
+        self.assertFalse(self.desk.add_visitor_to_residents(guest))
+        self.assertEqual(tuple(self.desk.residents), (resident,))
         self.assertIs(self.desk.guests[link], guest)
         self.assertIs(guest.rig, rig)
-        self.assertIsNot(self.home.rig, rig)
         self.assertEqual(guest.owner, "好友")
         self.assertTrue(guest.isVisible())
         self.assertFalse(link.closed)
         link.close()
         self.assertFalse(self.desk.guests)
-        self.assertEqual(self.home.rig.outfit, outfit)
+        self.assertEqual(resident.rig.outfit, outfit)
+        self.assertTrue(resident.isVisible())
 
-    def test_guest_menu_rechecks_home_state_after_menu_opens(self):
-        guest = self.pair_on_desktop("万顷")
-        original = self.home.rig
-        self.choose_guest_as_home(guest, during_menu=self.home.start_flip)
-        self.assertEqual(self.home.mode, "flip")
-        self.assertIs(self.home.rig, original)
+    def test_full_guest_menu_can_replace_a_companion_without_switching_home(self):
+        self.desk.set_resident_roles(("阿米娅", "万顷", "塞雷娅"))
+        removed, kept = self.desk.residents
+        guest = self.pair_on_desktop("伊芙利特")
+        self.join_residents(guest, replace=removed)
+        self.assertIs(self.desk.home, self.home)
+        self.assertCountEqual(self.desk.residents, (guest, kept))
+        self.assertNotIn(guest, self.desk.local_guests)
+        self.assertNotIn(removed, self.desk.visitor_pets)
+        self.assertTrue(removed.isHidden())
+        self.assertTrue(guest.isVisible() and kept.isVisible())
+
+    def test_full_guest_menu_can_replace_the_primary_and_keep_both_companions(self):
+        self.desk.set_resident_roles(("阿米娅", "万顷", "塞雷娅"))
+        companions = tuple(self.desk.residents)
+        guest = self.pair_on_desktop("伊芙利特")
+        rig = guest.rig
+        dialog = self.home.show_settings()
+        path = self.folder / "暂存.txt"
+        path.write_text("保留", encoding="utf-8")
+        self.assertTrue(self.desk.files.drop(self.home, [path]))
+        parcel = self.desk.files.parcel_in_hand(self.home)
+        self.assertIsNotNone(parcel)
+        self.join_residents(guest, replace=self.home)
+        self.assertIs(self.desk.home, guest)
+        self.assertIs(guest.rig, rig)
+        self.assertIs(self.desk.files.parcel_in_hand(guest), parcel)
+        self.assertIs(dialog.home, guest)
+        self.assertIn("伊芙利特", dialog.role.text())
+        self.assertFalse(guest.local_guest)
+        self.assertFalse(guest.owner)
+        self.assertNotIn(guest, self.desk.local_guests)
+        self.assertEqual(tuple(self.desk.residents), companions)
+        self.assertEqual(self.desk.resident_roles, ("伊芙利特", "万顷", "塞雷娅"))
+        self.assertEqual(self.desk.net.role, "伊芙利特")
+        self.assertEqual(self.settings.value("role"), "伊芙利特")
+        self.assertTrue(self.home.isHidden())
+
+    def test_full_guest_menu_does_not_replace_a_new_occupant_in_the_same_slot(self):
+        self.desk.set_resident_roles(("阿米娅", "万顷", "塞雷娅"))
+        removed, kept = self.desk.residents
+        guest = self.pair_on_desktop("伊芙利特")
+        updated = ("阿米娅", "星极", "塞雷娅")
+        self.join_residents(guest, replace=removed, during_menu=lambda: self.desk.set_resident_roles(updated))
+        self.assertEqual(self.desk.resident_roles, updated)
+        self.assertIn(kept, self.desk.residents)
         self.assertIn(guest, self.desk.local_guests)
         self.assertFalse(guest.menu_open)
-        self.assertFalse(self.settings.contains("role"))
+
+    def test_guest_menu_rechecks_capacity_after_menu_opens(self):
+        guest = self.pair_on_desktop("伊芙利特")
+        roles = ("阿米娅", "万顷", "塞雷娅")
+        self.join_residents(guest, during_menu=lambda: self.desk.set_resident_roles(roles))
+        self.assertEqual(self.desk.resident_roles, roles)
+        self.assertIn(guest, self.desk.local_guests)
+        self.assertFalse(guest.menu_open)
 
     def test_guest_menu_ignores_selection_after_visitor_disappears(self):
         guest = self.pair_on_desktop("塞雷娅")
         original = self.home.rig
-        self.choose_guest_as_home(guest, during_menu=lambda: self.desk.end_local_visit(guest, immediate=True))
+        self.join_residents(guest, during_menu=lambda: self.desk.end_local_visit(guest, immediate=True))
+        self.assertEqual(self.desk.resident_roles, ("阿米娅",))
         self.assertNotIn(guest, self.desk.visitor_pets)
         self.assertIs(self.home.rig, original)
         self.assertFalse(self.settings.contains("role"))
@@ -883,14 +960,18 @@ class LocalVisitsTest(unittest.TestCase):
             return [text for text, _, _ in layout]
 
         texts = inspect()
-        self.assertNotIn("切换为我的主控", texts)
+        self.assertNotIn("加入常驻队列", texts)
         solo, group = texts.index("单人操作"), texts.index("多人操作")
         self.assertFalse(layout[solo][1])
         self.assertFalse(layout[group][1])
         self.assertTrue(layout[group-1][2])
         self.assertLess(texts.index("单手招呼"), group)
         self.assertGreater(texts.index("一起坐安洁莉娜的魔法扫帚"), group)
-        self.assertTrue(layout[texts.index("设置")-1][2])
+        first_setting = texts.index("设置")
+        if sys.platform == "win32":
+            first_setting -= 1
+            self.assertEqual(texts[first_setting], "动捕直播间…")
+        self.assertTrue(layout[first_setting-1][2])
         guest.hide()
         self.assertNotIn("多人操作", inspect())
 

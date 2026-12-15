@@ -3,6 +3,7 @@
 # Seconds in each model's Relax clip. The middle sample is the authored
 # closure. Only ocular tracks from these windows are replayed for a reaction.
 BLINK_WINDOWS = {
+    "build_char_4091_ulika": (2.667, 2.867, 3.067),
     "build_char_249_mlyss": (2.400, 2.530, 2.667),
     "build_char_202_demkni": (.900, 1.033, 1.167),
     "build_char_1031_slent2": (.933, 1.167, 1.400),

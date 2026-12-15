@@ -2,18 +2,15 @@
 from concurrent.futures import Future
 from dataclasses import dataclass
 from itertools import combinations
-import json
 import os
-from pathlib import Path
 from threading import Thread
 from time import monotonic
 
 from PySide6.QtCore import QTimer
 
-from deskpet import ROOT
 from deskpet.animation.policy import validate_policy
-from deskpet.animation.roster import ROSTER
 from deskpet.animation.wheelchair import pair_allowed, uses_wheelchair
+from deskpet.social.cards import load_roster_cards
 from deskpet.social.planner import (
     ACTION_LABELS, MAX_DISTANCE, OP_NAMES, SYSTEM_PROMPT, ActorView, accept_choice,
     build_encounter, encounter_distance, make_payload,
@@ -21,22 +18,12 @@ from deskpet.social.planner import (
 from deskpet.social.qwen import QwenError, chat_json
 
 
-CARD_FILE = ROOT / "assets/social/operator_cards.json"
 SETTING = "social/qwenEnabled"
 REQUEST_INTERVAL = 45.
 PAIR_INTERVAL = 150.
 MAX_REPLY_AGE = 9.
 SCAN_MS = 600
 REPLY_POLL_MS = 80
-
-
-def load_roster_cards(path=CARD_FILE):
-    """Join wiki cards to local display names by game character ID, including alternate forms."""
-    with Path(path).open(encoding="utf-8") as source:
-        data = json.load(source)
-    by_id = {card["id"]: card for card in data["cards"].values()}
-    return {name: by_id[role.asset.removeprefix("build_")] for name, role in ROSTER.items()
-            if role.asset.removeprefix("build_") in by_id}
 
 
 def request_decision(payload):
@@ -68,7 +55,7 @@ class PendingEncounter:
 class SocialDirector:
     def __init__(self, desktop):
         self.desktop = desktop
-        self.timer = QTimer(desktop.home)
+        self.timer = QTimer(desktop)
         self.timer.setInterval(SCAN_MS)
         self.timer.timeout.connect(self.tick)
         self.cards = {}

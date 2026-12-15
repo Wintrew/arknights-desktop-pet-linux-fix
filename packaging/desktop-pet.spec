@@ -10,9 +10,12 @@ from deskpet.animation.role_assets import BUILTIN_ROLES, SHARED_FILES, role_file
 
 assets = root / "assets"
 bundled_assets = {*SHARED_FILES, "social/operator_cards.json"}
+roles = BUILTIN_ROLES
 if sys.platform == "win32":
     bundled_assets.update(("shaders/pet_mesh.vert.qsb", "shaders/pet_mesh.frag.qsb"))
-for role in BUILTIN_ROLES:
+    # Include both studio roles for offline demos on Windows.
+    roles = (*roles, "尤里卡", "凯尔希")
+for role in roles:
     bundled_assets.update(role_files(role))
 asset_data = [(str(assets / name), str(Path("assets") / Path(name).parent))
               for name in sorted(bundled_assets)]
@@ -98,6 +101,6 @@ if macos:
     app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
                  bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
                  info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": release_version.split("-")[0],
-                             "CFBundleVersion": "42", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
+                             "CFBundleVersion": "43", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
                              "NSAudioCaptureUsageDescription": "开启随音乐起舞时，在本机分析系统音频的节拍和强弱，驱动桌宠跳舞。",
                              "NSLocalNetworkUsageDescription": "发现开启穿屏的桌宠，让角色在局域网电脑间串门，并向你选定的设备投递文件。"})

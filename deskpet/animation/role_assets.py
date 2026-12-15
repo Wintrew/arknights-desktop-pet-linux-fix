@@ -26,7 +26,7 @@ PORTRAIT_PREVIEWS = "portrait-previews"
 WHEELCHAIR_FILES = ("wheelchair/back.png", "wheelchair/front.png")
 SHARED_FILES = ("rest_bench.png", "hang/frames.json", *WHEELCHAIR_FILES,
                 *(f"{PORTRAIT_PREVIEWS}/{profile.asset}.svg" for profile in ROSTER.values()),
-                *(f"portraits/{key}.png" for role in ROSTER for key, _ in outfit_choices(role) if key))
+                *(f"portraits/{key}.png" for role in ROSTER for key, _ in outfit_choices(role, studio=True) if key))
 ASSET_ROOT = ROOT / "assets"
 PACK_FORMAT = 1
 # Wardrobe ZIPs keep the manifest format but contain files older clients reject.
@@ -96,10 +96,12 @@ def _view_files(asset):
 def role_files(role):
     """列出角色包所属的服装、动作、头像和特效，旧包只需有默认模型。"""
     asset = pack_id(role)
-    files = required_role_files(role) + _view_files(asset)
-    for outfit, _ in outfit_choices(role):
+    files = required_role_files(role)
+    files += (f"portraits/{asset}.png",) if ROSTER[role].chair_only else _view_files(asset)
+    for outfit, _ in outfit_choices(role, studio=True):
         if outfit:
-            files += _model_files(outfit) + _view_files(outfit)
+            files += _model_files(outfit)
+            files += _view_files(outfit) if valid_outfit(role, outfit) else (f"portraits/{outfit}.png",)
     if asset == "dafeiyu":
         files += ("dafeiyu/heel.png", "dafeiyu/rear_hair.png")
     if asset == "build_char_4247_oxi":
@@ -150,7 +152,7 @@ def _pack_ready(directory, role, required):
 
 def role_asset_root(role, outfit=""):
     """按服装查找完整模型，允许预装的默认服装与用户安装的时装共存。"""
-    if not valid_outfit(role, outfit):
+    if not valid_outfit(role, outfit, studio=True):
         return None
     required = _model_files(outfit) if outfit else required_role_files(role)
     if all((ASSET_ROOT / name).is_file() for name in required):
@@ -187,7 +189,7 @@ def copied_archive(role):
 
 def prepare_role(role, *, cancelled=None, outfit=""):
     """优先使用现有目录，也可安装用户复制进资源目录的 ZIP。"""
-    if not valid_outfit(role, outfit):
+    if not valid_outfit(role, outfit, studio=True):
         return False
     if role_asset_root(role, outfit) is not None:
         return True
@@ -284,7 +286,7 @@ def install_role_pack(role, archive, *, cancelled=None, only_missing=False):
             files, manifest = _archive_files(source, role)
             if only_missing and role_available(role) and not any(
                     outfit and files.keys() >= set(_model_files(outfit)) and role_asset_root(role, outfit) is None
-                    for outfit, _ in outfit_choices(role)):
+                    for outfit, _ in outfit_choices(role, studio=True)):
                 return None
             staged = Path(work) / "complete"
             staged.mkdir()

@@ -9,7 +9,7 @@ from deskpet.animation.rig import load_library
 
 
 _KEY = 26
-_KEY_WIDTHS = {Qt.Key_Escape: 42, Qt.Key_Space: 2*_KEY+4}
+_KEY_WIDTHS = {Qt.Key_Escape: 42, Qt.Key_Tab: 42, Qt.Key_Space: 2*_KEY+4}
 _ROW = 30
 _MOVEMENT = (
     ("左移", ((Qt.Key_A, "A"), (Qt.Key_Left, "←"))),
@@ -26,6 +26,7 @@ _TARGET_WORDS = {
     "扛上肩": ("把", "扛上肩"),
     "击掌": ("和", "击掌"),
     "拥抱": ("拥抱", ""),
+    "请靠近": ("请靠近", "再互动"),
 }
 # Movement, two five-action groups, exit, and one reserved status row.
 _GUIDE = QSize(312, (len(_MOVEMENT)+12)*_ROW + 2*(_KEY+4) + 14)
@@ -35,16 +36,16 @@ class ControlHint(QWidget):
     """浮在工作区右侧的操作提示，鼠标可穿透，键盘焦点由控制模式管理。"""
 
     def __init__(self):
-        # On Cocoa both Qt input-transparency flags prevent the panel from
-        # becoming key. Let AppKit ignore only mouse events instead.
+        # Qt's transparent-input flag also blocks key events on X11 and
+        # prevents Cocoa panels becoming key. Ignore only the pointer there.
         flags = Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint
-        cocoa = QApplication.platformName() == "cocoa"
-        if not cocoa:
+        native_passthrough = QApplication.platformName() in ("cocoa", "xcb")
+        if not native_passthrough:
             flags |= Qt.WindowTransparentForInput
         super().__init__(None, flags)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        if not cocoa:
+        if not native_passthrough:
             self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.StrongFocus)
         if sys.platform == "darwin":
@@ -53,7 +54,8 @@ class ControlHint(QWidget):
         self.pressed = set()
         self.target_name = ""
         self.active_key = None
-        self.seated = self.target_seated = False
+        self.seated = self.target_seated = self.fixed_chair = False
+        self.out_of_range = False
         self.status = ""
         self.status_timer = QTimer(self)
         self.status_timer.setSingleShot(True)
@@ -74,18 +76,25 @@ class ControlHint(QWidget):
             self.show()
             if QApplication.platformName() == "cocoa":
                 load_library().pet_set_mouse_ignored(int(self.winId()), True)
+            elif QApplication.platformName() == "xcb":
+                from deskpet.desktop.window_edges import ignore_x11_pointer
+                ignore_x11_pointer(int(self.winId()))
 
     def set_pressed(self, keys: set[int]):
         if keys != self.pressed:
             self.pressed = set(keys)
             self.update()
 
-    def set_target(self, name: str, active_key: int | None = None, *, seated=False, target_seated=False):
-        """未开始互动时预览附近对象，开始后只标注当前动作。"""
-        if (name, active_key, seated, target_seated) != (
-                self.target_name, self.active_key, self.seated, self.target_seated):
+    def set_target(self, name: str, active_key: int | None = None, *, seated=False, target_seated=False,
+                   fixed_chair=False, out_of_range=False):
+        """预览选中的对象和距离状态，互动期间只标注当前动作。"""
+        out_of_range = bool(out_of_range and name and active_key is None)
+        if (name, active_key, seated, target_seated, fixed_chair, out_of_range) != (
+                self.target_name, self.active_key, self.seated, self.target_seated, self.fixed_chair, self.out_of_range):
             self.target_name, self.active_key = name, active_key
             self.seated, self.target_seated = seated, target_seated
+            self.fixed_chair = fixed_chair
+            self.out_of_range = out_of_range
             self.update()
 
     def set_status(self, text: str):
@@ -133,11 +142,11 @@ class ControlHint(QWidget):
         text = metrics.elidedText(text, Qt.ElideRight, rect.width())
         self._outlined_text(painter, rect, text, QColor("#a8e4ff") if heading else Qt.white)
 
-    def _row(self, painter, y, caption, keys, *, target="", disabled=False):
+    def _row(self, painter, y, caption, keys, *, target="", disabled=False, right=None):
         if disabled:
             painter.setOpacity(.48)
             target = ""
-        x = _GUIDE.width()-4
+        x = _GUIDE.width()-4 if right is None else right
         for code, text in reversed(keys):
             width = _KEY_WIDTHS.get(code, _KEY)
             x -= width
@@ -163,7 +172,7 @@ class ControlHint(QWidget):
         painter.setWindow(0, 0, _GUIDE.width(), _GUIDE.height())
         right = _GUIDE.width()-4
         y = 4
-        pushing = self.seated != self.target_seated
+        pushing = not self.fixed_chair and self.seated != self.target_seated
         chair = self.seated or self.target_seated
         for caption, keys in _MOVEMENT:
             jumping = keys[0][0] == Qt.Key_Space
@@ -173,16 +182,19 @@ class ControlHint(QWidget):
         for title, digits, actions in (("单人动作", "12345", self.solo),
                                        ("多人动作", "67890", self.paired)):
             y += 4
+            if digits == "67890":
+                # Share the heading row so small work areas retain the full guide.
+                self._row(painter, y, "切换互动对象", ((Qt.Key_Tab, "Tab"),), right=right-108)
             self._caption(painter, right-_KEY-10, y, title, heading=True)
             painter.setPen(QPen(QColor("#a8e4ff"), 2))
             painter.drawLine(right-_KEY, y+_KEY//2, right-1, y+_KEY//2)
             y += _KEY
             for digit, action in zip(digits, actions):
                 code = ord(digit)
-                if digit == "6" and chair:
+                if digit == "6" and chair and not self.fixed_chair:
                     action = "请搭档推轮椅" if self.seated else "推轮椅"
                 disabled = ((digit in "45" and self.seated) or (digit in "78" and chair)
-                            or (digit == "6" and self.seated and self.target_seated))
+                            or (digit == "6" and (self.fixed_chair or self.seated and self.target_seated)))
                 show_name = digit in "67890" and self.active_key in (None, code)
                 self._row(painter, y, action, ((code, digit),),
                           target=self.target_name if show_name else "", disabled=disabled)
@@ -196,4 +208,6 @@ class ControlHint(QWidget):
             status = "松开移动键停步，按数字键结束"
         if status:
             self._caption(painter, right, y+_ROW, status)
+        elif self.out_of_range:
+            self._caption(painter, right, y+_ROW, "请靠近", target=self.target_name)
         painter.end()

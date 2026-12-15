@@ -1,0 +1,5 @@
+# Standalone camera helper only. Install into build/mocap-venv (Python 3.12 x64).
+mediapipe==1.4.0
+opencv-contrib-python==5.1.0.95
+numpy==2.5.5
+pyinstaller==6.22.3

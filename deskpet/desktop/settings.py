@@ -1,7 +1,7 @@
 """Shared, non-modal settings for the pet and the system tray."""
 from time import perf_counter
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLineEdit,
@@ -12,6 +12,7 @@ from deskpet import SUPPORT_GROUP
 from deskpet.animation.music import FOOTWORK_MOVES, REAR_MOVES, REFERENCE_MOVES, SOFT_MOVES, STAGE_MOVES
 from deskpet.desktop import autostart
 from deskpet.desktop.frame_rate import FRAME_RATES
+from deskpet.desktop.residents import MAX_RESIDENTS
 from deskpet.desktop.screen_edges import EDGE_LABELS
 from deskpet.desktop.updates import REPOSITORY_URL, ReleaseChecker
 from deskpet.network.file_widgets import DIALOG_STYLE, TrustPanel, label
@@ -38,6 +39,8 @@ QListWidget::item {padding: 5px;}
 QListWidget::item:selected {background: #32565b; color: white;}
 QListWidget::item:disabled {color: #9db5bb;}
 QPushButton {font-size: 14px;}
+QPushButton#residents {background: #234449; color: #93eee2; border-color: #4d837f; font-weight: bold;}
+QPushButton#residents:hover, QPushButton#residents:focus {background: #2e5459; border-color: #85e7df;}
 QPushButton:disabled, QPushButton#accept:disabled, QComboBox:disabled {
     background: #223139; color: #92a2a5; border: 1px solid #3a494d;}
 """
@@ -127,6 +130,7 @@ class SettingsDialog(QDialog):
         """设置页独立于透明桌宠窗体，切换标签无需重建连接。"""
         super().__init__()
         self.home = home
+        self._shown_home = home
         self.desk = home.desktop
         self.updates = self.desk.updates if self.desk else ReleaseChecker(home.settings, self)
         self._fps_sample = (perf_counter(), home.rendered_frame_count)
@@ -174,17 +178,27 @@ class SettingsDialog(QDialog):
         self.role.setAutoDefault(False)
         self.role.clicked.connect(self.pick_role)
         row(layout, "切换干员", self.role)
+        if self.desk:
+            self.resident_picker = None
+            self.residents = QPushButton()
+            self.residents.setObjectName("residents")
+            self.residents.setMinimumWidth(176)
+            self.residents.setAutoDefault(False)
+            self.residents.clicked.connect(self.pick_residents)
+            detail = label("含当前主控。双击桌面上的常驻干员可切换主控。", self, 12)
+            detail.setWordWrap(True)
+            row(layout, "多人同屏", self.residents, detail)
         options = [(f"{name}（{size}%）", size) for name, size in sizes.items()]
         self.sizes = choice(options, home.size_percent, self.change_size)
         row(layout, "人物大小", self.sizes)
         faces = [("随互动变化", None), ("自然", 0), ("微笑", 1), ("紧张", 2), ("闭眼", 3),
                  ("专注", 8), ("惊讶", 9)]
-        self.faces = choice(faces, home.face_override, home.set_face_override)
+        self.faces = choice(faces, home.face_override, lambda face: self.home.set_face_override(face))
         row(layout, "表情", self.faces)
         moves = ("自动编舞", *REFERENCE_MOVES, *SOFT_MOVES, *REAR_MOVES, *STAGE_MOVES,
                  *FOOTWORK_MOVES, "应援跳", "交替挥手", "轻轻摇头", "点步摆臂", "乐句转身")
         self.moves = choice(((name, name) for name in moves), home.dance_choice,
-                            lambda value: setattr(home, "dance_choice", value))
+                            lambda value: setattr(self.home, "dance_choice", value))
         row(layout, "舞步", self.moves)
         if self.desk:
             director = self.desk.social
@@ -199,9 +213,9 @@ class SettingsDialog(QDialog):
         layout.addSpacing(4)
         section(layout, "显示与运行")
         self.opacity = choice(((f"{value}% 不透明", value) for value in range(100, 19, -10)),
-                              home.opacity_percent, home.set_character_opacity)
+                              home.opacity_percent, lambda value: self.home.set_character_opacity(value))
         row(layout, "人物透明度", self.opacity)
-        self.head_labels = Switch(home.show_head_labels, home.set_show_head_labels)
+        self.head_labels = Switch(home.show_head_labels, lambda enabled: self.home.set_show_head_labels(enabled))
         detail = label("关闭后隐藏名字。蓝色箭头代表自己，绿色代表好友，单机访客无箭头。", self, 12)
         detail.setWordWrap(True)
         row(layout, "显示头部标签", self.head_labels, detail)
@@ -210,7 +224,7 @@ class SettingsDialog(QDialog):
             detail = label("关闭后，其他应用全屏时隐藏该屏幕上的干员和道具，退出全屏后恢复。", self, 12)
             detail.setWordWrap(True)
             row(layout, "全屏时显示桌宠", self.fullscreen, detail)
-        self.passthrough = Switch(home.mouse_passthrough, home.set_mouse_passthrough)
+        self.passthrough = Switch(home.mouse_passthrough, lambda enabled: self.home.set_mouse_passthrough(enabled))
         row(layout, "鼠标穿透", self.passthrough, label("隐藏媒体控制，从菜单栏或托盘恢复", self, 12))
         self.fps = choice(((f"{rate} FPS", rate) for rate in FRAME_RATES), home.frame_rate, self.change_frame_rate)
         self.actual_fps = label("本机实时帧率采样中…", self, 12)
@@ -224,16 +238,16 @@ class SettingsDialog(QDialog):
             saved = home.settings.value(GPU_SETTING, "", type=str)
             if saved and all(key != saved for _, key in options):
                 options.append(("已保存的 GPU 当前不可用", saved))
-            self.gpu = choice(options, saved, lambda key: home.settings.setValue(GPU_SETTING, key))
+            self.gpu = choice(options, saved, lambda key: self.home.settings.setValue(GPU_SETTING, key))
             self.gpu.setMaximumWidth(310)
             self.gpu_status = label("重启桌宠后生效", self, 12)
             self.gpu_status.setWordWrap(True)
             row(layout, "渲染 GPU", self.gpu, self.gpu_status)
-        self.seating = Switch(home.window_seating_enabled, home.set_window_seating_enabled)
+        self.seating = Switch(home.window_seating_enabled, lambda enabled: self.home.set_window_seating_enabled(enabled))
         row(layout, "允许坐上窗沿", self.seating)
-        self.gravity = choice(EDGE_LABELS, home.gravity_direction, home.set_gravity_direction)
+        self.gravity = choice(EDGE_LABELS, home.gravity_direction, lambda value: self.home.set_gravity_direction(value))
         row(layout, "重力方向", self.gravity)
-        self.orbit = Switch(home.orbit_enabled, home.set_orbit_enabled)
+        self.orbit = Switch(home.orbit_enabled, lambda enabled: self.home.set_orbit_enabled(enabled))
         detail = label("沿屏幕四边行走，抵达外侧边缘时可触发局域网串门", self, 12)
         detail.setWordWrap(True)
         row(layout, "环绕模式", self.orbit, detail)
@@ -285,6 +299,25 @@ class SettingsDialog(QDialog):
         self.home.show_role_picker()
         if self.home.role_picker:
             self.home.role_picker.finished.connect(self.refresh)
+
+    def pick_residents(self):
+        """编辑当前主控之外的常驻名单，应用后立即更新人数。"""
+        from deskpet.desktop.resident_picker import ResidentPicker
+
+        if self.resident_picker is not None:
+            self.resident_picker.showNormal()
+            self.resident_picker.raise_()
+            self.resident_picker.activateWindow()
+            return
+        self.home.interactionStarted.emit()
+        self.resident_picker = ResidentPicker(self.desk, self)
+        self.resident_picker.setAttribute(Qt.WA_DeleteOnClose)
+        self.resident_picker.finished.connect(self.residents_finished)
+        self.resident_picker.show()
+
+    def residents_finished(self):
+        self.resident_picker = None
+        self.refresh()
 
     def set_startup(self, enabled):
         """系统拒绝更改时恢复开关状态。"""
@@ -367,6 +400,17 @@ class SettingsDialog(QDialog):
 
     def refresh(self):
         """刷新实际帧率和当前页面，保留正在输入的名字。"""
+        if self.home is not self._shown_home:
+            self._shown_home = self.home
+            self._fps_sample = (perf_counter(), self.home.rendered_frame_count)
+            for box, value in ((self.faces, self.home.face_override), (self.moves, self.home.dance_choice),
+                               (self.sizes, self.home.size_percent), (self.opacity, self.home.opacity_percent),
+                               (self.gravity, self.home.gravity_direction), (self.fps, self.home.frame_rate)):
+                with QSignalBlocker(box):
+                    box.setCurrentIndex(box.findData(value))
+            self.head_labels.setChecked(self.home.show_head_labels)
+            self.seating.setChecked(self.home.window_seating_enabled)
+            self.orbit.setChecked(self.home.orbit_enabled)
         self.refresh_frame_rate()
         if hasattr(self, "gpu_status"):
             display = self.home.gpu_display
@@ -380,6 +424,10 @@ class SettingsDialog(QDialog):
         if self.tabs.currentIndex() == 0:
             if self.desk:
                 self.social_status.setText(self.desk.social.status)
+                residents = self.desk.resident_roles
+                self.residents.setText(f"常驻干员 {len(residents)}/{MAX_RESIDENTS}")
+                self.residents.setAccessibleName(self.residents.text())
+                self.residents.setToolTip("、".join(residents))
             self.passthrough.setChecked(self.home.mouse_passthrough)
             self.role.setText(self.home.rig.name + "…")
             self.role.setEnabled(self.home.can_switch_role and not self.home.pointer_locked())

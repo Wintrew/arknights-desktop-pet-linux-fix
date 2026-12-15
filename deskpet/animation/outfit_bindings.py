@@ -6,6 +6,17 @@ from deskpet.animation.roster import Character, Gait, ROSTER, Sole, limb
 
 # Only unchanged joints and dance preferences are shared with the base model.
 _PROFILES = (
+    # Studio-only U-Official. Sit provides an upright breathing loop with
+    # open palms. Both soles are calibrated on the standing Special pose.
+    Character(
+        asset="build_char_4091_ulika_sanrio#1", walk="Sit", idle="Sit",
+        gait=Gait(8, 0., 150., 0.,
+                  Sole(-27., 55.787, 15.337, -92.09), Sole(37., 47.48, 7.211, -87.081),
+                  keep_authored_pose=True),
+        left=("F_L_Hand_01", "F_L_Hand_01", "F_L_Foot_02", "F_L_Leg_01", "F_L_Calf_01"),
+        right=("F_R_Hand_01", "F_R_Hand_01", "F_R_Foot_02", "F_R_Leg_01", "F_R_Calf_01"),
+        head="F_Head_02", waist="F_Chest_01",
+    ),
     # Keep the scooter ride and its switch between phone and handlebar.
     replace(
         ROSTER["阿米娅"], asset="build_char_002_amiya_epoque#4",
@@ -520,6 +531,7 @@ OUTFIT_DRAPES: dict[str, dict] = {
 }
 
 OUTFIT_BLINK: dict[str, tuple] = {
+    "build_char_4091_ulika_sanrio#1": (1.967, 2.3, 2.6),
     "build_char_249_mlyss_ambiencesynesthesia#6": (3.067, 3.2, 3.3),
     "build_char_249_mlyss_boc#8": (2.533, 2.933, 3.333),
     "build_char_202_demkni_ambiencesynesthesia#7": (0.7, 0.867, 1.033),
@@ -578,6 +590,7 @@ OUTFIT_BLINK: dict[str, tuple] = {
 # trajectory keeps the far palm beyond the silhouette of a hat or ear.
 _NEAR, _WIDE, _BOTH = 1, 2, 4
 OUTFIT_GREETING: dict[str, int] = {
+    "build_char_4091_ulika_sanrio#1": _BOTH | _WIDE,
     "build_char_002_amiya_epoque#4": _WIDE,
     "build_char_002_amiya_test#1": _WIDE,
     "build_char_002_amiya_winter#1": _WIDE,

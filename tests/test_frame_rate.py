@@ -67,6 +67,55 @@ class FrameRateTest(unittest.TestCase):
             timer.timeout.emit()
             self.assertEqual(timer.interval(), 2)
 
+    def test_scheduled_steps_use_frame_time_when_windows_clock_is_coarse(self):
+        """模拟 15.625 ms 的系统计时粒度，低于该间隔的实际帧也应正常移动。"""
+        pet = self.pet()
+        pet.timer.stop()
+        with (patch("deskpet.desktop.frame_rate.perf_counter") as precise,
+              patch("pet.time.monotonic") as coarse, patch.object(pet, "update_hover"),
+              patch.object(pet, "redraw")):
+            for fps in (60, 120):
+                with self.subTest(fps=fps):
+                    precise.return_value = coarse.return_value = pet.last_time = 0.
+                    pet.set_frame_rate(fps)
+                    pet.timer.start()
+                    clock = pet.timer._clock
+                    clock.start()
+                    start = pet.root.x()
+                    for frame in range(1, fps // 2 + 1):
+                        precise.return_value = frame / fps
+                        coarse.return_value = math.floor(64 * frame / fps) / 64
+                        clock.timeout.emit()
+                        self.assertAlmostEqual(pet.root.x() - start, pet.rig.walk_speed * frame / fps)
+                    precise.return_value += 1.
+                    clock.timeout.emit()
+                    self.assertAlmostEqual(pet.root.x() - start, pet.rig.walk_speed * .54)
+                    pet.timer.stop()
+
+    def test_manual_tick_and_resuming_a_pet_do_not_reuse_a_previous_frame(self):
+        pet = self.pet()
+        pet.timer.stop()
+        with (patch("deskpet.desktop.frame_rate.perf_counter", return_value=0.) as precise,
+              patch("pet.time.monotonic", return_value=0.) as coarse,
+              patch.object(pet, "update_hover"), patch.object(pet, "redraw")):
+            pet.last_time = 0.
+            pet.timer.start()
+            clock = pet.timer._clock
+            clock.start()
+            start = pet.root.x()
+            precise.return_value = .017
+            clock.timeout.emit()
+            coarse.return_value = .006
+            precise.return_value = .023
+            pet.tick()
+            self.assertAlmostEqual(pet.root.x()-start, pet.rig.walk_speed*.023)
+            pet.timer.stop()
+            precise.return_value = 8.
+            pet.timer.start()
+            precise.return_value += .009
+            clock.timeout.emit()
+            self.assertAlmostEqual(pet.root.x()-start, pet.rig.walk_speed*.032)
+
     def test_distant_seated_input_keeps_dirty_pixels_until_pointer_returns(self):
         widget = Mock(mode="rest", rest_progress=1., bench=object(), menu_open=False)
         display = SimpleNamespace(widget=widget, draws_mesh=False, _input_dirty=QRect(),

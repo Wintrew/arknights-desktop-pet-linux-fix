@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPointF, QRect, QSettings, Qt
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya
@@ -48,6 +48,73 @@ class DragToWindowTest(unittest.TestCase):
         event = QMouseEvent(QMouseEvent.MouseButtonRelease, QPointF(), position,
                             Qt.LeftButton, Qt.NoButton, Qt.NoModifier)
         self.pet.mouseReleaseEvent(event)
+
+    def latch_drag(self, *, right_first):
+        pet = self.pet
+        pet.mode = "walk"
+        pet.show()
+        point = QPointF(pet.body_region.boundingRect().center())
+        pos = QPointF(pet.pos())+point
+
+        def send(kind, button, buttons):
+            self.app.sendEvent(pet, QMouseEvent(kind, point, pos, button, buttons, Qt.NoModifier))
+
+        send(QMouseEvent.MouseButtonPress, Qt.LeftButton, Qt.LeftButton)
+        self.assertEqual(pet.mode, "held")
+        send(QMouseEvent.MouseButtonPress, Qt.RightButton, Qt.LeftButton | Qt.RightButton)
+        self.assertTrue(pet.hands_free_drag)
+        first, second = (Qt.RightButton, Qt.LeftButton) if right_first else (Qt.LeftButton, Qt.RightButton)
+        send(QMouseEvent.MouseButtonRelease, first, second)
+        send(QMouseEvent.MouseButtonRelease, second, Qt.NoButton)
+        menu = QContextMenuEvent(QContextMenuEvent.Mouse, point.toPoint(), pos.toPoint())
+        with patch("pet.QMenu.exec") as show_menu:
+            self.app.sendEvent(pet, menu)
+            show_menu.assert_not_called()
+        self.assertEqual(pet.mode, "held")
+        self.assertIs(pet.mouseGrabber(), pet)
+        self.addCleanup(pet.cancel_pointer_interaction)
+
+    def test_hands_free_drag_follows_after_both_releases_and_drops_on_next_click(self):
+        self.latch_drag(right_first=True)
+        pet = self.pet
+        self.query.return_value = []
+        target = QPointF(self.x, self.y)
+        with patch("pet.QCursor.pos", return_value=target.toPoint()):
+            pet.tick()
+        self.assertEqual(pet.last_cursor, target)
+        for now in range(8):
+            pet.update_pin_hold(target, self.screen.availableGeometry(), now)
+        self.assertIsNone(pet.pin_hold.progress)
+        self.assertEqual(pet.mode, "held")
+        pet.mousePressEvent(QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(), target,
+                                        Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        self.release(target)
+        self.assertFalse(pet.hands_free_drag)
+        self.assertEqual(pet.mode, "fall")
+        self.assertIsNone(pet.mouseGrabber())
+
+    def test_hands_free_double_click_drops_on_window_instead_of_entering_control(self):
+        self.latch_drag(right_first=False)
+        self.hip_at(self.x, self.y)
+        target = QPointF(self.x, self.y)
+        point = QPointF(self.pet.body_region.boundingRect().center())
+        self.pet.mouseDoubleClickEvent(QMouseEvent(QMouseEvent.MouseButtonDblClick, point, target,
+                                                   Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        self.release(target)
+        self.assertFalse(self.pet.control.active)
+        self.assertEqual(self.pet.mode, "perch")
+        self.assertIsNone(self.pet.mouseGrabber())
+
+    def test_hands_free_drag_ends_when_capture_is_lost(self):
+        self.latch_drag(right_first=False)
+        self.hip_at(self.x, self.y)
+        self.pet.update_window_highlight()
+        self.overlay.set_target.assert_called()
+        self.pet.releaseMouse()
+        self.pet.tick()
+        self.assertFalse(self.pet.hands_free_drag)
+        self.assertNotEqual(self.pet.mode, "held")
+        self.overlay.clear.assert_called()
 
     def test_strict_height_limit_and_brightness_on_both_sides(self):
         """验证窗沿上下两侧严格使用屏幕高度的十分之一作为阈值，接近时亮度增加。"""

@@ -11,7 +11,7 @@ _BY_CATEGORY = {
     "狙击": ("维什戴尔", "水灯心", "提丰", "蕾缪安", "白金"),
     "术师": ("阿米娅", "霍尔海雅", "复奏", "逻各斯", "异客", "刻俄柏", "莫菲丝", "莫斯提马", "烛煌", "妮芙", "伊芙利特", "荒芜拉普兰德"),
     "医疗": ("Mon3tr", "纯烬艾雅法拉", "凯尔希"),
-    "辅助": ("淬羽赫默", "电弧", "酒神"),
+    "辅助": ("淬羽赫默", "电弧", "酒神", "尤里卡"),
     "特种": ("新约能天使", "缄默德克萨斯", "旅骨", "予愿安洁莉娜", "望"),
 }
 CATEGORIES = (*_BY_CATEGORY, "联动")
@@ -84,17 +84,21 @@ _CHOICES = {
                           if asset.startswith(profile.asset + "_")))
     for role, profile in ROSTER.items()
 }
+# Only the front skeleton is available for this costume. Keep desktop actions,
+# saved outfits and visits on the regular wardrobe.
+CLOUD_STUDIO = "build_char_4091_ulika_sanrio#1"
+_STUDIO_CHOICES = {"尤里卡": ((CLOUD_STUDIO, "云上直播间"),)}
 
 
-def outfit_choices(role):
+def outfit_choices(role, *, studio=False):
     """按游戏内顺序列出默认服装和适用的时装。"""
-    return _CHOICES[role]
+    return _CHOICES[role] + (_STUDIO_CHOICES.get(role, ()) if studio else ())
 
 
-def valid_outfit(role, outfit):
+def valid_outfit(role, outfit, *, studio=False):
     """只接受该角色名下的服装，禁止从设置或网络直接传入文件路径。"""
     return isinstance(role, str) and isinstance(outfit, str) and role in _CHOICES and any(
-        key == outfit for key, _ in _CHOICES[role])
+        key == outfit for key, _ in outfit_choices(role, studio=studio))
 
 
 def outfit_available(role, outfit):
@@ -125,4 +129,4 @@ def saved_outfit(settings, role):
     if preferred is not None:
         return preferred
     outfit = settings.value(f"outfits/{ROSTER[role].asset}", "")
-    return outfit if outfit and outfit_available(role, outfit) else ""
+    return outfit if outfit and valid_outfit(role, outfit) and outfit_available(role, outfit) else ""

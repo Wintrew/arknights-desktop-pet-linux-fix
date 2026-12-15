@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import QPointF, QRect
 
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import STANDING_ROLES
 from deskpet.desktop.window_descent import WindowDescent
 from deskpet.desktop.window_hang import WindowHang
 
@@ -11,7 +11,7 @@ from deskpet.desktop.window_hang import WindowHang
 class WindowHangFramesTest(unittest.TestCase):
     def test_all_roster_lower_their_boots_under_fixed_grips(self):
         """验证各角色在扒住窗沿后的手部抓点固定，脚部随身体放下。"""
-        for role in ROSTER:
+        for role in STANDING_ROLES:
             with self.subTest(role=role):
                 rear = WindowHang(role)
                 positions = []

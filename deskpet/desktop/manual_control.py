@@ -7,7 +7,7 @@ from shiboken6 import Shiboken
 
 from deskpet.animation.jump import Jump
 from deskpet.animation.rig import HAND
-from deskpet.animation.wheelchair import pair_allowed, uses_wheelchair
+from deskpet.animation.wheelchair import UOFFICIAL, pair_allowed, uses_seat
 from deskpet.desktop.control_hint import ControlHint
 from deskpet.desktop.depth_guide import FAR_SCALE, DepthGuide
 from deskpet.desktop.depth_order import DepthOrder
@@ -33,7 +33,7 @@ _MOVE_SPEED = 220.  # logical pixels per second
 
 def _pair_order(action, pet, partner):
     """The controlled pet can request a push from the passenger's seat."""
-    if action == "push_wheelchair" and uses_wheelchair(pet.rig):
+    if action == "push_wheelchair" and uses_seat(pet.rig):
         return partner, pet
     return pet, partner
 
@@ -51,6 +51,7 @@ class ManualControl(QObject):
         self.keys = set()
         self.taps = set()
         self.pending = None
+        self.chosen_target = None
         self.target = None
         self.jump = None
 
@@ -133,7 +134,7 @@ class ManualControl(QObject):
         # retains its original no-focus flags and GPU surface throughout.
         self.hint.present(self.area, tuple(label for label, _ in SOLO), tuple(label for label, _ in PAIRED))
 
-    def _set_target(self, target, op=None):
+    def _set_target(self, target, op=None, *, out_of_range=False):
         """提示和头顶箭头共用一个对象，只在对象改变时重绘干员。"""
         if target is not self.target:
             old, self.target = self.target, target
@@ -144,8 +145,31 @@ class ManualControl(QObject):
                     if guest.isVisible():
                         guest.redraw()
         self.hint.set_target(target.rig.name if target else "", _PAIR_KEYS.get(op),
-                             seated=uses_wheelchair(self.parent().rig),
-                             target_seated=target is not None and uses_wheelchair(target.rig))
+                             out_of_range=out_of_range,
+                             seated=uses_seat(self.parent().rig),
+                             target_seated=target is not None and uses_seat(target.rig),
+                             fixed_chair=self.parent().rig.name == UOFFICIAL or
+                             (target is not None and target.rig.name == UOFFICIAL))
+
+    def _cycle_target(self, reverse):
+        pet = self.parent()
+        desk = pet.desktop
+        if self.pending or (desk and desk.pair_contact and pet in desk.pair_contact.pets):
+            self.hint.set_status("请等当前动作结束")
+            return
+        candidates = list(desk.contact_candidates(pet)) if desk else []
+        if not candidates:
+            self.chosen_target = None
+            self._set_target(None)
+            self.hint.set_status("同屏暂无空闲干员")
+            return
+        if self.target in candidates:
+            index = candidates.index(self.target) + (-1 if reverse else 1)
+        else:
+            index = -1 if reverse else 0
+        self.chosen_target = candidates[index % len(candidates)]
+        self.hint.set_status("")
+        self._sync_target()
 
     def _sync_target(self):
         pet = self.parent()
@@ -156,7 +180,11 @@ class ManualControl(QObject):
             self._set_target(partner, op)
         elif pair and pet in pair.pets:
             self._set_target(pair.passenger if pair.actor is pet else pair.actor, pair.action)
+        elif self.chosen_target is not None and desk and self.chosen_target in desk.contact_candidates(pet):
+            # Keep the selection while walking, jumping or playing a solo action.
+            self._set_target(self.chosen_target, out_of_range=not desk.in_contact_range(pet, self.chosen_target))
         else:
+            self.chosen_target = None
             self._set_target(desk.nearby_contact_partner(pet, allow_approach=True) if desk else None)
 
     def stop(self):
@@ -169,6 +197,7 @@ class ManualControl(QObject):
         self.keys.clear()
         self.taps.clear()
         self.pending = None
+        self.chosen_target = None
         self._set_target(None)
         self.guide.hide()
         self.guide.deleteLater()
@@ -211,21 +240,24 @@ class ManualControl(QObject):
             self.stop()
         if kind not in (QEvent.KeyPress, QEvent.KeyRelease):
             return False
-        key = event.key()
-        if key not in _MOVEMENT and key not in _ACTIONS and key not in (Qt.Key_Escape, Qt.Key_Space):
+        key = Qt.Key_Tab if event.key() == Qt.Key_Backtab else event.key()
+        if key not in _MOVEMENT and key not in _ACTIONS and key not in (Qt.Key_Escape, Qt.Key_Space, Qt.Key_Tab):
+            return False
+        modified = event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
+        if modified and key not in self.keys:
             return False
         if event.isAutoRepeat():
             return True
         if kind == QEvent.KeyRelease:
             self.keys.discard(key)
-        elif event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
-            return False
         elif key == Qt.Key_Escape:
             self.stop()
             return True
         elif key not in self.keys:
             self.keys.add(key)
-            if key == Qt.Key_Space:
+            if key == Qt.Key_Tab:
+                self._cycle_target(event.key() == Qt.Key_Backtab or bool(event.modifiers() & Qt.ShiftModifier))
+            elif key == Qt.Key_Space:
                 self._start_jump()
             elif key in _MOVEMENT:
                 pet = self.parent()
@@ -253,8 +285,8 @@ class ManualControl(QObject):
             return
         pet = self.parent()
         pair = pet.desktop.pair_contact if pet.mode == "pair" else None
-        if uses_wheelchair(pet.rig) or (pair and pair.action == "push_wheelchair"):
-            self.hint.set_status("轮椅无法跳跃")
+        if uses_seat(pet.rig) or (pair and pair.action == "push_wheelchair"):
+            self.hint.set_status("电竞椅无法跳跃" if pet.rig.name == UOFFICIAL else "轮椅无法跳跃")
             return
         if pair and pair.manual is self and pair.can_jump:
             partner = pair.passenger
@@ -286,9 +318,9 @@ class ManualControl(QObject):
         if self.jump:
             self.hint.set_status("落地后再做动作")
             return
-        seated = uses_wheelchair(pet.rig)
+        seated = uses_seat(pet.rig)
         if seated and op in ("rest", "flip"):
-            self.hint.set_status("坐轮椅时无法做这个动作")
+            self.hint.set_status("坐电竞椅时无法做这个动作" if pet.rig.name == UOFFICIAL else "坐轮椅时无法做这个动作")
             return
         if op == "rest" and pet.mode == "rest":
             pet.start_rise()
@@ -303,17 +335,24 @@ class ManualControl(QObject):
                 self.hint.set_status("请先放下手中的文件")
                 return
             choosing = partner is None
+            if choosing:
+                partner = self.chosen_target
             partner = desk.nearby_contact_partner(pet, partner, allow_approach=True) if desk else None
             if partner is None:
-                self.hint.set_status("请靠近同屏空闲的干员")
+                if self.chosen_target is None:
+                    self.hint.set_status("请靠近同屏空闲的干员")
+                elif not desk or self.chosen_target not in desk.contact_candidates(pet):
+                    self.hint.set_status("搭档已离开或正在忙")
+                elif desk.in_contact_range(pet, self.chosen_target):
+                    self.hint.set_status("当前暂时无法互动")
                 return
             # Resolve the key once. A change of seat during approach must
             # cancel the request instead of silently turning it into a drag.
-            if choosing and op == "drag" and seated != uses_wheelchair(partner.rig):
+            if choosing and op == "drag" and seated != uses_seat(partner.rig):
                 op = "push_wheelchair"
             actor, target = _pair_order(op, pet, partner)
             if not pair_allowed(op, actor, target):
-                self.hint.set_status("当前轮椅状态无法做这个动作")
+                self.hint.set_status("电竞椅不支持这个动作" if UOFFICIAL in (actor.rig.name, target.rig.name) else "当前轮椅状态无法做这个动作")
                 return
         # Only the controlled pet leaves the desktop plane. Walk back before
         # handing over to the existing contact, bench or flip choreography.
@@ -414,7 +453,10 @@ class ManualControl(QObject):
         left = self.area.left()+left_margin*scale
         right = self.area.right()-right_margin*scale
         x = min(right, max(left, actor.root.x()+dx))
-        dx = x-actor.root.x()
+        # Scaling back up near an edge can nudge the pair sideways. That
+        # correction must not turn the two pets when walking only in depth.
+        moved = x-actor.root.x()
+        dx = moved if dx*moved > 0. else 0.
         pivot = QPointF(actor.root.x(), pair.floor)
         pair.floor = self.floor-self.lift
         passenger.control.area = self.area
@@ -431,7 +473,7 @@ class ManualControl(QObject):
         pet = self.parent()
         rig = pet.rig
         area = self.area
-        seated = uses_wheelchair(rig)
+        seated = uses_seat(rig)
         speed = min(_MOVE_SPEED, rig.walk_speed) if seated else _MOVE_SPEED
         dx, dz = self._step(dt, speed)
         if dx:

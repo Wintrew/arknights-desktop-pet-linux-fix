@@ -16,7 +16,18 @@ CONTACT = (254, 492)
 HANDLES = ((79, 307), (111, 284))
 COLS, ROWS = 4, 3
 LEMUEN = "蕾缪安"
+UOFFICIAL = "尤里卡"
 RUNNING_PUSHERS = ("能天使", "新约能天使")
+
+
+def has_fixed_seat(rig):
+    """The seat is part of the character's own moving and idle poses."""
+    return rig.name == LEMUEN or (rig.name == UOFFICIAL and not getattr(rig, "outfit", ""))
+
+
+def uses_seat(rig):
+    """Seated movement restrictions apply to both chairs and wheelchairs."""
+    return has_fixed_seat(rig) or getattr(rig, "wheelchair", False)
 
 
 def uses_wheelchair(rig):
@@ -33,10 +44,10 @@ def seat_projection(rig):
 
 def pair_allowed(action, actor, passenger=None):
     """Apply the same mobility rules to menus, scripts and automatic encounters."""
-    seated = uses_wheelchair(actor.rig)
-    rider = passenger is not None and uses_wheelchair(passenger.rig)
+    seated = uses_seat(actor.rig)
+    rider = passenger is not None and uses_seat(passenger.rig)
     if action == "push_wheelchair":
-        return not seated and rider
+        return not seated and rider and uses_wheelchair(passenger.rig)
     if action in ("drag", "carry", "hand_run", "broom_ride"):
         return not (seated or rider)
     return True

@@ -30,6 +30,7 @@ from deskpet.network.file_hand import draw_packet, packet_rect
 from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
 from deskpet.desktop.pinned_pose import PinnedPose
 from deskpet.desktop.pointer_buttons import left_button_pressed
+from deskpet.desktop.residents import MAX_RESIDENTS
 from deskpet.desktop.pointer_motion import PinHold, TickleMotion
 from deskpet.desktop.screen_edges import (
     DOWN, RIGHT, UP, SURFACE_ANGLE, WALK_DIRECTION, along, edge_distance, edge_position, grounded_point,
@@ -40,13 +41,13 @@ from deskpet.animation.rig import (
     CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_coverage, native_alpha_region, native_alpha_top,
 )
 from deskpet.animation.outfits import (
-    default_outfit, outfit_available, outfit_choices, saved_outfit, set_default_outfit,
+    default_outfit, outfit_available, outfit_choices, saved_outfit, set_default_outfit, valid_outfit,
 )
 from deskpet.animation.portraits import portrait, portrait_preview
 from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_pose
 from deskpet.animation.role_assets import BUILTIN_ROLES, installed_roles, role_asset_root, role_available
 from deskpet.animation.roster import ROSTER
-from deskpet.animation.wheelchair import LEMUEN, RUNNING_PUSHERS, pair_allowed, uses_wheelchair, wheelchair_layers
+from deskpet.animation.wheelchair import RUNNING_PUSHERS, UOFFICIAL, has_fixed_seat, pair_allowed, uses_seat, wheelchair_layers
 from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
 from deskpet.desktop.window_edges import HostLayer, raise_overlay, reveal_windows_overlay, visible_windows, window_exists
 from deskpet.desktop.window_hang import WindowHang
@@ -326,7 +327,7 @@ class Amiya(QWidget):
             role = saved_role if isinstance(saved_role, str) and role_available(saved_role) else "阿米娅"
         if outfit is None:
             outfit = saved_outfit(self.settings, role) if not owner else ""
-        elif outfit and not outfit_available(role, outfit):
+        elif outfit and (not valid_outfit(role, outfit) or not outfit_available(role, outfit)):
             outfit = ""
         self.setWindowTitle(role)
         self.owner = owner
@@ -422,6 +423,7 @@ class Amiya(QWidget):
         self.velocity = QPointF()
         self.last_cursor = self.grip_offset = QPointF()
         self.grab_start = None
+        self.hands_free_drag = False
         self.pin_hold = PinHold()
         self.pin_lifted = False
         self.pin = None
@@ -708,7 +710,7 @@ class Amiya(QWidget):
 
     def pick_grip(self, local):
         """将窗体局部坐标 local 解析为抓取类型和侧别，未命中返回 None。"""
-        if uses_wheelchair(self.rig):
+        if uses_seat(self.rig):
             # Reposition the whole chair without pulling a limb off its support.
             return (CHEST, 0) if self.body_region.contains(local.toPoint()) else None
         candidates = []
@@ -1561,12 +1563,20 @@ class Amiya(QWidget):
         return hit.contains(position)
 
     def mouseDoubleClickEvent(self, event):
-        """仅双击本机角色本体时切换键盘控制，保留访客及文件的原有交互。"""
+        """双击常驻干员切换主控，双击当前主控切换键盘控制。"""
+        if self.hands_free_drag:
+            self.mousePressEvent(event)
+            return
         point = event.position()
         if (event.button() == Qt.LeftButton and not self.passes_mouse_input
                 and not self.effects.target.contains(point)
                 and not (self.rig.carrying and self.over_packet(point))
                 and self.body_region.contains(point.toPoint())):
+            if self.desktop and self in self.desktop.residents:
+                if not self.desktop.make_primary(self):
+                    QToolTip.showText(event.globalPosition().toPoint(), "主控正在忙，请稍后再试", self)
+                    event.accept()
+                    return
             if self.control.active:
                 self.control.stop()
                 event.accept()
@@ -1578,7 +1588,19 @@ class Amiya(QWidget):
 
     def mousePressEvent(self, event):
         """按点击目标处理持物、特效、坐姿起身或抓取角色。"""
-        if self.passes_mouse_input or event.button() != Qt.LeftButton or self.pointer_locked():
+        if self.passes_mouse_input or self.pointer_locked():
+            return
+        if self.mode == "held":
+            # Keep the explicit mouse grab across both releases, in either order.
+            # A new left click resumes the normal drop path on its release.
+            if event.button() == Qt.RightButton and event.buttons() & Qt.LeftButton:
+                self.hands_free_drag = True
+                self.pin_hold.reset()
+            elif event.button() == Qt.LeftButton:
+                self.hands_free_drag = False
+            event.accept()
+            return
+        if event.button() != Qt.LeftButton:
             return
         if self.control.active:
             event.accept()
@@ -1633,6 +1655,7 @@ class Amiya(QWidget):
 
     def cancel_pointer_interaction(self):
         """清除指针交互状态，并释放本窗体的鼠标抓取。"""
+        self.hands_free_drag = False
         self.grab_start = self.rest_press = self.file_press = None
         self.file_drag_over = False
         self.pin_hold.reset()
@@ -1645,6 +1668,8 @@ class Amiya(QWidget):
 
     def update_pin_hold(self, cursor, area, now):
         """Pin the lifted contact after both quiet intervals have completed."""
+        if self.hands_free_drag:
+            return
         local = self.surface_basis().inverted()[0]
         floor = surface_floor(area, self.surface)+self.rig.support(self.angle*self.facing)[2]
         if self.grab_start is not None and local.map(self.grab_start-cursor).y() >= 12.:
@@ -1684,6 +1709,9 @@ class Amiya(QWidget):
         """处理松手后的取物、起身、窗沿入座或空中下落。"""
         if self.passes_mouse_input:
             return
+        if self.hands_free_drag:
+            event.accept()
+            return
         if self.file_press is not None:
             self.file_press = None
             event.accept()
@@ -1717,7 +1745,7 @@ class Amiya(QWidget):
 
     def set_wheelchair(self, enabled):
         """落地时切换通用轮椅，立即用轮底或脚底重新贴地。"""
-        if (self.rig.name == LEMUEN or self.rig.wheelchair == enabled
+        if (has_fixed_seat(self.rig) or self.rig.wheelchair == enabled
                 or self.mode not in ("walk", "hover") or self.portal or self.control.jump):
             return False
         if enabled:
@@ -1755,7 +1783,7 @@ class Amiya(QWidget):
                 replacement.set_wheelchair(True)
             if self.mode == "rise":
                 self.finish_rise()
-            if uses_wheelchair(replacement) and self.mode in ("rest", "perch"):
+            if uses_seat(replacement) and self.mode in ("rest", "perch"):
                 if self.mode == "rest":
                     self.leave_bench()
                 else:
@@ -1777,7 +1805,7 @@ class Amiya(QWidget):
                 sides = replacement.profile.hand_sides
                 if self.side not in sides:
                     self.side = sides[0]
-            if uses_wheelchair(replacement) and self.mode in ("held", "pinned", "fall", "land"):
+            if uses_seat(replacement) and self.mode in ("held", "pinned", "fall", "land"):
                 self.grip, self.side = CHEST, 0
                 self.angle = self.spin = 0.
             replacement.step(.30 if self.mode in ("rest", "perch") else 0., self.side, self.weight, self.angle*self.facing,
@@ -1818,6 +1846,12 @@ class Amiya(QWidget):
 
     def select_home_role(self, name, outfit=""):
         """只在应用成功后保存本机角色与该角色的服装偏好。"""
+        if self.desktop and self is self.desktop.home:
+            resident = next((pet for pet in self.desktop.residents if pet.rig.name == name), None)
+            if resident is not None:
+                if self.desktop.make_primary(resident):
+                    resident.select_home_role(name, outfit)
+                return
         self.switch_role(name, outfit)
         if (self.rig.name, self.rig.outfit) == (name, outfit):
             self.settings.setValue("role", name)
@@ -1911,6 +1945,9 @@ class Amiya(QWidget):
 
     def contextMenuEvent(self, event):
         """按角色状态构建右键动作及设置菜单，并执行选中的操作。"""
+        if self.hands_free_drag:
+            event.accept()
+            return
         if (self.passes_mouse_input or self.pointer_locked()
                 or (self.mode == "exit" and not self.visible_departure())):
             return
@@ -1948,7 +1985,7 @@ class Amiya(QWidget):
         gestures = [(label, command) for label, command in (("点头", "nod"), ("单手招呼", "wave"), ("行礼", "bow"))
                     if self.desktop and self.desktop.gesture_available(self, command)]
         from deskpet.animation.actions.broom_ride import ANGELINA
-        seated = uses_wheelchair(self.rig)
+        seated = uses_seat(self.rig)
         can_fly_solo = self.desktop and self.rig.name == ANGELINA and not seated and self.desktop.contact_available(self)
         can_use_item = self.desktop and self.desktop.gesture_available(self, "use_item")
         self._menu_open = True
@@ -1961,7 +1998,7 @@ class Amiya(QWidget):
         for action in (rest, flip):
             action.setEnabled(not seated and self.surface == DOWN and self.mode in ("walk", "hover"))
         chair = sheep = None
-        if self.rig.name != LEMUEN:
+        if not has_fixed_seat(self.rig):
             chair = menu.addAction("离开轮椅" if seated else "坐上轮椅")
             chair.setEnabled(self.mode in ("walk", "hover") and not self.portal)
         if self.rig.has_mount:
@@ -1986,7 +2023,7 @@ class Amiya(QWidget):
         if partner is not None:
             menu.addSeparator()
             menu.addAction("多人操作").setEnabled(False)
-            if seated != uses_wheelchair(partner.rig):
+            if seated != uses_seat(partner.rig) and UOFFICIAL not in (self.rig.name, partner.rig.name):
                 pusher = partner if seated else self
                 pace = "跑" if pusher.rig.name in RUNNING_PUSHERS else "走"
                 label = f"让{partner.rig.name}推我{pace}" if seated else f"推着{partner.rig.name}{pace}"
@@ -2012,16 +2049,36 @@ class Amiya(QWidget):
         if self.desktop:
             load_policy_action = menu.addAction("执行动作策略…")
             menu.addSeparator()
-        send_home = block_visit = switch_home = None
-        if self.owner:
+        send_home = block_visit = remove_resident = None
+        join_actions = {}
+        if self.desktop and self in self.desktop.residents:
+            remove_resident = menu.addAction("移出常驻队列")
+            menu.addAction("设置", self.desktop.home.show_settings)
+        elif self.owner:
             if self.desktop:
-                switch_home = menu.addAction("切换为我的主控")
-                switch_home.setEnabled(self.desktop.can_switch_to_visitor(self))
+                desk = self.desktop
+                if self.rig.name in desk.resident_roles:
+                    menu.addAction("已在常驻队列").setEnabled(False)
+                elif len(desk.resident_roles) < MAX_RESIDENTS:
+                    join_actions[menu.addAction("加入常驻队列")] = None
+                else:
+                    replace_menu = menu.addMenu("加入常驻队列")
+                    # PySide can drop the submenu with a temporary menuAction
+                    # wrapper while the menu is open. Keep it through exec().
+                    replace_entry = replace_menu.menuAction()
+                    replace_entry.setToolTip("常驻队列已满，请选择要替换的干员")
+                    for member in (desk.home, *desk.residents):
+                        suffix = "（主控）" if member is desk.home else ""
+                        action = replace_menu.addAction(f"替换 {member.rig.name}{suffix}")
+                        action.setEnabled(member is not desk.home or desk.can_change_primary())
+                        join_actions[action] = member
             send_home = menu.addAction("请访客离开" if self.local_guest else "送回主人身边")
             if self.local_guest and self.desktop:
                 blocks = self.desktop.visit_blocks
                 block_visit = menu.addAction(blocks.action_text(self.rig.name))
         else:
+            if self.desktop and sys.platform == "win32":
+                menu.addAction("动捕直播间…", self.desktop.show_studio)
             menu.addAction("设置", self.show_settings)
             if self.desktop:
                 self.desktop.add_recall_action(menu)
@@ -2036,6 +2093,8 @@ class Amiya(QWidget):
                     self.select_home_role(outfit_role, outfit)
                 elif self.desktop and self in self.desktop.visitor_pets:
                     self.switch_role(outfit_role, outfit)
+                    if self in self.desktop.residents:
+                        self.desktop.remember_outfit(self)
         elif unpin is not None and selected == unpin:
             self.unpin()
         elif selected == rest:
@@ -2059,10 +2118,13 @@ class Amiya(QWidget):
                 QToolTip.showText(event.globalPos(), "当前站位或状态无法执行这个动作", self)
         elif load_policy_action is not None and selected == load_policy_action:
             self.desktop.open_policy(self, partner)
-        elif switch_home is not None and selected == switch_home:
-            # Switching to a local visitor disposes this widget and its menus.
+        elif selected in join_actions:
+            if self.desktop.add_visitor_to_residents(self, replace=join_actions[selected]):
+                count = len(self.desktop.resident_roles)
+                QToolTip.showText(event.globalPos(), f"{self.rig.name}已加入常驻队列（{count}/{MAX_RESIDENTS}）", self)
+        elif remove_resident is not None and selected == remove_resident and self in self.desktop.residents:
             menu.deleteLater()
-            self.desktop.switch_to_visitor(self)
+            self.desktop.remove_resident(self)
             return
         elif send_home is not None and selected == send_home:
             self.sendHome.emit()
@@ -2125,7 +2187,7 @@ class Amiya(QWidget):
 
             def closed():
                 """关闭时释放设备列表及信号连接。"""
-                self.settings_dialog = None
+                dialog.home.settings_dialog = None
                 dialog.deleteLater()
 
             dialog.finished.connect(closed)
@@ -2356,7 +2418,7 @@ class Amiya(QWidget):
                 self.dance_beats += error*(1.-math.exp(-5.*dt))
         else:
             self.dance_beats = beat
-        if uses_wheelchair(self.rig):
+        if uses_seat(self.rig):
             # Follow the beat in the chair, with the wheels planted throughout.
             reach = (.42 - .35*math.cos(math.tau*self.dance_beats))*smooth(self.dance_blend)
             self.rig.step(dt, self.side, 0., 0., face=self.face_override or 0, hands=reach)
@@ -2457,7 +2519,7 @@ class Amiya(QWidget):
 
     def drag_window_offer(self, wait=False):
         """在角色拖动点附近查找当下可以坐的窗沿。"""
-        if (self.mode != "held" or self.surface != DOWN or self.gravity_direction != DOWN or uses_wheelchair(self.rig)
+        if (self.mode != "held" or self.surface != DOWN or self.gravity_direction != DOWN or uses_seat(self.rig)
                 or self.exit_direction is not None or not self.window_seating_enabled):
             return None
         hip = self.root + self.basis().map(self.rig.hip())
@@ -2756,7 +2818,7 @@ class Amiya(QWidget):
 
     def walk_to_rest(self, now, area, stride):
         """推进角色走向可坐板凳的过程，到位后尝试坐下。"""
-        if uses_wheelchair(self.rig):
+        if uses_seat(self.rig):
             return False
         if self.desktop and now >= self.join_after:
             vacancy = self.desktop.nearest_seat(self, area)
@@ -2816,7 +2878,7 @@ class Amiya(QWidget):
 
     def start_rest(self, bench=None, automatic=False):
         """在指定或自动选择的板凳入座，并初始化坐姿及休息计时。"""
-        if uses_wheelchair(self.rig) or self.surface != DOWN or self.mode not in ("walk", "hover"):
+        if uses_seat(self.rig) or self.surface != DOWN or self.mode not in ("walk", "hover"):
             return
         area = self.display.availableGeometry()
         if bench is None:
@@ -2904,7 +2966,7 @@ class Amiya(QWidget):
 
     def start_flip(self):
         """初始化后空翻的起跳基准、支撑脚和旋转中心。"""
-        if uses_wheelchair(self.rig) or self.surface != DOWN or self.mode not in ("walk", "hover"):
+        if uses_seat(self.rig) or self.surface != DOWN or self.mode not in ("walk", "hover"):
             return
         self.flip_pivot = self.rig.flip_center()
         self.flip_start = QPointF(self.root)
@@ -2997,7 +3059,7 @@ class Amiya(QWidget):
 
     def advance_swing(self, dt, held):
         """推进被拽住时的身体旋转和滞后的腿部晃动。"""
-        if uses_wheelchair(self.rig):
+        if uses_seat(self.rig):
             self.angle = self.spin = 0.
             return
         previous_angle = self.angle
@@ -3024,7 +3086,7 @@ class Amiya(QWidget):
 
     def release_pose(self, dt):
         """按下落与着地恢复阶段返回要叠加的骨骼姿势。"""
-        if uses_wheelchair(self.rig) or self.grip == HAND or self.mode not in ("fall", "land"):
+        if uses_seat(self.rig) or self.grip == HAND or self.mode not in ("fall", "land"):
             return None
         if self.mode == "fall":
             self.fall_time += dt
@@ -3460,7 +3522,7 @@ class Amiya(QWidget):
     def tick(self):
         """推进角色的一帧状态，处理指针、动画、重力及桌面交互后刷新画面。"""
         now = time.monotonic()
-        dt = clamp(now - self.last_time, .001, .04)
+        dt = clamp(self.timer.frame_delta(now - self.last_time), .001, .04)
         self.last_time = now
         # While hidden, skip ordinary animation but finish handoffs, departures
         # and screen crossings so network and file delivery stay responsive.
@@ -3514,6 +3576,10 @@ class Amiya(QWidget):
             self.timer.render(self.rig.draw, self.redraw)
             return
         cursor = QPointF(QCursor.pos())
+        if self.hands_free_drag and self.mouseGrabber() is not self:
+            self.cancel_pointer_interaction()
+            self.clear_window_highlight()
+            self.begin_fall()
         if self.mode == "held":
             self.display = QApplication.screenAt(cursor.toPoint()) or self.display
         area = self.display.availableGeometry()
@@ -3578,7 +3644,7 @@ class Amiya(QWidget):
         pose = self.release_pose(dt)
         batch_draw = self.mode in ("walk", "hover")
         blink = blink_phase(self.land_time) if self.mode == "land" and self.face_override is None else None
-        sitting = uses_wheelchair(self.rig)
+        sitting = uses_seat(self.rig)
         self.rig.step(dt, self.side, 0. if sitting else self.weight, self.angle*self.facing,
                       0. if sitting else self.air, self.leg_lag, 0. if sitting else impact, face, flip=pose,
                       hands=reach*(1.-self.weight), grip=self.grip,
@@ -3692,6 +3758,11 @@ if __name__ == "__main__":
         if os.environ.get("QT_QPA_PLATFORM") == "wayland" and "--check-assets" not in sys.argv:
             print(wayland_message, file=sys.stderr, flush=True)
     app = QApplication(sys.argv)
+    if sys.platform == "win32" and sys.argv[1:] == ["--studio"]:
+        from deskpet.mocap.studio import Studio
+        studio = Studio()
+        studio.show()
+        sys.exit(app.exec())
     if sys.platform.startswith("linux"):
         app.setDesktopFileName(APP_ID)
     if sys.argv[1:] == ["--check-linux-desktop"]:
@@ -3721,9 +3792,29 @@ if __name__ == "__main__":
                 raise RuntimeError(f"缺少预装角色资源 {role}")
         roles = ([r for r in ROSTER if role_asset_root(r) == ROOT / "assets"]
                  if getattr(sys, "frozen", False) else installed_roles())
-        for role, outfit in ((r, key) for r in roles for key, _ in outfit_choices(r)):
+        for role, outfit in ((r, key) for r in roles for key, _ in outfit_choices(r, studio=True)
+                             if valid_outfit(r, key) or outfit_available(r, key)):
             model = Rig(role, outfit=outfit)
             try:
+                if not valid_outfit(role, outfit):
+                    # Studio-only outfits provide a front skeleton for both live views.
+                    from deskpet.mocap.frame import demo_frame
+                    from deskpet.mocap.pose import MotionStage
+                    stage = MotionStage(model)
+                    for step in range(10):
+                        stage.advance(.05, demo_frame(3.6 + step*.05))
+                    if (uses_seat(model) or not any(model.frame.constBits()[3::4])
+                            or any(model.palm(side).y() >= model.shoulder(side).y() for side in model.profile.hand_sides)):
+                        raise RuntimeError(f"{role} {outfit} 站姿动捕渲染失败")
+                    continue
+                if model.profile.chair_only:
+                    # This rig travels on its own chair, never on the standing or rear tracks.
+                    for moving in (True, False):
+                        model.walk(moving)
+                        model.step(.36, 0, 0., 0., hands=.8)
+                        if not any(model.frame.constBits()[3::4]) or not math.isfinite(model.support()[2]):
+                            raise RuntimeError(f"{role} 电竞椅渲染失败")
+                    continue
                 hanging = WindowHang(role, outfit=outfit)
                 if not hanging.available:
                     raise RuntimeError(f"{role} 扒窗素材缺失")
@@ -3765,7 +3856,7 @@ if __name__ == "__main__":
                     model.step(.05, 0, 0., 0., dance=(2., 1., 1., .4, 0., 0.), stage=stage)
                     if not any(model.frame.constBits()[3::4]):
                         raise RuntimeError(f"{role}的{step}渲染失败")
-                if role != LEMUEN:
+                if not has_fixed_seat(model):
                     model.set_wheelchair(True)
                     model.walk(True)
                     model.step(.05, 0, 0., 0.)

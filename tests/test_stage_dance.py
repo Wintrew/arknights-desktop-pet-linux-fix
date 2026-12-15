@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication
 from deskpet.animation.music import Rhythm
 from pet import Amiya
 from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, Rig
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import STANDING_ROLES
 
 
 class StageDanceTest(unittest.TestCase):
@@ -32,7 +32,7 @@ class StageDanceTest(unittest.TestCase):
 
     def test_box_cross_and_chasse_alternate_the_planted_shoe(self):
         """验证方步、交叉步和滑步会交替切换贴地的承重脚。"""
-        for role in ROSTER:
+        for role in STANDING_ROLES:
             rig = self.rig(role)
             for move, counts in ((2, range(9)), (3, (0,1,2,3,3.5,4,5,6,7,7.5,8))):
                 with self.subTest(role=role, move=move), patch.object(rig, "draw"):
@@ -65,7 +65,7 @@ class StageDanceTest(unittest.TestCase):
 
     def test_isolation_overhead_arc_and_freeze_are_distinct(self):
         """验证身体律动、过头弧线和定格表现为不同姿态。"""
-        for role in ROSTER:
+        for role in STANDING_ROLES:
             with self.subTest(role=role):
                 rig = self.rig(role)
                 def hands_and_hip(move, beat):
@@ -74,7 +74,7 @@ class StageDanceTest(unittest.TestCase):
                     return (sorted((rig.palm(0),rig.palm(1)), key=lambda p:p.x()), rig.hip())
                 a,hip = hands_and_hip(0,.98)
                 b,other_hip = hands_and_hip(0,1.76)
-                if len(ROSTER[role].hand_sides) == 2:
+                if len(STANDING_ROLES[role].hand_sides) == 2:
                     self.assertGreater(abs((a[0].y()-a[1].y())-(b[0].y()-b[1].y())), 12.)
                 else:
                     self.assertGreater(abs((a[0].y()-hip.y())-(b[0].y()-other_hip.y())), 6.)
@@ -91,14 +91,14 @@ class StageDanceTest(unittest.TestCase):
                     self.assertLess(max(p.y() for p in points)-min(p.y() for p in points), .35)
                 near = min(rows[-1][:2],key=lambda p:p.x())
                 # A lone arm reaches across the torso from the opposite shoulder.
-                reach = 24. if len(ROSTER[role].hand_sides) == 2 else 16.
+                reach = 24. if len(STANDING_ROLES[role].hand_sides) == 2 else 16.
                 self.assertLess(near.x(), rows[-1][2].x()-reach)
 
     def test_stage_transitions_and_return_to_older_salute(self):
         """验证舞台动作可以平滑混合到原有应援舞步。"""
         # Include a raised wrist switching to a low crossed-arm pose in both
         # directions. Heading interpolation must not flip at an antipode.
-        for role in ROSTER:
+        for role in STANDING_ROLES:
             rig = self.rig(role)
             with patch.object(rig, "draw"):
                 for start,end in ((0,1),(1,3),(3,2),(2,4),(4,0),(5,2),(2,5)):

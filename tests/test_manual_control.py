@@ -503,6 +503,115 @@ class ManualControlTest(unittest.TestCase):
         self.assertEqual(friend.badge_arrow, "friend")
         self.assertFalse(hint.target_name)
 
+    def test_tab_selects_the_other_resident_for_all_five_actions(self):
+        self.desk.set_resident_roles(("阿米娅", "万顷", "塞雷娅"))
+        near, other = self.desk.residents
+        for guest, dx in ((near, 80), (other, -180)):
+            guest.timer.stop()
+            guest.root.setX(self.home.root.x()+dx)
+        self.enter()
+        hint = self.control.hint
+        self.assertIs(self.control.target, near)
+        QTest.keyClick(hint, Qt.Key_Tab)
+        self.assertIs(self.desk.home, self.home)
+        self.assertEqual(hint.target_name, "塞雷娅")
+        self.assertEqual(other.badge_arrow, "target")
+        self.assertFalse(near.control_target)
+        self.assertIs(self.app.focusWidget(), hint)
+        for key in "67890":
+            with self.subTest(key=key):
+                near.root.setX(self.home.root.x()+10)
+                self.frames()
+                self.assertIs(self.control.target, other)
+                QTest.keyClick(hint, ord(key))
+                self.assertIs(self.desk.pair_contact.passenger, other)
+                QTest.keyClick(hint, Qt.Key_Tab)
+                self.assertIs(self.control.target, other)
+                self.desk.interrupt_actions(self.home)
+                self.frames()
+                self.assertIs(self.control.target, other)
+        QTest.keyClick(hint, Qt.Key_Tab)
+        self.assertIs(self.control.target, near)
+        QTest.keyClick(hint, Qt.Key_Tab)
+        self.desk.remove_resident(other)
+        self.assertIs(self.control.target, near)
+        self.assertFalse(other.control_target)
+
+    def test_tab_order_is_stable_and_backtab_reverses_it(self):
+        first = self.guest(60, local=False)
+        second = self.guest(130)
+        third = self.guest(-190)
+        self.enter()
+        hint = self.control.hint
+        self.assertIs(self.control.target, first)
+        for modifier in (Qt.AltModifier, Qt.ControlModifier, Qt.MetaModifier):
+            event = QKeyEvent(QEvent.KeyPress, Qt.Key_Tab, modifier)
+            self.assertFalse(self.control.eventFilter(hint, event))
+        QTest.keyPress(hint, Qt.Key_Tab)
+        self.assertIn(Qt.Key_Tab, hint.pressed)
+        for kind in (QEvent.KeyRelease, QEvent.KeyPress):
+            self.app.sendEvent(hint, QKeyEvent(kind, Qt.Key_Tab, Qt.NoModifier, "", True))
+        QTest.keyRelease(hint, Qt.Key_Tab)
+        self.assertIs(self.control.target, second)
+        third.root.setX(self.home.root.x()+20)
+        self.frames()
+        QTest.keyClick(hint, Qt.Key_Tab)
+        self.assertIs(self.control.target, third)
+        QTest.keyClick(hint, Qt.Key_Tab, Qt.ShiftModifier)
+        self.assertIs(self.control.target, second)
+        QTest.keyClick(hint, Qt.Key_Backtab)
+        self.assertIs(self.control.target, first)
+        self.assertFalse(hint.pressed)
+        QTest.keyClick(hint, Qt.Key_Escape)
+        self.assertFalse(first.control_target)
+        self.assertTrue(self.control.start())
+        self.assertIs(self.control.target, third)
+
+    def test_distant_selection_does_not_redirect_to_the_nearest_guest(self):
+        near = self.guest(70)
+        far = self.guest(1000)
+        self.enter()
+        hint = self.control.hint
+        QTest.keyClick(hint, Qt.Key_Tab)
+        self.assertTrue(hint.out_of_range)
+        QTest.keyClick(hint, Qt.Key_9)
+        self.assertIsNone(self.desk.pair_contact)
+        self.assertIs(self.control.target, far)
+        far.root.setX(self.home.root.x()-160)
+        self.frames()
+        self.assertFalse(hint.out_of_range)
+        QTest.keyPress(hint, Qt.Key_W)
+        self.frames(6)
+        QTest.keyRelease(hint, Qt.Key_W)
+        QTest.keyClick(hint, Qt.Key_9)
+        QTest.keyClick(hint, Qt.Key_Tab)
+        self.assertEqual(self.control.pending, ("high_five", far))
+        self.frames(10)
+        self.assertIs(self.desk.pair_contact.passenger, far)
+        self.assertFalse(near.control_target)
+
+    def test_tab_skips_unavailable_guests_and_recovers_after_deletion(self):
+        self.enter()
+        hint = self.control.hint
+        QTest.keyClick(hint, Qt.Key_Tab)
+        self.assertTrue(hint.status)
+        self.assertIsNone(self.control.target)
+        near = self.guest(70)
+        hidden = self.guest(-90)
+        hidden.hide()
+        other = self.guest(160)
+        self.frames()
+        QTest.keyClick(hint, Qt.Key_Tab)
+        self.assertIs(self.control.target, other)
+        self.desk.local_guests.pop(other)
+        self.desk.dispose_pet(other)
+        self.app.sendPostedEvents(other, QEvent.DeferredDelete)
+        QTest.keyClick(hint, Qt.Key_0)
+        self.assertIsNone(self.desk.pair_contact)
+        self.assertIs(self.control.target, near)
+        QTest.keyClick(hint, Qt.Key_0)
+        self.assertIs(self.desk.pair_contact.passenger, near)
+
     def test_digit_cancels_approach_without_starting_a_second_action(self):
         partner = self.guest()
         self.enter()
@@ -547,6 +656,11 @@ class ManualControlTest(unittest.TestCase):
         self.frames(6)
         QTest.keyRelease(hint, Qt.Key_Right)
         self.assertAlmostEqual(self.home.root.x()-start_x, 220*.04*6)
+        self.assertEqual(self.home.facing, 1)
+        facing_right = partner.facing
+        if start != Qt.Key_7:
+            self.assertEqual(pair.toward, -1)
+            self.assertLess(partner.angle, 0.)
         now = self.home.root.x()
         self.frames(9)
         self.assertAlmostEqual(self.home.root.x(), now)
@@ -554,6 +668,11 @@ class ManualControlTest(unittest.TestCase):
         self.frames(6)
         QTest.keyRelease(hint, Qt.Key_A)
         self.assertAlmostEqual(self.home.root.x(), start_x)
+        self.assertEqual(self.home.facing, -1)
+        self.assertEqual(partner.facing, -facing_right)
+        if start != Qt.Key_7:
+            self.assertEqual(pair.toward, 1)
+            self.assertGreater(partner.angle, 0.)
         QTest.keyPress(hint, Qt.Key_Up)
         self.frames(7)
         QTest.keyRelease(hint, Qt.Key_Up)
@@ -591,6 +710,38 @@ class ManualControlTest(unittest.TestCase):
 
     def test_carry_waits_for_a_solo_digit(self):
         self.check_long_action(Qt.Key_8, Qt.Key_1)
+
+    def test_carry_turn_at_edge_keeps_foot_position_and_shoulder_contact(self):
+        guest = self.guest(-90)
+        self.enter()
+        hint = self.control.hint
+        QTest.keyClick(hint, Qt.Key_8)
+        pair = self.desk.pair_contact
+        self.frames(90)
+        hand = pair.hand
+        QTest.keyPress(hint, Qt.Key_Right)
+        self.frames(60)
+        QTest.keyRelease(hint, Qt.Key_Right)
+        edge = self.home.root.x()
+        self.assertEqual(self.home.facing, 1)
+        QTest.keyClick(hint, Qt.Key_Left)
+        self.frames()
+        self.assertEqual(self.home.facing, -1)
+        self.assertAlmostEqual(edge-self.home.root.x(), 220*.04)
+        self.assertEqual(pair.hand, hand)
+        self.assertLess((pair.shoulder_driver()-pair.passenger_anchor()).manhattanLength(), 1.)
+        self.assertGreater(guest.angle, 0.)
+        QTest.keyPress(hint, Qt.Key_Right)
+        QTest.keyPress(hint, Qt.Key_Up)
+        self.frames(20)
+        QTest.keyRelease(hint, Qt.Key_Right)
+        QTest.keyRelease(hint, Qt.Key_Up)
+        near_edge = self.home.root.x()
+        QTest.keyPress(hint, Qt.Key_Down)
+        self.frames(6)
+        QTest.keyRelease(hint, Qt.Key_Down)
+        self.assertLess(self.home.root.x(), near_edge)
+        self.assertEqual(self.home.facing, 1)
 
     def test_interrupt_mid_carry_returns_both_pets_to_the_floor(self):
         partner = self.guest()

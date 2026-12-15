@@ -69,7 +69,8 @@ typedef struct {
     float clothAxisX, clothAxisY;
     int armOverHair, wideGreeting;
     spSlot *glove[2], *shoe[2], *amiyaMouth, *amiyaEyes, *clipboard, *smileSlot, *napeFace;
-    spSlot *ground[4], *phoneHand, *handlebarHand;
+    spSlot *ground[4], *phoneHand, *handlebarHand, *streamMouth;
+    int standingStreamer;
     spAttachment *amiyaLids[2];
     spAttachment *smileMouth;
     spSlot *expressionSlot, *mascotEyes;
@@ -100,7 +101,7 @@ typedef struct {
     float blinkStart, blinkClosed, blinkEnd;
     int resting, raiseDanceArm, danceArmInFront;
     DanceStyle dance;
-    float danceUnit, danceCenter, danceFloor[2], idleSoleX[2], danceSmile;
+    float danceUnit, danceCenter, danceFloor[2], idleSoleX[2], danceSmile, jawOpen;
     float armBlendTurn[2][2];
     float contactBend[2], contactTurn[2][2];
     int contactAimed[2];
@@ -670,6 +671,23 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
             m->ground[0] = spSkeleton_findSlot(m->s, "F_Chair_16");
             m->ground[1] = spSkeleton_findSlot(m->s, "F_Chair_13");
             m->ground[2] = spSkeleton_findSlot(m->s, "F_Chair_14");
+        } else if (spSkeleton_findSlot(m->s, "F_Chair_011")) {
+            // U-Official's four casters support both Move and Relax.
+            m->ground[0] = spSkeleton_findSlot(m->s, "F_Chair_09");
+            m->ground[1] = spSkeleton_findSlot(m->s, "F_Chair_011");
+            m->ground[2] = spSkeleton_findSlot(m->s, "F_Chair_012");
+            m->ground[3] = spSkeleton_findSlot(m->s, "F_Chair_013");
+            m->streamMouth = spSkeleton_findSlot(m->s, "F_Mouth_02");
+        } else if (m->idle == m->sit && spSkeleton_findSlot(m->s, "F_PomuPomuPurin_C_01")) {
+            // The live-only outfit uses Sit's upper body over planted legs.
+            m->standingStreamer = 1;
+            m->streamMouth = spSkeleton_findSlot(m->s, "F_Mouth_04");
+            if (!m->streamMouth) goto failed;
+            m->s->y = 87.f;
+            // The small shoulder ornament has its own mouth and eye tracks.
+            for (int j = 0; j < m->s->slotsCount; ++j)
+                if (!strncmp(m->s->slots[j]->data->name, "PomuPomuPurin_", 14))
+                    m->facePart[j] = FACE_NONE;
         }
     }
     match_seated_facing(m);
@@ -690,6 +708,10 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
     int bothHands = spSkeleton_findSlot(m->s, "F_Palm_L") || spSkeleton_findSlot(m->s, "F_L_Handring");
     m->armOverHair = bothHands || spSkeleton_findSlot(m->s, "F_M_Coat_D");
     m->wideGreeting = bothHands || spSkeleton_findSlot(m->s, "F_R_Arm_Deco");
+    if (m->streamMouth) {
+        m->armOverHair = 2;
+        m->wideGreeting = 1;
+    }
     // Centres of the painted elbow caps and cuff in their own bone spaces.
     static const SleeveSeam texas = {0, 23.7f, 13.f, 21.5f, 4.4f, 41.7f, 1.5f};
     static const SleeveSeam hellagur = {1, 37.8f, 2.f, 8.4f, -1.5f, 53.5f, 3.5f};
@@ -1050,6 +1072,17 @@ int model_halo(Model *m, int mode, float *bounds) {
     return 1;
 }
 
+// Leave the costume, ribbons and small sewn-on decorations on the model.
+static void hide_studio_scenery(Model *m) {
+    for (int i = 0; i < m->s->slotsCount; ++i) {
+        spSlot *slot = m->s->slots[i];
+        const char *name = slot->data->name;
+        if (!strncmp(name, "F_Balloon_", 10) || !strncmp(name, "F_Cloud_", 8) ||
+            !strncmp(name, "F_Bird_", 7) || !strncmp(name, "F_Hamster_", 10))
+            spSlot_setAttachment(slot, NULL);
+    }
+}
+
 // Measure visible walking and resting poses. Several exports have empty
 // setup bounds or include hidden props far outside the character.
 void model_layout(Model *m, float *out) {
@@ -1060,6 +1093,7 @@ void model_layout(Model *m, float *out) {
             spSkeleton_setToSetupPose(m->s);
             spAnimation_apply(clips[clip], m->s, -1.f, clips[clip]->duration*frame/16.f,
                               0, NULL, NULL, 1.f, SP_MIX_BLEND_REPLACE, SP_MIX_DIRECTION_IN);
+            if (m->standingStreamer) hide_studio_scenery(m);
             spSkeleton_updateWorldTransform(m->s);
             for (int j = 0; j < m->s->slotsCount; j++) {
                 spSlot *slot = m->s->slots[j];
@@ -1526,6 +1560,18 @@ static float sample_stride(Model *m) {
 }
 
 static void settle_walk_feet(Model *m, float left) {
+    if (m->standingStreamer) {
+        // Sit tucks one thigh behind the other. Restore the spacing from
+        // Special and solve both legs against the floor as the torso sways.
+        for (int i = 0; i < m->s->bonesCount; ++i) {
+            int group = m->legGroup[i];
+            if (group) CONST_CAST(float, m->s->bones[i]->worldX) += group <= 3 ? -18.f : 20.f;
+        }
+        for (int side = 0; side < 2; ++side)
+            model_aim_sole(m, side, m->sole[side].anchor, m->floor, 0.f, 1.f);
+        m->leftSupport = .5f;
+        return;
+    }
     // Skipping and gliding clips already supply their airborne poses.
     // Keep the walking floor fixed while Spine animates both legs.
     if (m->keepAuthoredPose || m->walkMix <= 0.f) return;
@@ -1561,14 +1607,27 @@ void model_support(Model *m, float angle, float *out) {
         out[i] = c * x + s * y;
         if (i == 0 || low < lowest) lowest = low;
     }
+    float left = FLT_MAX, right = -FLT_MAX, bottom = FLT_MAX;
     for (int i = 0; i < 4 && m->ground[i]; ++i) {
         spSlot *support = m->ground[i];
         if (!support->attachment || support->color.a < .05f) continue;
         const float *uv; const unsigned short *tri; int count;
         int n = geometry(support, m->vertices, &uv, &tri, &count);
-        for (int k = 0; k < n; k += 2)
-            lowest = fminf(lowest, c*m->vertices[k+1] - s*m->vertices[k]);
+        for (int k = 0; k < n; k += 2) {
+            float x = c*m->vertices[k] + s*m->vertices[k+1];
+            left = fminf(left, x);
+            right = fmaxf(right, x);
+            bottom = fminf(bottom, c*m->vertices[k+1] - s*m->vertices[k]);
+        }
     }
+    if (m->streamMouth && bottom < FLT_MAX) {
+        out[0] = left;
+        out[1] = right;
+        out[2] = bottom;
+        out[3] = .5f;
+        return;
+    }
+    lowest = fminf(lowest, bottom);
     out[2] = lowest + (m->floor - lowest) * m->walkMix;
     out[3] = m->leftSupport;
 }
@@ -1674,7 +1733,8 @@ static void expression_vertices(float *v, int n, int part, const Model *m, const
         for (int k=0; k<n; k+=2) { cx += v[k]; cy += v[k+1]; }
         cx /= n/2; cy /= n/2;
         for (int k=0; k<n; k+=2) {
-            float up = part == BROW ? 1.6f*smile : 0.f;
+            float up = part == BROW ? 1.6f*smile :
+                m->jawOpen*((v[k]-cx)*axes->upX+(v[k+1]-cy)*axes->upY);
             float widen = part == MOUTH ? .22f*smile*((v[k]-cx)*axes->upY-(v[k+1]-cy)*axes->upX) : 0.f;
             v[k] += widen*axes->upY + up*axes->upX;
             v[k+1] += -widen*axes->upX + up*axes->upY;
@@ -1692,6 +1752,14 @@ static void expression_vertices(float *v, int n, int part, const Model *m, const
 }
 
 static void pose_face(Model *m, int face) {
+    if (m->streamMouth) {
+        const char *slot = m->streamMouth->data->name;
+        if (face == 2 || face == 8) spSkeleton_setAttachment(m->s, slot, "F_Mouth_03");
+        else if (face == 9) spSkeleton_setAttachment(m->s, slot, "F_Mouth_02");
+        else if (face == 1 || (face >= 4 && face <= 6))
+            spSkeleton_setAttachment(m->s, slot, "F_Mouth_04");
+        return;
+    }
     if (m->mascotEyes) {
         static const int poses[] = {0, 5, 8, 7, 5, 3, 7, 0, 2, 6};
         if (face > 0 && face < (int)(sizeof(poses)/sizeof(*poses)) && poses[face])
@@ -1731,7 +1799,30 @@ static void pose_face(Model *m, int face) {
 void model_action_face(Model *m, int face) {
     m->face = face;
     m->danceSmile = face == 1 ? .75f : 0.f;
-    if (!m->variant || m->expressionSlot || m->mascotEyes) pose_face(m, face);
+    if (!m->variant || m->expressionSlot || m->mascotEyes || m->streamMouth) pose_face(m, face);
+}
+
+// Sample the live expression after model_step. Preserve painted mouth shapes
+// where available and use the head's local axes on single-mouth rigs.
+void model_live_face(Model *m, float blink, float smile, float mouth) {
+    if (m->streamMouth) {
+        const char *shape = mouth > .22f
+            ? (smile > .4f || mouth > .7f ? "F_Mouth_04" : "F_Mouth_02")
+            : (smile > .4f || m->standingStreamer ? "F_Mouth_01" : "F_Mouth_05");
+        spSkeleton_setAttachment(m->s, m->streamMouth->data->name, shape);
+        m->danceSmile = m->standingStreamer && mouth <= .22f ? .65f*smile : 0.f;
+        m->face = m->danceSmile > 0.f ? DANCE_AUTO_FACE : 0;
+    } else if (m->amiyaMouth || m->expressionSlot || m->mascotEyes) {
+        model_action_face(m, smile > .4f ? 1 : 0);
+        if (m->amiyaMouth && mouth > .25f)
+            spSkeleton_setAttachment(m->s, "F_Mouth", "F_Mouth_2");
+    } else {
+        m->face = DANCE_AUTO_FACE;
+        m->danceSmile = smile;
+        m->jawOpen = mouth;
+    }
+    // A zero closure skips the track, leaving an idle blink on screen.
+    model_blink(m, fmaxf(.001f, blink), 0);
 }
 
 // The exported characters share a head -> chest -> lower trunk chain, but
@@ -2008,7 +2099,11 @@ static void pose_greeting(Model *m, float weight) {
                                    outward, upperY, turn);
         float lower = greeting_turn(fx, fy, lowerX*outward, 1.f, turn+1);
         float hand = 0.f;
-        if (!cuff && descends_from(palmBone, wrist) && m->glove[i]->attachment) {
+        if (m->streamMouth && !m->standingStreamer && i == 1) {
+            // The right hand wraps around a knee at rest. Uncurl the wrist
+            // together with its ten finger joints when she waves.
+            hand = turn_toward(wrist->a, wrist->c, fx, fy);
+        } else if (!cuff && descends_from(palmBone, wrist) && m->glove[i]->attachment) {
             float palm[2];
             model_palm(m, i, palm);
             float px = palm[0]-wx, py = palm[1]-wy;
@@ -2053,6 +2148,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     spSkeleton_setToSetupPose(m->s);
     spAnimationState_update(m->state, dt);
     spAnimationState_apply(m->state, m->s);
+    if (m->standingStreamer) hide_studio_scenery(m);
     float left = sample_stride(m);
     if (m->dismounted) {
         spTrackEntry *entry = spAnimationState_getCurrent(m->state, 0);
@@ -2092,6 +2188,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     spSkeleton_updateWorldTransform(m->s);
     capture_drapes(m);
     m->autoDanceFace = face == DANCE_AUTO_FACE;
+    m->jawOpen = 0.f;
     m->danceSmile = face == 1 ? .75f : 0.f;
     m->face = m->autoDanceFace ? 0 : face;
     m->danceArmInFront = 0;
@@ -2101,7 +2198,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     m->handsBehindHead = nape > .35f;
     float handLift = grip == HAND ? weight : 0.f;
     if (m->variant) {
-        if (m->expressionSlot || m->mascotEyes) pose_face(m, m->face);
+        if (m->expressionSlot || m->mascotEyes || m->streamMouth) pose_face(m, m->face);
         if (weight > .001f || air > .001f || impact > .001f)
             pose_variant(m, side, handLift, air, lag, impact);
     } else {
@@ -2268,6 +2365,13 @@ void model_aim_hand(Model *m, int side, float x, float y, float weight) {
     if (weight <= 0.f) return;
     fade_free_props(m, weight);
     if (m->armCount == 1) side = 0;
+    if (m->streamMouth && !m->standingStreamer && side == 1 && !m->contactAimed[side]) {
+        spBone *wrist = m->hand[side], *elbow = m->forearm[side];
+        // Solve IK against the extended palm, including its new wrist offset.
+        float turn = turn_toward(wrist->a, wrist->c, wrist->worldX-elbow->worldX,
+                                 wrist->worldY-elbow->worldY);
+        turn_arm(m, side, 0.f, 0.f, wrist, turn*weight, 0.f);
+    }
     for (int pass = 0; pass < 3; ++pass)
         if (!aim_hand(m, side, x, y, weight, pass > 0)) break;
 }
@@ -3195,7 +3299,8 @@ static void draw_greeting_tile(Model *m, unsigned char *dst, int width, int heig
 static void draw_tile(Model *m, unsigned char *dst, int width, int height, int stride, const unsigned char *tex,
                       int tw, int th, float scale, float ox, float oy, int parts, MeshOutput *mesh) {
     // The caller clears the previous pose and supplies a transparent tile.
-    if (m->greeting > .001f && m->greeting > m->lift && !m->handsBehindHead && !m->danceArmInFront) {
+    if ((m->streamMouth && (m->contactAimed[0] || m->contactAimed[1])) ||
+        (m->greeting > .001f && m->greeting > m->lift && !m->handsBehindHead && !m->danceArmInFront)) {
         draw_greeting_tile(m, dst, width, height, stride, tex, tw, th, scale, ox, oy, parts, mesh);
         return;
     }

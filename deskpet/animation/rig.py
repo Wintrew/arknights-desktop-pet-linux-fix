@@ -15,7 +15,9 @@ from deskpet.animation.blink import BLINK_DURATION, BLINK_WINDOWS, CLOSED_PHASE,
 from deskpet.animation.outfit_bindings import OUTFIT_BLINK, OUTFIT_DRAPES, OUTFIT_GREETING, OUTFIT_PROFILES
 from deskpet.animation.role_assets import role_asset_root
 from deskpet.animation.roster import DRAPES, ROSTER
-from deskpet.animation.wheelchair import LEMUEN, compose_wheelchair, seat_projection, uses_wheelchair, wheelchair_layout
+from deskpet.animation.wheelchair import (
+    compose_wheelchair, has_fixed_seat, seat_projection, uses_seat, wheelchair_layout,
+)
 
 DENSITY = 2
 DESKTOP_BASE_SCALE = .5
@@ -113,6 +115,7 @@ def load_library():
         ("model_head_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_mouth", i, [ptr, ct.POINTER(f)]),
         ("model_action_face", None, [ptr, i]),
+        ("model_live_face", None, [ptr, f, f, f]),
         ("model_bind_blink", i, [ptr, f, f, f]),
         ("model_blink", None, [ptr, f, i]),
         ("model_set_broom", None, [ptr, f, f]),
@@ -372,8 +375,8 @@ class Rig:
             self.turn_projection = seat_projection(self)
 
     def set_wheelchair(self, enabled):
-        """切换通用轮椅。蕾缪安始终使用她自己的轮椅动画。"""
-        if self.name == LEMUEN or self.wheelchair == enabled:
+        """切换通用轮椅，保留角色自带的座椅。"""
+        if has_fixed_seat(self) or self.wheelchair == enabled:
             return
         self.wheelchair = bool(enabled)
         self.wheelchair_layout = None
@@ -407,6 +410,11 @@ class Rig:
 
         redraw 为假时可继续修改骨骼再统一绘制。返回舞步抬升的逻辑像素数。
         """
+        if self.profile.chair_only:
+            # The chair is part of the artwork. Keep its grounded Move or Relax
+            # pose while procedural gestures and the camera control the arms.
+            flip = dance = None
+            weight = air = lag = impact = 0.
         if self.wheelchair:
             flip = dance = None
             walk_broom = False
@@ -473,6 +481,11 @@ class Rig:
         self.api.model_action_face(self.handle, face)
         if face in (3, 6):
             self.set_blink(CLOSED_PHASE)
+
+    def set_live_face(self, blink, smile, mouth):
+        """在当前帧应用 0–1 眼睑闭合、笑容和张嘴幅度，下一次 step 恢复原动画。"""
+        self.lid_phase = None
+        self.api.model_live_face(self.handle, *(min(1., max(0., x)) for x in (blink, smile, mouth)))
 
     def set_blink(self, phase):
         """Play one phase of the eyelid track over the current sampled pose."""
@@ -728,7 +741,7 @@ class Rig:
 
         redraw 为假时可在重绘之前继续读取新的肩部或髋部位置。
         """
-        if depth > 0. and not uses_wheelchair(self):
+        if depth > 0. and not uses_seat(self):
             self.api.model_crouch(self.handle, depth * DENSITY / self.scale)
             if redraw:
                 self.draw()
@@ -855,6 +868,9 @@ class Rig:
 
     def sit(self, arrival_duration=0.):
         """切入坐姿，可指定坐下过渡持续的秒数。"""
+        if self.profile.chair_only:
+            self.walk(False)
+            return
         self.sitting = True
         if arrival_duration:
             self.api.model_perch(self.handle, arrival_duration)

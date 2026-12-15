@@ -7,7 +7,7 @@ from PySide6.QtCore import QPointF, QRect
 
 from deskpet.animation.outfits import outfit_choices
 from deskpet.animation.rig import DENSITY, Rig
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import STANDING_ROLES
 from deskpet.animation.wheelchair import compose_wheelchair, wheelchair_layout
 
 
@@ -25,7 +25,7 @@ def pixel_at(rig, logical):
 class WheelchairLayersTest(unittest.TestCase):
     def test_all_passengers_fit_the_chair(self):
         """每个坐姿都能完整画出轮椅、推把和轮底，不裁掉后层。"""
-        for role in ROSTER:
+        for role in STANDING_ROLES:
             for outfit, _ in outfit_choices(role):
                 with self.subTest(role=role, outfit=outfit), closing(Rig(role, outfit=outfit)) as rig:
                     seated(rig)

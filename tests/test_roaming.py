@@ -1,5 +1,6 @@
 """Exercise the desktop and visit protocol over isolated loopback sockets."""
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -113,7 +114,15 @@ class RoamingTest(unittest.TestCase):
     def test_tray_window_seating_switch_applies_to_arriving_guests(self):
         """验证托盘修改的窗沿开关也作用于随后到访的角色。"""
         groups = {a.text(): a for a in self.host.tray_menu.actions()}
-        self.assertEqual(set(groups), {"召回我的桌宠", "鼠标穿透", "设置", "退出桌宠"})
+        expected = {"召回我的桌宠", "鼠标穿透", "设置", "退出桌宠"}
+        if sys.platform == "win32":
+            expected.add("动捕直播间…")
+            with patch("deskpet.mocap.studio.Studio") as studio:
+                groups["动捕直播间…"].trigger()
+                groups["动捕直播间…"].trigger()
+                studio.assert_called_once_with(self.host.home)
+                self.assertEqual(studio.return_value.showNormal.call_count, 2)
+        self.assertEqual(set(groups), expected)
         self.assertIsNone(groups["设置"].menu())
         groups["设置"].trigger()
         dialog = self.host.home.settings_dialog
@@ -235,7 +244,7 @@ class RoamingTest(unittest.TestCase):
         self.assertEqual(visitor.rig.outfit, outfit)
         self.assertEqual(self.host.home.rig.outfit, "")
 
-    def test_guest_menu_previews_an_outfit_locally_then_applies_it_to_the_host(self):
+    def test_guest_menu_previews_an_outfit_locally_then_adds_a_resident(self):
         """临时换肤只影响来访窗口，好友召回后仍穿来访时的服装。"""
         source, preview = "build_char_002_amiya_winter#1", "build_char_002_amiya_epoque#4"
         owner, home = self.owner.home, self.host.home
@@ -274,8 +283,11 @@ class RoamingTest(unittest.TestCase):
         self.assertEqual((settings(owner), settings(home), settings(guest)),
                          (owner_before, host_before, guest_before))
 
-        select("切换为我的主控")
-        self.assertEqual((home.rig.name, home.rig.outfit), ("阿米娅", preview))
+        select("加入常驻队列")
+        resident, = self.host.residents
+        self.assertIsNot(resident, guest)
+        self.assertEqual((resident.rig.name, resident.rig.outfit), ("阿米娅", preview))
+        self.assertEqual(home.rig.name, "万顷")
         self.assertEqual(saved_outfit(home.settings, "阿米娅"), preview)
         self.assertIs(self.host.guests[incoming], guest)
         self.assertIs(self.owner.net.active, active)
@@ -288,7 +300,8 @@ class RoamingTest(unittest.TestCase):
         self.owner.net.recall()
         self.until(lambda: not self.host.guests and self.owner.net.active is None and owner.isVisible())
         self.assertEqual((owner.rig.name, owner.rig.outfit), ("阿米娅", source))
-        self.assertEqual((home.rig.name, home.rig.outfit), ("阿米娅", preview))
+        self.assertEqual((resident.rig.name, resident.rig.outfit), ("阿米娅", preview))
+        self.assertTrue(resident.isVisible())
 
     def test_friend_replaces_same_local_visitor_even_during_walkout(self):
         self.discover_mesh()

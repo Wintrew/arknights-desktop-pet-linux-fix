@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication
 from deskpet.animation.backview import BackView
 from deskpet.animation.music import REAR_MOVES, Rhythm, choose_move
 from pet import Amiya
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import STANDING_ROLES
 
 
 class RearDanceTest(unittest.TestCase):
@@ -18,7 +18,7 @@ class RearDanceTest(unittest.TestCase):
 
     def test_every_role_has_two_distinct_moving_rear_figures(self):
         """验证所有角色都有两套画面不同且随相位变化的背身舞步。"""
-        for role in ROSTER:
+        for role in STANDING_ROLES:
             pictures = []
             for name in REAR_MOVES:
                 with self.subTest(role=role, name=name):

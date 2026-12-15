@@ -19,7 +19,7 @@ from deskpet.network.file_identity import FileIdentity
 from deskpet.network.file_trust import TrustedDevices, TRUST_LIFETIME
 from pet import Amiya
 from deskpet.animation.rig import CHEST, LEG
-from deskpet.animation.wheelchair import uses_wheelchair
+from deskpet.animation.wheelchair import uses_seat
 from deskpet.network.roaming_ui import RoamingDesktop
 from deskpet.animation.roster import ROSTER
 
@@ -97,7 +97,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.fail("portal walk did not finish")
 
     def test_all_inverted_roles_drop_the_packet_then_walk_back_for_it(self):
-        """倒提后放掉文件再拾取。轮椅角色只能整体移动，并保留手里的文件。"""
+        """倒提后放掉文件再拾取。带座椅的角色只能整体移动，并保留手里的文件。"""
         desk = self.desk("本机")
         source = self.root / "note.txt"
         source.write_bytes(b"keep the real file")
@@ -137,7 +137,7 @@ class CourierDeliveryTest(unittest.TestCase):
         press = QMouseEvent(QMouseEvent.MouseButtonPress, position, point,
                             Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
         QApplication.sendEvent(pet, press)
-        if uses_wheelchair(pet.rig):
+        if uses_seat(pet.rig):
             self.assertEqual((pet.grip, pet.mode), (CHEST, "held"))
             up = point + QPointF(0, -90)
             with patch("pet.QCursor.pos", return_value=up.toPoint()):

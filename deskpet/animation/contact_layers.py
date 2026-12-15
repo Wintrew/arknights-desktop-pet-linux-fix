@@ -36,12 +36,9 @@ def contact_layers(pair):
         return ContactLayers(((0, FOREARM[back]), (1, FOREARM[front]),
                               (0, PALM[back]), (1, PALM[front])), protect_back_head=True)
     if pair.action == "carry":
-        # Rider's far leg behind the carrier's head, support hand in front
-        # of the hips. The near boot and the rider's face stay nearest.
-        grip = pair.hand
-        near = pair.near_leg
-        return ContactLayers(((0, FOREARM[grip] | PALM[grip]), (0, HEAD)),
-                             HEAD | SHIN[near] | FOOT[near])
+        # Both legs hang behind the carrier. Only the passenger's head
+        # and dangling forearms can overlap the supporting shoulder.
+        return ContactLayers(((0, HEAD | FOREARM[0] | FOREARM[1] | PALM[0] | PALM[1]),))
     if pair.action == "drag":
         # The ankle sits between the pulling forearm and the fingers.
         return ContactLayers(((0, SHIN[pair.leg] | FOOT[pair.leg]), (1, PALM[pair.hand])))

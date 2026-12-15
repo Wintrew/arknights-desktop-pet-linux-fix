@@ -41,6 +41,17 @@ class ControlHintTest(unittest.TestCase):
             from tests.macos_input_smoke import cocoa_ignores_mouse
             self.assertTrue(cocoa_ignores_mouse(hint))
             self.assertFalse(hint.windowHandle().flags() & Qt.WindowTransparentForInput)
+        elif self.app.platformName() == "xcb":
+            from Xlib import X
+            from Xlib.display import Display
+            from Xlib.ext import shape
+            self.app.sync()
+            display = Display()
+            self.addCleanup(display.close)
+            window = display.create_resource_object("window", int(hint.winId()))
+            keys = X.KeyPressMask | X.KeyReleaseMask
+            self.assertEqual(window.get_attributes().all_event_masks & keys, keys)
+            self.assertFalse(window.shape_get_rectangles(shape.SK.Input).rectangles)
         else:
             self.assertTrue(hint.windowFlags() & Qt.WindowTransparentForInput)
             self.assertTrue(hint.testAttribute(Qt.WA_TransparentForMouseEvents))
@@ -54,7 +65,7 @@ class ControlHintTest(unittest.TestCase):
         idle = hint.grab().toImage()
         self.assertEqual(idle.pixelColor(0, 0).alpha(), 0)
         for key in (Qt.Key_Left, Qt.Key_Up, Qt.Key_Down, Qt.Key_Right,
-                    Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D, Qt.Key_Space, Qt.Key_Escape,
+                    Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D, Qt.Key_Space, Qt.Key_Tab, Qt.Key_Escape,
                     *range(Qt.Key_0, Qt.Key_9+1)):
             hint.set_pressed({int(key)})
             self.assertNotEqual(idle, hint.grab().toImage(), key)
@@ -130,6 +141,58 @@ class ControlHintTest(unittest.TestCase):
         hint.hide()
         self.assertEqual(hint.target_name, "")
         self.assertIsNone(hint.active_key)
+
+    def test_tab_shares_the_paired_heading_without_covering_actions_or_status(self):
+        hint = self.hint
+        area = QRect(0, 0, 640, 400)
+        area.moveTopLeft(self.app.primaryScreen().availableGeometry().topLeft())
+        hint.present(area, SOLO, PAIRED)
+        hint.set_target("万顷", out_of_range=True)
+        with (patch.object(hint, "_row", wraps=hint._row) as rows,
+              patch.object(hint, "_outlined_text", wraps=hint._outlined_text) as draw):
+            idle = hint.grab().toImage()
+        tab, = (c for c in rows.call_args_list if c.args[2] == "切换互动对象")
+        self.assertEqual(tab.args[3], ((Qt.Key_Tab, "Tab"),))
+        labels = [c.args[2] for c in draw.call_args_list]
+        self.assertEqual(labels[labels.index("切换互动对象")+1], "多人动作")
+        heading = draw.call_args_list[labels.index("多人动作")].args[1]
+        self.assertEqual(heading.y(), tab.args[1])
+        self.assertEqual(labels[-4:], ["退出控制", "请靠近", "万顷", "再互动"])
+        hint.set_pressed({Qt.Key_Tab})
+        down = hint.grab().toImage()
+        self.assertNotEqual(idle, down)
+        # The numeric key column and the heading's divider stay untouched.
+        right = QRect(idle.width()*2//3, 0, idle.width()//3, idle.height())
+        self.assertEqual(idle.copy(right), down.copy(right))
+        self.assertTrue(area.contains(hint.geometry()))
+
+    def test_approach_reminder_tracks_distance_and_defers_to_temporary_status(self):
+        hint = self.hint
+        hint.present(QRect(0, 0, 800, 600), SOLO, PAIRED)
+        name = "缄默德克萨斯" * 8
+
+        def labels():
+            with patch.object(hint, "_outlined_text", wraps=hint._outlined_text) as draw:
+                hint.grab()
+            return [c.args[2] for c in draw.call_args_list]
+
+        hint.set_target(name, out_of_range=True)
+        far = labels()
+        self.assertEqual((far[-3], far[-1]), ("请靠近", "再互动"))
+        self.assertTrue(far[-2].startswith("缄默"))
+        self.assertLess(len(far[-2]), len(name))
+        self.assertFalse(hint.status_timer.isActive())
+        hint.set_status("请先放下手中的文件")
+        self.assertEqual(labels()[-1], hint.status)
+        hint.status_timer.timeout.emit()
+        self.assertEqual(labels(), far)
+        hint.set_target(name)
+        self.assertNotIn("请靠近", labels())
+        hint.set_target(name, Qt.Key_7, out_of_range=True)
+        self.assertEqual(labels()[-1], "松开移动键停步，按数字键结束")
+        hint.set_target(name, out_of_range=True)
+        hint.hide()
+        self.assertFalse(hint.out_of_range)
 
     def test_long_name_is_elided_without_displacing_action_or_key(self):
         hint = self.hint

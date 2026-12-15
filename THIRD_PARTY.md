@@ -12,7 +12,13 @@
 
 通用轮椅的[前后两层图集](assets/wheelchair)由[提取脚本](packaging/extract_wheelchair.py)从[蕾缪安默认服装的基建模型](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/4193_lemuen)渲染。脚本保留车架和轮组，另外绘制推把。纯烬艾雅法拉「远行前的野餐」的小羊和下地站姿来自[该服装的基建模型](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/1016_agoat2_epoque%2334)。上述游戏素材及衍生画面涉及的原作权利仍归相应权利人。
 
+尤里卡的原装电竞椅、人物骨骼、表情和头像来自本地提供的 [Ark-Models 4091_ulika](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/4091_ulika)。直播间背景与界面由程序绘制，参考了用户提供的游戏直播场景截图。
+
+直播间另使用本地提供的[尤里卡「云上直播间」基建模型](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/4091_ulika_sanrio%231)。站姿由桌宠在运行时调整，模型与服装所含联动美术归原作及相应权利人。
+
 ## 运行时与依赖
+
+Windows 可选动捕组件单独打包，使用 [MediaPipe](https://github.com/google-ai-edge/mediapipe)、[OpenCV](https://github.com/opencv/opencv) 与 [NumPy](https://github.com/numpy/numpy)。组件的 `Licenses` 目录收录依赖许可，`Licenses/models.txt` 列出 Google MediaPipe Tasks 人体、面部和手部模型的下载地址与 SHA-256。桌宠主程序不含这些模型。
 
 Spine C Runtime 3.8 版权所有 Esoteric Software LLC。集成和分发适用随附的 2019 年版 Spine Runtimes License Agreement。如未按 Spine Editor License Agreement 第 2 节取得集成授权，则每位产品用户须取得自己的 Spine Editor 许可证。完整条款在仓库的 `vendor/spine-c/LICENSE` 及发行包的 Licenses/Spine 目录中。[Spine 运行时许可证](https://github.com/EsotericSoftware/spine-runtimes/blob/3.8/LICENSE)
 

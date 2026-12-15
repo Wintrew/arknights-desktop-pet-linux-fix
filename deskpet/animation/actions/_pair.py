@@ -164,6 +164,10 @@ class TransportAction(PairAction):
         self.staging_x = passenger.root.x()-self.toward*.32*self.height
         margin = .48*self.height
         passenger_room = max(margin, .36*self.height + .78*passenger.rig.standing_height)
+        if self.manual and margin+passenger_room < self.area.width():
+            # Reserve space for a turn on either side of the actor. Swapping
+            # asymmetric limits at an edge would teleport the pair in one frame.
+            margin = passenger_room = min(passenger_room, self.area.width()*.42)
         self.margins = (margin, passenger_room) if self.toward > 0 else (passenger_room, margin)
         lo = self.area.left()+self.margins[0]
         hi = self.area.right()-self.margins[1]
@@ -297,6 +301,13 @@ class TransportAction(PairAction):
             lift = ease(self.elapsed/self.lift_time)
             if self.manual:
                 dx, dz = self.manual.move_pair(self, dt, *self.margins) if lift >= 1. else (0., 0.)
+                if dx*self.toward > 0.:
+                    # Mirror the formation about the actor's feet. Keep the
+                    # same anatomical hand, ankle and shoulder in contact.
+                    self.toward *= -1
+                    self.angle *= -1
+                    actor.facing = -self.toward
+                    passenger.facing *= -1
                 travel_px = math.hypot(dx, dz)
                 self.moving = moving = travel_px > .001
                 x = actor.root.x()

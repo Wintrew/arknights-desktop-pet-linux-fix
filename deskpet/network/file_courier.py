@@ -50,13 +50,13 @@ class FileCourier(QObject):
 
     def __init__(self, desk):
         """初始化文件暂存、传送门投递和互信管理，并连接后端的 Qt 信号。"""
-        super().__init__(desk.home)
+        super().__init__(desk)
         self.desk, self.net = desk, desk.net
         self.save_pool = QThreadPool(self)
         self.save_pool.setMaxThreadCount(1)
         self.saveFinished.connect(self.saved)
         self.trust = TrustedDevices(desk.settings, lambda: self.net.identity or desk.settings.value("lan/lastFileIdentity", ""))
-        self.transport = FileTransfer(self.net, self.trust.get, desk.home)
+        self.transport = FileTransfer(self.net, self.trust.get, self)
         self.pairing = DevicePairing(self.transport, self.trust)
         self.pairing.changed.connect(self.check_authorizations)
         self.pairing.invitation.connect(self.show_invitation)
@@ -70,7 +70,7 @@ class FileCourier(QObject):
         self.fallen_packets = {}
         self.last_position = time.monotonic()
         self.jobs = {}
-        self.position_timer = QTimer(desk.home)
+        self.position_timer = QTimer(self)
         self.position_timer.setTimerType(Qt.PreciseTimer)
         self.position_timer.setInterval(16)
         self.position_timer.timeout.connect(self.position)
@@ -146,7 +146,7 @@ class FileCourier(QObject):
         self.position()
         if not item.local_only and len(self.trusted_devices()) > 1:
             # Finish the operating system's incoming drag before taking focus.
-            QTimer.singleShot(0, self.desk.home, lambda: self.show_picker(item))
+            QTimer.singleShot(0, self, lambda: self.show_picker(item))
         return True
 
     def update_hand(self, pet):
