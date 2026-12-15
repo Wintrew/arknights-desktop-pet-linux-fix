@@ -41,6 +41,7 @@ nav:
   - 使用手册: manual/guide.html
   - 开发指南:
       - development/index.md
+      - 动捕直播间: development/mocap.md
       - 干员角色卡与自主互动: development/social.md
       - 动作系统:
           - 桌宠状态机: 状态机.md

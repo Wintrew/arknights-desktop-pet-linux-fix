@@ -40,7 +40,9 @@ tar -xzf "Arknights-Desktop-Pet-2.8.0-Linux-$(uname -m).tar.gz"
 
 ### Windows
 
-从 [最新发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。预装干员可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
+从 [最新发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载主程序 **Arknights-Desktop-Pet-2.8.0-Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。预装干员可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
+
+使用摄像头动捕时，再下载 **ArknightsMotion-Windows-x64.zip**，解压后让 `ArknightsMotion` 文件夹与 `ArknightsDesktopPet.exe` 位于同一目录。普通桌宠和动作演示无需安装这个组件。
 
 ### macOS
 
