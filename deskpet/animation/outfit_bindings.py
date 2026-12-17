@@ -451,7 +451,8 @@ _PROFILES = (
                   playback_rate=1.11),
         left=limb("L", wrist="Handhold", palm="Handhold", thigh="Leg_1", shin="Leg_3"),
         right=limb("R", wrist="Handhold", palm="Handhold", thigh="Leg_1", shin="Leg_3"),
-        elbows=("", ""),
+        # F_Head_B only controls the back hair. F_Face carries both hair layers and ears.
+        head="F_Face", elbows=("", ""),
     ),
     replace(
         ROSTER["酒神"], asset="build_char_1042_phatm2_sightseer#4",

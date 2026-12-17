@@ -1,10 +1,15 @@
 """Check live mouth contacts and action expressions against rendered rigs."""
+from contextlib import closing
 import ctypes as ct
 import unittest
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QPointF, QRect
+from PySide6.QtGui import QTransform
 
-from deskpet.animation.rig import DENSITY, Rig
+from deskpet.animation.outfits import outfit_choices
+from deskpet.animation.rig import CHEST, DENSITY, Rig
+from deskpet.animation.roster import ROSTER
+from deskpet.animation.wheelchair import uses_seat
 
 
 class MouthAnchorTest(unittest.TestCase):
@@ -30,6 +35,27 @@ class MouthAnchorTest(unittest.TestCase):
                 rig.draw()
                 self.assertEqual(rig.mouth(), rotated)
                 self.assertTrue(rig.head_bounds().contains(rotated))
+
+    def test_head_pickup_keeps_the_face_attached_across_outfits(self):
+        # A rear hair bone can be named F_Head_B even when the face is
+        # outside its subtree. Compare the face in the moving head's frame.
+        def local_mouth(rig):
+            pose = (ct.c_float * 36)()
+            rig.api.model_costume_pose(rig.handle, pose)
+            pivot = QPointF(pose[0], pose[1]) * (rig.scale / DENSITY)
+            return QTransform().rotate(-pose[34]).map(rig.mouth() - pivot)
+
+        for name in ROSTER:
+            for key, title in outfit_choices(name):
+                with self.subTest(role=name, outfit=title), closing(Rig(name, outfit=key)) as rig:
+                    if uses_seat(rig):
+                        continue  # Dragging the whole chair does not bend the torso.
+                    rig.walk(False)
+                    # Freeze the idle clip and keep riders dismounted in both poses.
+                    rig.step(.6, 0, 0., 0., grip=CHEST, mount_visible=False, redraw=False)
+                    rest = local_mouth(rig)
+                    rig.step(0., 0, 1., 0., air=1., grip=CHEST, mount_visible=False, redraw=False)
+                    self.assertLess((local_mouth(rig) - rest).manhattanLength(), 1.)
 
     def test_smile_changes_mouth_pixels_and_releases_at_next_pose(self):
         for name in ("大肥鱼", "阿米娅", "异客"):
