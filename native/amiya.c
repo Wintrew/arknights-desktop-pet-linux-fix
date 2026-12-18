@@ -2294,6 +2294,22 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     pose_greeting(m, greeting);
 }
 
+// Sample the existing looping rest clip without disturbing the walk/idle track.
+// No foot planting, standing expression or blink overlays belong on this pose.
+int model_sleep(Model *m, float elapsed) {
+    spAnimation *clip = spSkeletonData_findAnimation(m->data, "Sleep");
+    if (!clip) clip = spSkeletonData_findAnimation(m->data, "sleep");
+    if (!clip) return 0;
+    spSkeleton_setToSetupPose(m->s);
+    spAnimation_apply(clip, m->s, -1.f, elapsed, 1, NULL, NULL, 1.f,
+                      SP_MIX_BLEND_SETUP, SP_MIX_DIRECTION_IN);
+    spSkeleton_updateWorldTransform(m->s);
+    capture_drapes(m);
+    m->face = m->autoDanceFace = m->danceArmInFront = m->clipboardBehindHead = m->handsBehindHead = 0;
+    m->greeting = m->lift = m->danceSmile = m->jawOpen = 0.f;
+    return 1;
+}
+
 static float ramp(float x) {
     x = fmaxf(0.f, fminf(1.f, x));
     return x*x*(3.f-2.f*x);
@@ -3479,3 +3495,5 @@ int model_arm_bounds(Model *m, int side, float *bounds) {
 int model_broom_bounds(Model *m, float *bounds) {
     return m->broom > 0.f && pose_bounds(m, bounds, -1, 2.f, 1);
 }
+
+#include "room.h"

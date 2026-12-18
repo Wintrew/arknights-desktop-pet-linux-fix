@@ -24,6 +24,8 @@ class DepthGuide(QWidget):
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.lines = self.marks = ()
         self._shadow = None
+        self.room = None
+        self._room_rect = QRectF()
 
     def present(self, area: QRect, top_y: float, bottom_y: float, foot_y: float):
         """所有参数均为桌面逻辑坐标，移动时只重绘新旧标记附近。"""
@@ -33,15 +35,25 @@ class DepthGuide(QWidget):
             self.hide()
             return
         top = max(area.top(), math.floor(top_y)-6)
+        changed = False
+        center, half = area.width()/2, area.width()*.465
+        far_scale = FAR_SCALE
+        if self.room:
+            self.room.position(bottom_y)
+            rect = self.room.rect
+            changed = rect != self._room_rect
+            self._room_rect = rect
+            top = max(area.top(), math.floor(rect.top()))
+            center, half = rect.center().x()-area.x(), rect.width()*.465
+            far_scale = self.room.camera.far_scale
         bottom = min(area.bottom(), math.ceil(bottom_y)+6)
         band = QRect(area.left(), top, area.width(), bottom-top+1)
         # The width between the lines contracts in proportion to the sprite.
-        center = area.width()/2
-        lines = tuple(QLineF(center+dx*FAR_SCALE, top_y-top, center+dx, bottom_y-top)
-                      for dx in (-.93*center, .93*center))
+        lines = tuple(QLineF(center+dx*far_scale, top_y-top, center+dx, bottom_y-top)
+                      for dx in (-half, half))
         t = max(0., min(1., (foot_y-top_y)/(bottom_y-top_y)))
         marks = tuple(line.pointAt(t) for line in lines)
-        if self.geometry() != band or self.lines != lines:
+        if changed or self.geometry() != band or self.lines != lines:
             self.setGeometry(band)
             self.lines, self.marks = lines, marks
             self.update()
@@ -55,9 +67,9 @@ class DepthGuide(QWidget):
         if not self.isVisible():
             self.show()
 
-    def set_shadow(self, x: float | None, width: float = 0., progress: float = 0.):
-        """跳跃时在当前地面深度投影，落地后传 None 清除。"""
-        shadow = (x, width, min(1., max(0., progress))) if x is not None and width > 0 else None
+    def set_shadow(self, x: float | None, width: float = 0., progress: float = 0., elevation: float = 0.):
+        """按地面或家具表面的屏幕高度投影，落地后传 None 清除。"""
+        shadow = (x, width, min(1., max(0., progress)), elevation) if x is not None and width > 0 else None
         if shadow == self._shadow:
             return
         dirty = QRegion(self._shadow_rect().toAlignedRect())
@@ -69,11 +81,11 @@ class DepthGuide(QWidget):
     def _shadow_rect(self):
         if self._shadow is None or not self.marks:
             return QRectF()
-        x, width, progress = self._shadow
+        x, width, progress, elevation = self._shadow
         scale = 1.-.28*progress
         height = min(12., width*.20, self.height())*scale
         width *= scale
-        y = min(self.height()-height, max(0., self.marks[0].y()-height/2))
+        y = min(self.height()-height, max(0., self.marks[0].y()-elevation-height/2))
         return QRectF(x-self.x()-width/2, y, width, height)
 
     def hideEvent(self, event):
@@ -86,6 +98,8 @@ class DepthGuide(QWidget):
         painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.fillRect(self.rect(), Qt.transparent)
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        if self.room:
+            self.room.paint(painter, self.pos())
         if self._shadow is not None:
             alpha = round(104-54*self._shadow[2])
             shade = QRadialGradient(.5, .5, .5)

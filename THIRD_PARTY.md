@@ -6,6 +6,10 @@
 
 贝洛内（德米特里）、逻各斯、缄默德克萨斯、Mon3tr、异客、维什戴尔、左乐、电弧、纯烬艾雅法拉、旅骨、丰川祥子、刻俄柏、赫拉格、予愿安洁莉娜、莫菲丝、水灯心、余、提丰、莫斯提马和星极的默认服装基建模型来自 Ark-Models 的固定提交。[模型目录](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models)
 
+凛御银灰和圣聆初雪使用本地提供的 Ark-Models 基建模型 [1045_svash2](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/1045_svash2) 和 [1046_sbell2](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/1046_sbell2)。背面素材与头像来自本地提供的 [ArknightsResource](https://github.com/fexli/ArknightsResource/tree/97d32049b27929a9d5f4a18018a396d69b5e99d2)。
+
+逻各斯圆凳滑行使用「罗德岛工作间」中的[白色圆凳](https://wiki.biligame.com/arknights/白色圆凳)。[渲染脚本](packaging/render_stool.py)使用本地主题包 `furni_set_elite.zip` 中的 `furni_elite_stool_01` 模型和贴图生成[透明图层](assets/logos_stool.png)。游戏美术及其衍生画面的权利归原权利人所有。
+
 ## 服装、预览与轮椅
 
 35 位《明日方舟》角色的 59 套额外服装使用本地提供的 [Ark-Models 基建模型](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models)。职业分类和服装名称对应 ArknightsResource 的[角色表](https://github.com/fexli/ArknightsResource/blob/97d32049b27929a9d5f4a18018a396d69b5e99d2/gamedata/excel/character_table.json)与[时装表](https://github.com/fexli/ArknightsResource/blob/97d32049b27929a9d5f4a18018a396d69b5e99d2/gamedata/excel/skin_table.json)。[服装目录](deskpet/animation/outfits.py)保留各套基建模型的标识。头像、动态预览、转身、背身舞步和扒窗图像均沿用对应服装的美术。背面骨骼来自同一份本地提供的 [ArknightsResource 战斗模型](https://github.com/fexli/ArknightsResource/tree/97d32049b27929a9d5f4a18018a396d69b5e99d2/spine)。
@@ -15,6 +19,10 @@
 尤里卡的原装电竞椅、人物骨骼、表情和头像来自本地提供的 [Ark-Models 4091_ulika](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/4091_ulika)。直播间背景与界面由程序绘制，参考了用户提供的游戏直播场景截图。
 
 直播间另使用本地提供的[尤里卡「云上直播间」基建模型](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/4091_ulika_sanrio%231)。站姿由桌宠在运行时调整，模型与服装所含联动美术归原作及相应权利人。
+
+## 基建宿舍
+
+家具主题、物件定义和原版布置来自 [ArknightsResource 的 building_data.json](https://github.com/fexli/ArknightsResource/blob/97d32049b27929a9d5f4a18018a396d69b5e99d2/gamedata/excel/building_data.json)。预览图和可选主题包使用本地静态模型与贴图导出，源版本见[国服 Android 资源清单](https://ak.hycdn.cn/assetbundle/official/Android/assets/26-11-27-15-06-12-14016618/hot_update_list.json)。原作及联动美术归各自权利人所有。
 
 ## 运行时与依赖
 

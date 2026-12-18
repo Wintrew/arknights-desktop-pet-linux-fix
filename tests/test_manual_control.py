@@ -7,13 +7,14 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, Qt
+from PySide6.QtGui import QImage, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from deskpet.desktop.screen_edges import LEFT
 from deskpet.network.roaming_ui import RoamingDesktop
+from deskpet.rooms import scene, store
 from pet import Amiya
 
 
@@ -24,6 +25,7 @@ class ManualControlTest(unittest.TestCase):
 
     def setUp(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store, "data_directory", return_value=folder / "rooms"))
         settings = QSettings(str(folder / "prefs.ini"), QSettings.IniFormat)
         self.enterContext(patch("pet.QSettings", return_value=settings))
         self.home = Amiya("阿米娅", size=60)
@@ -88,6 +90,310 @@ class ManualControlTest(unittest.TestCase):
         self.assertIsNone(self.control.hint)
         self.assertEqual(self.home.mode, "walk")
         self.assertTrue(self.home.windowFlags() & Qt.WindowDoesNotAcceptFocus)
+
+    def select_empty_room(self):
+        image = QImage(1200, 440, QImage.Format_RGBA8888)
+        image.fill(Qt.transparent)
+        frame = scene.Frame(image, bytearray([255])*(1200*440), bytearray(1200*440*2), 402.)
+        render = self.enterContext(patch.object(scene, "render", return_value=frame))
+        store.select({"theme": "furni_set_s1_01", "items": []})
+        return render
+
+    def test_saved_view_renders_once_and_unknown_view_uses_default(self):
+        render = self.select_empty_room()
+        for saved, index in ((scene.VIEWS[3][0], 3), ("过期视角", 0)):
+            self.home.settings.setValue("room/view", saved)
+            render.reset_mock()
+            self.assertTrue(self.control.start())
+            name, far, span = scene.VIEWS[index]
+            render.assert_called_once()
+            self.assertEqual(render.call_args.kwargs, dict(far_scale=far, span=span))
+            self.assertEqual(self.control.room.camera.projection, render.call_args.kwargs)
+            self.assertEqual(self.control.hint.room_view, name)
+            self.control.stop()
+
+    def test_external_stop_while_panned_restores_the_walk_position(self):
+        self.select_empty_room()
+        c, pet = self.control, self.home
+        self.enter()
+        c.room.camera.u = .08
+        c._move(0.)
+        expected = pet.root.x()
+        c.edit_room()
+        ed = c.editor
+        # Fit a narrow editor, then pan to the opposite end of the room.
+        area = QRect(c.area.left(), c.area.top(), 390, 750)
+        ed.arrange(area, area.bottom()-6)
+        ed._place(ed.maximum, area.right()+1-ed.maximum)
+        self.assertLess(pet.root.x(), area.left())
+        c.stop()
+        self.assertIsNone(c.editor)
+        self.assertIsNone(c.room)
+        self.assertAlmostEqual(pet.root.x(), expected)
+        self.assertFalse(pet.body_region.isEmpty())
+        self.assertEqual(pet.mode, "walk")
+
+    def test_selected_room_tracks_solo_and_pair_until_exit(self):
+        render = self.select_empty_room()
+        guest = self.guest()
+        self.enter()
+        control, hint = self.control, self.control.hint
+        camera = control.room.camera
+        self.assertIs(control.room, control.guide.room)
+        QTest.keyPress(hint, Qt.Key_W)
+        self.frames(12)
+        QTest.keyRelease(hint, Qt.Key_W)
+        if control.area.width() < camera.rest_width:
+            self.assertLess(camera.zoom, 1.)
+        fraction = control.depth/control.span
+        self.frames(50)
+        self.assertAlmostEqual(control.depth/control.span, fraction)
+        self.assertEqual(camera.zoom, 1.)
+        QTest.keyPress(hint, Qt.Key_S)
+        self.frames(18)
+        QTest.keyRelease(hint, Qt.Key_S)
+        self.assertEqual(control.depth, 0.)
+        QTest.keyClick(hint, Qt.Key_7)
+        self.frames(100)
+        self.assertIs(guest.control.room, control.room)
+        QTest.keyPress(hint, Qt.Key_W)
+        self.frames(10)
+        QTest.keyRelease(hint, Qt.Key_W)
+        self.assertGreater(control.depth, 0.)
+        self.assertAlmostEqual(guest.control.scale, control.scale)
+        self.assertAlmostEqual(guest.control.span, control.span)
+        QTest.keyClick(hint, Qt.Key_Escape)
+        self.assertIsNone(guest.control.room)
+        self.assertIsNone(control.room)
+        self.assertFalse(control.active)
+        self.assertEqual(control.scale, 1.)
+        render.assert_called_once()
+
+    def enter_furnished_room(self):
+        from deskpet.rooms import surfaces
+        image = QImage(1200, 440, QImage.Format_RGBA8888)
+        image.fill(Qt.transparent)
+        frame = scene.Frame(image, bytearray([255])*(1200*440), bytearray(), 402.)
+        self.enterContext(patch.object(scene, "render", return_value=frame))
+        tid = "furni_set_s1_01"
+        store.select({"theme": tid, "items": [
+            dict(pack=tid, id="bed", x=14, y=4, dir=0),
+            dict(pack=tid, id="sofa", x=22, y=4, dir=2),
+            dict(pack=tid, id="chair", x=9, y=4, dir=1)]})
+        supports = (surfaces.Surface(0, "床", "bed", 14., 20., 4., 7., 1.25),
+                    surfaces.Surface(1, "沙发", "sofa", 22., 28., 4., 7., 1.4),
+                    surfaces.Surface(2, "椅子", "chair", 9., 11., 4., 6., 1.2))
+        self.enterContext(patch.object(surfaces, "build", return_value=supports))
+        self.enter()
+        return self.control.furniture
+
+    def test_room_stops_at_a_table_then_jumps_and_routes_back_around_it(self):
+        from deskpet.rooms import obstacles
+        from deskpet.rooms.navigation import RADIUS
+        block = obstacles.Block(0, 14., 20., 4., 7., 1.25)
+        self.enterContext(patch.object(obstacles, "build", return_value=(block,)))
+        m = self.enter_furnished_room()
+        c = self.control
+        def walk(key, count):
+            QTest.keyPress(c.hint, key)
+            for _ in range(count):
+                c.advance(.025)
+            QTest.keyRelease(c.hint, key)
+        walk(Qt.Key_W, 50)
+        self.assertAlmostEqual(m.position[1], 7.+RADIUS)
+        self.assertEqual(m.elevation, 0.)
+        QTest.keyClick(c.hint, Qt.Key_P)
+        walk(Qt.Key_Up, 8)
+        self.assertAlmostEqual(m.position[1], 7.+RADIUS)
+        QTest.keyClick(c.hint, Qt.Key_Space)
+        walk(Qt.Key_W, 17)
+        for _ in range(24):
+            c.advance(.025)
+        self.assertEqual(m.elevation, block.height)
+        walk(Qt.Key_W, 27)
+        for _ in range(18):
+            c.advance(.025)
+        self.assertLess(m.position[1], 4.)
+        self.assertEqual(m.elevation, 0.)
+        QTest.keyClick(c.hint, Qt.Key_4)
+        self.assertIsNotNone(c.pending)
+        for _ in range(140):
+            c.advance(.025)
+            self.assertTrue(m.plan.clear(*m.position))
+            if not c.pending:
+                break
+        self.assertEqual(self.home.mode, "flip")
+        self.assertEqual(c.depth, 0.)
+
+    def test_room_size_and_projection_keep_world_coordinates_and_desktop_preference(self):
+        from deskpet.rooms.interaction import STANDING_HEIGHT
+        home, control = self.home, self.control
+        old_height = home.rig.standing_height
+        furniture = self.enter_furnished_room()
+        self.assertEqual(home.size_percent, 60)
+        self.assertAlmostEqual(home.rig.standing_height, furniture.unit*STANDING_HEIGHT)
+        self.assertEqual(len(control.hint.paired), 5)
+        self.assertEqual(len(control.hint.solo), 5)
+        QTest.keyPress(control.hint, Qt.Key_W)
+        for _ in range(20):
+            control.advance(.04)
+        QTest.keyRelease(control.hint, Qt.Key_W)
+        x, z = furniture.position
+        self.assertAlmostEqual(z, furniture.rows - .8*5.2)
+        for name, far, span in (*scene.VIEWS[1:], scene.VIEWS[0], scene.VIEWS[1]):
+            QTest.keyClick(control.hint, Qt.Key_P)
+            self.assertEqual(control.hint.room_view, name)
+            self.assertEqual(furniture.camera.projection, dict(far_scale=far, span=span))
+            self.assertAlmostEqual(furniture.position[0], x)
+            self.assertAlmostEqual(furniture.position[1], z)
+            self.assertAlmostEqual(home.rig.standing_height*control.scale, furniture.unit*STANDING_HEIGHT)
+        QTest.keyClick(control.hint, Qt.Key_Escape)
+        self.assertAlmostEqual(home.rig.standing_height, old_height)
+        self.assertEqual(home.size_percent, 60)
+        self.assertTrue(control.start())
+        self.assertEqual(control.hint.room_view, scene.VIEWS[1][0])
+        control.stop()
+
+    def test_room_jump_descends_onto_surface_then_steps_off(self):
+        furniture = self.enter_furnished_room()
+        c = self.control
+        QTest.keyPress(c.hint, Qt.Key_W)
+        for _ in range(9):
+            c.advance(.04)
+        QTest.keyClick(c.hint, Qt.Key_Space)
+        for _ in range(9):
+            c.advance(.04)
+        self.assertIsNone(furniture.support)
+        self.assertGreater(c.lift, 2.*furniture.unit)
+        QTest.keyRelease(c.hint, Qt.Key_W)
+        for _ in range(20):
+            c.advance(.04)
+        self.assertIsNone(c.jump)
+        self.assertEqual(furniture.support.kind, "bed")
+        self.assertAlmostEqual(c.platform_height, 1.25*furniture.unit)
+        self.assertAlmostEqual(self.home.root.y()-self.home.ground_offset(), c.floor)
+        QTest.keyPress(c.hint, Qt.Key_S)
+        for _ in range(17):
+            c.advance(.04)
+        QTest.keyRelease(c.hint, Qt.Key_S)
+        self.assertEqual(c.platform_height, 0.)
+        self.assertIsNone(furniture.support)
+
+    def test_room_recline_on_bed_and_sofa_wake_and_exit(self):
+        old_height = self.home.rig.standing_height
+        furniture = self.enter_furnished_room()
+        c = self.control
+        QTest.keyClick(c.hint, Qt.Key_F)
+        self.assertIsNone(furniture.pose)
+        furniture.set_z(6.)
+        c.advance(.04)
+        self.assertEqual(c.hint.furniture_action, "躺上床")
+        QTest.keyClick(c.hint, Qt.Key_F)
+        c.advance(.04)
+        self.assertGreater(furniture.pose.elapsed, 0)
+        self.assertEqual(c.hint.furniture_action, "起身")
+        self.assertLess(furniture.visible_depth, furniture.fraction)
+        QTest.keyClick(c.hint, Qt.Key_F)
+        self.assertIsNone(furniture.pose)
+        QTest.keyPress(c.hint, Qt.Key_D)
+        for _ in range(38):
+            c.advance(.04)
+        QTest.keyRelease(c.hint, Qt.Key_D)
+        self.assertEqual(c.hint.furniture_action, "躺上沙发")
+        QTest.keyClick(c.hint, Qt.Key_F)
+        self.assertEqual(furniture.support.kind, "sofa")
+        self.assertEqual(self.home.facing, -1)
+        QTest.keyClick(c.hint, Qt.Key_P)
+        self.assertIsNotNone(furniture.pose)
+        QTest.keyClick(c.hint, Qt.Key_D)
+        self.assertIsNone(furniture.pose)
+        c.advance(.04)
+        QTest.keyClick(c.hint, Qt.Key_F)
+        QTest.keyClick(c.hint, Qt.Key_Escape)
+        self.assertIsNone(furniture.pose)
+        self.assertIsNone(c.furniture)
+        self.assertAlmostEqual(self.home.rig.standing_height, old_height)
+
+    def test_sofa_sit_and_lie_down_without_creating_a_bench(self):
+        furniture = self.enter_furnished_room()
+        c, pet = self.control, self.home
+        furniture.camera.u = 25/furniture.camera.columns
+        furniture.set_z(8.)
+        c.advance(.04)
+        self.assertEqual((c.hint.seat_action, c.hint.furniture_action), ("坐上沙发", "躺上沙发"))
+        QTest.keyClick(c.hint, Qt.Key_5)
+        for _ in range(10):
+            c.advance(.04)
+        self.assertTrue(pet.rig.sitting)
+        self.assertIsNone(pet.bench)
+        self.assertEqual((c.hint.seat_action, c.hint.furniture_action), ("起身", "躺上沙发"))
+        sofa = furniture.support
+        self.assertEqual(sofa.kind, "sofa")
+        for _ in range(2):
+            QTest.keyClick(c.hint, Qt.Key_P)
+            c.advance(.04)
+            hip = pet.root+pet.basis().map(pet.rig.hip())
+            self.assertAlmostEqual(hip.x(), furniture.camera.actor_x(furniture.fraction))
+            self.assertAlmostEqual(hip.y(), c.floor-6*pet.rig.scale*c.scale)
+        QTest.keyClick(c.hint, Qt.Key_F)
+        self.assertFalse(pet.rig.sitting)
+        self.assertEqual((c.hint.seat_action, c.hint.furniture_action), ("坐上沙发", "起身"))
+        self.assertIs(furniture.support, sofa)
+        QTest.keyClick(c.hint, Qt.Key_5)
+        self.assertTrue(pet.rig.sitting)
+        self.assertIs(furniture.support, sofa)
+        QTest.keyClick(c.hint, Qt.Key_5)
+        self.assertIsNone(furniture.pose)
+        self.assertFalse(pet.rig.sitting)
+        self.assertEqual(furniture.elevation, 0.)
+        self.assertGreater(furniture.position[1], sofa.z1)
+        self.assertIsNone(pet.bench)
+
+    def test_chair_keys_movement_and_desktop_bench_fallback(self):
+        furniture = self.enter_furnished_room()
+        c, pet = self.control, self.home
+        self.assertEqual(c.hint.seat_action, "")
+        QTest.keyClick(c.hint, Qt.Key_5)
+        self.assertIsNotNone(pet.bench)
+        self.frames(12)
+        QTest.keyClick(c.hint, Qt.Key_5)
+        self.frames(14)
+        self.assertIsNone(pet.bench)
+        furniture.camera.u = 10/furniture.camera.columns
+        furniture.set_z(6.5)
+        c.advance(.04)
+        for key, leave in ((Qt.Key_F, Qt.Key_5), (Qt.Key_5, Qt.Key_D), (Qt.Key_5, Qt.Key_F)):
+            self.assertEqual(c.hint.furniture_action, "坐上椅子")
+            QTest.keyClick(c.hint, key)
+            c.advance(.04)
+            self.assertEqual(furniture.support.kind, "chair")
+            self.assertTrue(pet.rig.sitting)
+            self.assertEqual(pet.facing, -1)
+            self.assertEqual(c.hint.furniture_action, "起身")
+            QTest.keyClick(c.hint, leave)
+            c.advance(.04)
+            self.assertIsNone(furniture.pose)
+            self.assertFalse(pet.rig.sitting)
+            self.assertIsNone(pet.bench)
+        QTest.keyClick(c.hint, Qt.Key_5)
+        QTest.keyClick(c.hint, Qt.Key_Escape)
+        self.assertFalse(pet.rig.sitting)
+        self.assertIsNone(c.furniture)
+
+    def test_room_seat_temporarily_hides_a_personal_wheelchair(self):
+        self.home.set_wheelchair(True)
+        furniture = self.enter_furnished_room()
+        c, rig = self.control, self.home.rig
+        furniture.camera.u = 10/furniture.camera.columns
+        furniture.set_z(6.)
+        c.advance(.04)
+        QTest.keyClick(c.hint, Qt.Key_5)
+        c.advance(.04)
+        self.assertTrue(rig.wheelchair)
+        self.assertIsNone(rig.wheelchair_layout)
+        QTest.keyClick(c.hint, Qt.Key_5)
+        self.assertIsNotNone(rig.wheelchair_layout)
+        self.assertTrue(rig.wheelchair)
 
     def test_movement_stops_on_release_and_stays_inside_the_desktop(self):
         self.enter()

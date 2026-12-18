@@ -39,6 +39,10 @@ class Jump:
         t = max(0., min(1., (self.elapsed-_TAKEOFF)/(_LAND-_TAKEOFF)))
         return 4.*t*(1.-t)
 
+    def land(self):
+        """Keep the original landing pose when a raised surface intercepts the arc."""
+        self.elapsed = max(self.elapsed, _LAND)
+
     def lift(self, scale, available):
         room = max(0., available-self.clearance*scale-12.)
         return self.progress*min(self.height*scale, room)

@@ -24,7 +24,7 @@ class WalkingTest(unittest.TestCase):
     def test_planted_soles_match_travel_on_both_sides_of_every_stride(self):
         """检查每轮步态的两侧支撑脚不会滑步或离地，另一只脚能迈起。"""
         roles = ("圣约送葬人", "玛恩纳", "棘刺", "烛煌", "妮芙", "伊芙利特", "荒芜拉普兰德",
-                 "凯尔希", "酒神", "锏", "白金", "望", "可露希尔")
+                 "凯尔希", "酒神", "锏", "白金", "望", "可露希尔", "凛御银灰", "圣聆初雪")
         for role in roles:
             with self.subTest(role=role), closing(Rig(role)) as rig:
                 gait = ROSTER[role].gait

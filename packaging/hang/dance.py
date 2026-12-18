@@ -22,6 +22,7 @@ from bake import (HD_REAR_ATLASES, MODELS, OUTFITS, SCALE, SEATED, library,
 from deskpet.animation.roster import ROSTER
 
 TORSO = {
+    "1046_sbell2": "B_Chest_I",
     "4031_liesel": "B_Body_E", "249_mlyss": "B_Breast", "4247_oxi": "B_Breast",
     "4037_demetr": "B_Chest3", "4133_logos": "B_Chest3", "4179_monstr": "B_Chest5",
     "472_pasngr": "B_Chest_b", "1035_wisdel": "B_Chest_3",
@@ -31,6 +32,7 @@ TORSO = {
     "2027_wang": "B_ChestII", "4228_closur": "B_Chest_I6",
 }
 HEAD = {
+    "1046_sbell2": "B_Head_II",
     "4031_liesel": "B_Head_B", "4037_demetr": "B_Head4", "1028_texas2": "B_Hand",
     "4179_monstr": "B_Head13", "1035_wisdel": "B_Head_3",
     "4121_zuole": "F_Face2", "4195_radian": "B_Head_I2", "1016_agoat2": "B_Face",

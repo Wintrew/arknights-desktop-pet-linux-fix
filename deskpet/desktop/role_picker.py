@@ -16,13 +16,15 @@ from deskpet import SUPPORT_GROUP
 from deskpet.animation.outfits import CATEGORIES, CATEGORY_BY_ROLE, outfit_available, outfit_choices
 from deskpet.animation.portraits import portrait, portrait_preview
 from deskpet.animation.role_assets import (
-    PackError, copied_archive, download_role_pack, install_role_pack, pack_directory, prepare_role, role_available,
+    PackError, copied_archive, download_role_pack, pack_directory, prepare_role, role_available,
 )
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import ROSTER, matches_role
 from deskpet.desktop.role_cards import (
     CARD, DEFAULT_OUTFIT, LOCAL_VISIT_BLOCKED, OUTFIT_ID, PACK_ACTION, PortraitList, icon,
 )
 from deskpet.desktop.role_preview import RolePreview
+from deskpet.desktop.resource_import import imports, summary
+from deskpet.resource_bundles import Archive, BundleResult
 
 
 STYLE = """
@@ -102,9 +104,7 @@ class RolePackTask(QObject):
         self.roles = roles
         self.selected = selected
         self.from_disk = from_disk
-        self.batch_import = from_disk and selected is None
-        self.imported = 0
-        self.failures = []
+        self.source = None
         self.outfit = outfit
         self.studio = studio
         self.cancelled = Event()
@@ -123,14 +123,13 @@ class RolePackTask(QObject):
             self.percent = -1
             self.role_started.emit(number, role)
             try:
-                if self.batch_import:
-                    archive = copied_archive(role)
-                    if archive is None:
-                        raise PackError("未找到已复制的资源包")
-                    if install_role_pack(role, archive, cancelled=self.cancelled.is_set, only_missing=True):
-                        self.imported += 1
-                    continue
                 if self.from_disk:
+                    archive = copied_archive(role)
+                    if archive:
+                        try:
+                            self.source = Archive.capture(archive)
+                        except (OSError, ValueError):
+                            pass  # An unreadable source is never offered for deletion.
                     options = {"outfit": self.outfit} if self.outfit else {}
                     if not prepare_role(role, cancelled=self.cancelled.is_set, **options):
                         raise PackError("未找到已复制的资源包")
@@ -144,9 +143,6 @@ class RolePackTask(QObject):
                 if self.selected is None and not all_outfits_available(role, studio=self.studio):
                     raise PackError("资源包中的服装不完整，请使用新版角色包")
             except (OSError, PackError) as error:
-                if self.batch_import:
-                    self.failures.append((role, str(error)))
-                    continue
                 if not self.cancelled.is_set():
                     self.finished.emit(role, str(error) or "无法安装资源包")
                 return
@@ -334,6 +330,9 @@ class RolePicker(QDialog):
             shortcut.activated.connect(self.apply_selection)
         self.finished.connect(self.stop_task)
         QApplication.instance().aboutToQuit.connect(self.stop_task)
+        self.offline = imports()
+        self.offline.progress.connect(self.show_import)
+        self.offline.finished.connect(self.import_complete)
         self.refresh_packs(initial=True)
         self.roles.setFocus()
         width = min(1260, screen_area.width()-36)
@@ -437,8 +436,7 @@ class RolePicker(QDialog):
             item = self.roles.item(row)
             name = item.text()
             matches = (category == "全部" or CATEGORY_BY_ROLE.get(name, "联动") == category)
-            matches = matches and (text in name.casefold() or
-                                   (name == "尤里卡" and text in "u-official"))
+            matches = matches and matches_role(name, text)
             item.setHidden(not matches)
             if matches:
                 first = first or item
@@ -646,15 +644,36 @@ class RolePicker(QDialog):
         """打开选择器或手动刷新时，离线导入缺少的角色和服装。"""
         if self.task is not None or self.role is not None:
             return
-        pending = self._update_pack_list()
-        if pending:
-            self._run_task(RolePackTask(pending, selected=None, from_disk=True, studio=self.studio))
-        elif not initial and not self.preview_error:
-            self.show_message("资源已刷新，未发现需要导入的角色 ZIP。")
+        self._update_pack_list()
+        if self.offline.busy:
+            self.show_import(0, 0)
+        elif not self.offline.scan() and not initial and not self.preview_error:
+            self.show_message("资源已刷新，未发现需要导入的干员或宿舍资源包。")
+
+    @Slot(int, int)
+    def show_import(self, done, total):
+        if self.task or self.role is not None:
+            return
+        self.set_busy(True)
+        self.progress_bar.setRange(0, total)
+        self.progress_bar.setValue(done)
+        self.progress_bar.show()
+        self.show_message(f"正在安装本地资源  {done}/{total}" if total else "正在检查干员和宿舍资源…")
+
+    @Slot(object)
+    def import_complete(self, result):
+        if self.task or self.role is not None:
+            return
+        self.progress_bar.hide()
+        self.set_busy(False)
+        self._update_pack_list()
+        self.show_message(summary(result))
+        self.retry_role = next((role for role in ROSTER if any(
+            role in error for error in result.failures)), None)
+        self.retry.setVisible(self.retry_role is not None)
 
     def _update_pack_list(self):
         missing = False
-        pending = []
         for row in range(self.roles.count()):
             item = self.roles.item(row)
             role = item.text()
@@ -664,8 +683,6 @@ class RolePicker(QDialog):
             if not installed or not all_outfits_available(role, studio=self.studio):
                 missing = True
                 archive = copied_archive(role)
-                if archive:
-                    pending.append(role)
                 if not installed:
                     action = "导入资源" if archive else "下载资源"
                     status = action
@@ -679,7 +696,6 @@ class RolePicker(QDialog):
         self.download_all.setEnabled(missing and self.task is None)
         self.filter_roles()
         self.select_role()
-        return tuple(pending)
 
     @Slot()
     def open_pack_directory(self):
@@ -706,7 +722,7 @@ class RolePicker(QDialog):
         if not opened:
             self.show_message(f"无法打开资源文件夹。可手动打开：{directory}")
             return
-        message = "将角色 ZIP 原名复制到此文件夹，点击「刷新资源」自动解压，原 ZIP 会保留。"
+        message = "将干员或宿舍 ZIP 原名放在这里即可自动安装，也可点击「刷新资源」。安装完成后可选择删除压缩包。"
         if linux:
             message += f"\n资源文件夹：{directory}"
             # A helper can also exit *after* the user closes the file manager.
@@ -776,18 +792,12 @@ class RolePicker(QDialog):
         self.set_busy(False)
         self._update_pack_list()
         self.roles.setFocus()
-        if task.batch_import:
-            message = f"已导入 {task.imported} 个角色包，原 ZIP 已保留。"
-            if task.failures:
-                self.retry_role, reason = task.failures[0]
-                message += f"{len(task.failures)} 个导入失败：{self.retry_role}（{reason}）。"
-                self.retry.show()
-            self.show_message(message)
-            return
         if not error and task.selected is not None:
             if not self.preview_error:
                 self.role, self.outfit = task.selected, task.outfit
                 self.accept()
+                if task.source:
+                    self.offline.offer_cleanup(BundleResult(operators=1, removable=[task.source]))
             return
         if not error:
             self.show_message("全部干员资源已安装。")
@@ -806,6 +816,10 @@ class RolePicker(QDialog):
 
     @Slot()
     def stop_task(self):
+        if not getattr(self, "_disconnected", False):
+            self.offline.progress.disconnect(self.show_import)
+            self.offline.finished.disconnect(self.import_complete)
+            self._disconnected = True
         self.preview.release()
         if self.task is not None:
             self.task.cancelled.set()

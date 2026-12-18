@@ -26,7 +26,10 @@ class RearDanceTest(unittest.TestCase):
                     frame = view.frame(0., 180)
                     self.assertFalse(frame.isNull())
                     first = bytes(frame.constBits())
-                    second = bytes(view.frame(.26, 180).constBits())
+                    # constBits() borrows the image buffer. Keep the scaled
+                    # QImage alive until Python has copied its pixels.
+                    next_frame = view.frame(.26, 180)
+                    second = bytes(next_frame.constBits())
                     self.assertNotEqual(first, second)
                     self.assertTrue(any(second[3::4]))
                     pictures.append(second)

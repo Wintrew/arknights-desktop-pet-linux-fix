@@ -1,11 +1,12 @@
 """Check the two perspective lines on a simulated secondary desktop."""
 import os
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt
 from PySide6.QtWidgets import QApplication
 
 from deskpet.desktop.depth_guide import DepthGuide
@@ -93,6 +94,20 @@ class DepthGuideTest(unittest.TestCase):
         self.assertEqual(guide.marks, marks)
         guide.set_shadow(None)
         self.assertEqual(guide.grab().toImage(), idle)
+
+    def test_room_uses_its_own_perspective_and_shadow_elevation(self):
+        guide = self.guide
+        guide.room = SimpleNamespace(camera=SimpleNamespace(far_scale=.74),
+                                     rect=QRectF(-1260, 340, 1300, 480),
+                                     position=lambda base: None, paint=lambda painter, pos: None)
+        guide.present(self.area, 593., 793., 693.)
+        left, right = guide.lines
+        self.assertAlmostEqual((right.x1()-left.x1())/(right.x2()-left.x2()), .74)
+        guide.set_shadow(-600., 90., .5, elevation=42.)
+        self.assertAlmostEqual(guide._shadow_rect().center().y()+guide.y(), 651.)
+        self.assertAlmostEqual(guide.marks[0].y()+guide.y(), 693.)
+        guide.set_shadow(-600., 90., .5)
+        self.assertAlmostEqual(guide._shadow_rect().center().y()+guide.y(), 693.)
 
     def test_only_old_and_new_shadow_areas_are_updated_and_hiding_clears_it(self):
         guide = self.guide

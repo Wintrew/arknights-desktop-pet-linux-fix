@@ -57,14 +57,18 @@ class ControlHint(QWidget):
         self.seated = self.target_seated = self.fixed_chair = False
         self.out_of_range = False
         self.status = ""
+        self.room_view = ""
+        self.race = None
+        self.furniture_action = self.seat_action = ""
         self.status_timer = QTimer(self)
         self.status_timer.setSingleShot(True)
         self.status_timer.timeout.connect(lambda: self.set_status(""))
 
     def present(self, area: QRect, solo: tuple[str, ...], paired: tuple[str, ...]):
         """按当前工作区的逻辑坐标靠右居中，给临时反馈预留一行。"""
-        size = _GUIDE.boundedTo(area.size())
-        rect = QRect(area.topLeft(), _GUIDE.scaled(size, Qt.KeepAspectRatio))
+        guide = self.guide_size()
+        size = guide.boundedTo(area.size())
+        rect = QRect(area.topLeft(), guide.scaled(size, Qt.KeepAspectRatio))
         rect.moveRight(area.right() - min(16, area.width()-rect.width()))
         rect.moveTop(area.top() + (area.height()-rect.height())//2)
         if rect != self.geometry():
@@ -80,9 +84,18 @@ class ControlHint(QWidget):
                 from deskpet.desktop.window_edges import ignore_x11_pointer
                 ignore_x11_pointer(int(self.winId()))
 
+    def guide_size(self):
+        extra = (3 if self.room_view else 0) + (1 if self.race is not None else 0) + (1 if self.race else 0)
+        return QSize(_GUIDE.width(), _GUIDE.height()+_ROW*extra)
+
     def set_pressed(self, keys: set[int]):
         if keys != self.pressed:
             self.pressed = set(keys)
+            self.update()
+
+    def set_room(self, view, action, seat=""):
+        if (view, action, seat) != (self.room_view, self.furniture_action, self.seat_action):
+            self.room_view, self.furniture_action, self.seat_action = view, action, seat
             self.update()
 
     def set_target(self, name: str, active_key: int | None = None, *, seated=False, target_seated=False,
@@ -169,7 +182,7 @@ class ControlHint(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setWindow(0, 0, _GUIDE.width(), _GUIDE.height())
+        painter.setWindow(0, 0, _GUIDE.width(), self.guide_size().height())
         right = _GUIDE.width()-4
         y = 4
         pushing = not self.fixed_chair and self.seated != self.target_seated
@@ -191,15 +204,30 @@ class ControlHint(QWidget):
             y += _KEY
             for digit, action in zip(digits, actions):
                 code = ord(digit)
+                if digit == "5" and self.seat_action:
+                    action = self.seat_action
                 if digit == "6" and chair and not self.fixed_chair:
                     action = "请搭档推轮椅" if self.seated else "推轮椅"
-                disabled = ((digit in "45" and self.seated) or (digit in "78" and chair)
+                disabled = ((digit in "45" and self.seated and not (digit == "5" and self.seat_action))
+                            or (digit in "78" and chair)
                             or (digit == "6" and (self.fixed_chair or self.seated and self.target_seated)))
                 show_name = digit in "67890" and self.active_key in (None, code)
                 self._row(painter, y, action, ((code, digit),),
                           target=self.target_name if show_name else "", disabled=disabled)
                 y += _ROW
         y += 10
+        if self.room_view:
+            self._row(painter, y, self.furniture_action or "靠近床、沙发或椅子", ((Qt.Key_F, "F"),),
+                      disabled=not self.furniture_action)
+            self._row(painter, y+_ROW, "布置家具", ((Qt.Key_E, "E"),))
+            self._row(painter, y+2*_ROW, "切换视角 · "+self.room_view, ((Qt.Key_P, "P"),))
+            y += 3*_ROW
+        if self.race is not None:
+            self._row(painter, y, "结束圆凳滑行" if self.race else "全员圆凳滑行", ((Qt.Key_G, "G"),))
+            y += _ROW
+            if self.race:
+                self._row(painter, y, "全员转身", ((Qt.Key_R, "R"),))
+                y += _ROW
         self._row(painter, y, "退出控制", ((Qt.Key_Escape, "Esc"),))
         status = self.status
         if not status and self.active_key == Qt.Key_6 and pushing:

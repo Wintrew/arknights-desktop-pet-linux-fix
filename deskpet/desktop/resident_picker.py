@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 
 from deskpet.animation.portraits import portrait
 from deskpet.animation.role_assets import installed_roles
+from deskpet.animation.roster import matches_role
 from deskpet.desktop.residents import MAX_RESIDENTS
 from deskpet.desktop.role_cards import PortraitList, icon
 from deskpet.network.file_widgets import ACCENT, DIALOG_STYLE, INK, MUTED, draw_avatar, font_px, label
@@ -158,7 +159,7 @@ class ResidentPicker(QDialog):
         count = 0
         with QSignalBlocker(self.roles):
             for name, item in self.items.items():
-                match = query in name.casefold() or (name == "尤里卡" and query in "u-official")
+                match = matches_role(name, query)
                 item.setHidden(not match)
                 count += match
         self.roles.fit_cards(count)

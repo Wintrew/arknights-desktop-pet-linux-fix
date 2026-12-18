@@ -73,6 +73,8 @@ class GestureAction(PolicyAction):
     def _step_base(self, dt):
         """推进站立基准姿态，留待手势叠加后统一绘制。"""
         pet = self.actor
+        if self.rig.stool:
+            self.rig.stool.face_target(pet.facing)
         impact, face = pet.reaction(dt)
         self.rig.step(dt, pet.side, 0., pet.angle*pet.facing, impact=impact, face=face, redraw=False)
         self.align_feet()

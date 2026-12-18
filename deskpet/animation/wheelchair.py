@@ -27,12 +27,12 @@ def has_fixed_seat(rig):
 
 def uses_seat(rig):
     """Seated movement restrictions apply to both chairs and wheelchairs."""
-    return has_fixed_seat(rig) or getattr(rig, "wheelchair", False)
+    return has_fixed_seat(rig) or getattr(rig, "wheelchair", False) or bool(getattr(rig, "stool", None))
 
 
 def uses_wheelchair(rig):
     """Both Lemuen outfits have their own chair. Other riders opt in."""
-    return rig.name == LEMUEN or getattr(rig, "wheelchair", False)
+    return not getattr(rig, "stool", None) and (rig.name == LEMUEN or getattr(rig, "wheelchair", False))
 
 
 def seat_projection(rig):

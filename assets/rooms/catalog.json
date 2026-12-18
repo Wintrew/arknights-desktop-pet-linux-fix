@@ -1,0 +1,1283 @@
+{
+  "version": 1,
+  "themes": [
+    {
+      "id": "furni_set_warehouse",
+      "name": "货运仓库",
+      "width": 34,
+      "depth": 10,
+      "count": 12,
+      "size": 152414,
+      "sha256": "43785078379d77e87b1768be529bba7676b57984d155a26fb835601073a58695"
+    },
+    {
+      "id": "furni_set_s1_01",
+      "name": "边线/纯色简约家居",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 156597,
+      "sha256": "a52162bf769060c2ba18efca6c78ffa4d6ed0ed23842b34f04644a31827091ab"
+    },
+    {
+      "id": "furni_set_s1_02",
+      "name": "边线/橘色简约家居",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 166691,
+      "sha256": "a4f5b50b1e89efd1b707d6f9119517a1b88bd08486d51d5c54c762993c30779e"
+    },
+    {
+      "id": "furni_set_specimen",
+      "name": "幻想生物纪实",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 304537,
+      "sha256": "26ce229feb6f4ad1d1d64861b92553fc01330d97cbe6380400922dd9ea28e411"
+    },
+    {
+      "id": "furni_set_cabin",
+      "name": "12号生命循环舱",
+      "width": 34,
+      "depth": 10,
+      "count": 13,
+      "size": 186280,
+      "sha256": "2bdfdf987cc999184b2c0989839e682635793ba84273e2570ca1c89f8baa135d"
+    },
+    {
+      "id": "furni_set_cafe",
+      "name": "哥伦比亚咖啡馆",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 270912,
+      "sha256": "0b44ce36915c19124fc5a20226bc1a4909cdfe5af9478549d3a0a636f7c130e1"
+    },
+    {
+      "id": "furni_set_s2_01",
+      "name": "近卫局休息室",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 196495,
+      "sha256": "b084f59857bcca0f5fbf2ede6079b392842eb227174775f057015032d0bef278"
+    },
+    {
+      "id": "furni_set_s2_02",
+      "name": "仿龙门式休息室",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 213399,
+      "sha256": "fd16d1e031c264ff0b57d7f82619920a805354fbbeb2f89139654e14dccc55c8"
+    },
+    {
+      "id": "furni_set_pizza",
+      "name": "快捷连锁披萨店",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 243587,
+      "sha256": "24254f0bab422ac01e8d2474b26d80b6ee36010a87f791c70942c56de85a869a"
+    },
+    {
+      "id": "furni_set_wooden",
+      "name": "萨米乡野别墅",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 336765,
+      "sha256": "f18cf877e53fb2061308480b532eec62e16ddaf986873f49500a9dcea892188b"
+    },
+    {
+      "id": "furni_set_artdeco",
+      "name": "哥伦比亚摩登酒店",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 272016,
+      "sha256": "330f66e2d502c2c6d095cfa8fef340195a1ccba3606662efc5f06a814eaad86a"
+    },
+    {
+      "id": "furni_set_chen",
+      "name": "陈的办公室",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 358163,
+      "sha256": "26d35c6cf0a790a4ba3618d7d0d1808311564254691c52943800cacf2a44a938"
+    },
+    {
+      "id": "furni_set_beach",
+      "name": "汐斯塔沙滩小屋",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 433179,
+      "sha256": "edcb3a884b952f162e28564aa697138d4a5a00feac1efc54d7aacc2b1f81e001"
+    },
+    {
+      "id": "furni_set_guitar",
+      "name": "罗德岛现代音乐排练室",
+      "width": 34,
+      "depth": 10,
+      "count": 27,
+      "size": 399118,
+      "sha256": "a61d4f89d5f798339020957663ad672e4801f5841fd14a1379db590b259cce71"
+    },
+    {
+      "id": "furni_set_safetyZone",
+      "name": "气密防化安全舱",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 353595,
+      "sha256": "4482f240855fc357fc5140b6e4890e68733941e32f665b8571939b7d830be92e"
+    },
+    {
+      "id": "furni_set_rococo",
+      "name": "兰赛拉尔宴会厅",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 447411,
+      "sha256": "0e97785efd99c9f2e08f5238daf4ca52967ec8db09ed39deb144bdaf24acdc68"
+    },
+    {
+      "id": "furni_set_spirit",
+      "name": "魂灵秘会",
+      "width": 34,
+      "depth": 10,
+      "count": 13,
+      "size": 456237,
+      "sha256": "5157ca13fb9eebf128a47b9ceb99926b0c2e539ff2659a21e22e3351696c60e8"
+    },
+    {
+      "id": "furni_set_KFC",
+      "name": "人气快餐店肯德基",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 365237,
+      "sha256": "c66d1cab441e719183debedfd9dae28f05afafeb1b4f3bd50ab4ab92c6e3b8ff"
+    },
+    {
+      "id": "furni_set_penguin",
+      "name": "企鹅物流安全屋",
+      "width": 34,
+      "depth": 10,
+      "count": 14,
+      "size": 336344,
+      "sha256": "dee90c55c37875e9e56421981c0c7d3c0e7c3e793720ca5131fb05cc95064adb"
+    },
+    {
+      "id": "furni_set_elite",
+      "name": "罗德岛工作间",
+      "width": 34,
+      "depth": 10,
+      "count": 13,
+      "size": 448345,
+      "sha256": "51ca92871f1f3a19ea73196f2b9c900c8981e45a052b12be856f703137d28806"
+    },
+    {
+      "id": "furni_set_restaurant",
+      "name": "龙门食坊",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 421768,
+      "sha256": "6ef94de859504b6fd633382839eedf697e37968e80911fc36f43665675247a96"
+    },
+    {
+      "id": "furni_set_lightFood",
+      "name": "健康快餐店",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 436124,
+      "sha256": "84111baf7e8470d581908fbb7b8c5abd4ee337119b85be3802a099535b2887ef"
+    },
+    {
+      "id": "furni_set_beerhouse",
+      "name": "七城风情餐厅",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 433464,
+      "sha256": "d3a25870bf36dd6d867ddffd636c28a4d702b7c6f0a56b541bad606bb5e3776b"
+    },
+    {
+      "id": "furni_set_dormW",
+      "name": "萨卡兹佣兵休息室",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 570631,
+      "sha256": "f6a5af2ecb7915f6a43d3a96df12aa59a399e673c5912cc968c8d3621ab22be3"
+    },
+    {
+      "id": "furni_set_community",
+      "name": "乌萨斯学生活动室",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 393012,
+      "sha256": "f911cf13c86065e2c33ce926aefeb6c4ac838e0ae9c88b9fc528623a2245cfc8"
+    },
+    {
+      "id": "furni_set_nightView",
+      "name": "莱塔尼亚之夜",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 424238,
+      "sha256": "dfb25d0dac6240a4106e187c1e63c64eca3a62d1dd18355944631f9b596bd368"
+    },
+    {
+      "id": "furni_set_office",
+      "name": "罗德岛人事办公室",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 464097,
+      "sha256": "6e874df4042771a3c056a26f5eafa55280b88db32c27f0d080c1213b07bdde0c"
+    },
+    {
+      "id": "furni_set_bolivar",
+      "name": "部落风情旅舍",
+      "width": 34,
+      "depth": 10,
+      "count": 14,
+      "size": 678380,
+      "sha256": "f3e04bc1468333aee694d2e6a5da7cfed62607f5ee593f56bf8feca8ed38de20"
+    },
+    {
+      "id": "furni_set_midAutumn",
+      "name": "炎式厅堂",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 342323,
+      "sha256": "5fff70764520d4dec38e51ca6a83cf753d53b21397925d956f97a6f53ea97811"
+    },
+    {
+      "id": "furni_set_fNearl",
+      "name": "仿临光家客厅",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 395459,
+      "sha256": "9aaf96590dba76ed3c191753f026c6df76ca4d7a7b332f3c4ba5b7ea1b56b54e"
+    },
+    {
+      "id": "furni_set_activity",
+      "name": "黄澄澄游戏室",
+      "width": 34,
+      "depth": 10,
+      "count": 21,
+      "size": 451394,
+      "sha256": "6f6b2564cba86fe3dbbfa3c6843980301f15e40c601a70984e0978a04a15f298"
+    },
+    {
+      "id": "furni_set_kitchen",
+      "name": "白色旷野",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 630109,
+      "sha256": "617594da1c2a05951760f09ec9d0f7e1f757fd4fe29f43421cce27d93920da5b"
+    },
+    {
+      "id": "furni_set_prison",
+      "name": "曼斯菲尔德囚室",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 455102,
+      "sha256": "1a79da67c1d76747f417b0191a24102dd7e47c629c7cc76d7d42c7ea8f500c4e"
+    },
+    {
+      "id": "furni_set_village",
+      "name": "凝思庭",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 434737,
+      "sha256": "950f4d56203b2a30303b6b5ef4349401d180d54e727256cabb2b4e6e69986005"
+    },
+    {
+      "id": "furni_set_inkArt",
+      "name": "丹青阁",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 543976,
+      "sha256": "46766cddaa783eb4200cf13659e01d1b794073d2bc49226d9f0cbe9c6b75e095"
+    },
+    {
+      "id": "furni_set_R6",
+      "name": "特种装备展览室",
+      "width": 34,
+      "depth": 10,
+      "count": 24,
+      "size": 490192,
+      "sha256": "f4d113d4feb82f1d4e7373889de7bdcd52eae5601d415e31591b3551a3b39d0a"
+    },
+    {
+      "id": "furni_set_bauhaus",
+      "name": "沃尔特风潮居室",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 326539,
+      "sha256": "e6558b185cd5a1f9471f724f4051a7df2754aee915d6da5be91bb958e2e7dd25"
+    },
+    {
+      "id": "furni_set_icu",
+      "name": "急救专家组办公室",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 305862,
+      "sha256": "2484dfd26f398cdd5a1e1494a8ff7c4408f377421c5a2dd07a491155b03831c1"
+    },
+    {
+      "id": "furni_set_abyssal",
+      "name": "伊比利亚度假村",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 404729,
+      "sha256": "3bd8841b8b571fc40be20d286d56acb7a43bf8d3fce5d44dedfbfa98e08dfaf2"
+    },
+    {
+      "id": "furni_set_perfumer",
+      "name": "莱娜的憩所",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 488495,
+      "sha256": "b84f5ef8791593bf0c3da622ba8efc9ef794f354159d2f36614f821618748380"
+    },
+    {
+      "id": "furni_set_photoStudio",
+      "name": "摄影爱好者影棚",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 529516,
+      "sha256": "a814cc85b616c57bb3f3b7c645753bf085e9b779440a8e1e2f7eb3fae2d88543"
+    },
+    {
+      "id": "furni_set_westCoast",
+      "name": "多索雷斯私人水疗室",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 675138,
+      "sha256": "916c565964ce9cc6a431e3f4b09084e0b01e96581aa4c134f211cdc7c4c2fcbd"
+    },
+    {
+      "id": "furni_set_college",
+      "name": "维多利亚近卫学院宿舍",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 538962,
+      "sha256": "d59b5ee79d9aefadefe50657982875576a6c896b2bd92f915eb6e4f46042595d"
+    },
+    {
+      "id": "furni_set_knights",
+      "name": "红松骑士团休息室",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 632998,
+      "sha256": "2b93887fcaafe72e92844be9cfb363ed186e5bbf06205260f7e092d1aa114c1b"
+    },
+    {
+      "id": "furni_set_kazimierz",
+      "name": "卡西米尔直播间",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 721362,
+      "sha256": "b42cf1721a6465c170ecc93ca5629b769f179e7f459ccb3bfb53c12b54617c24"
+    },
+    {
+      "id": "furni_set_arcadeHall",
+      "name": "前卫街机厅",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 665035,
+      "sha256": "bda90c13a650db3002dac40da96714b5c6774eae6dd9e4d3dd017bb02fd77653"
+    },
+    {
+      "id": "furni_set_stage",
+      "name": "谢拉格风情旅店",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 590717,
+      "sha256": "17a5d3e067d2866e488beb56755e7ef0973753f2a0505d5bab6cfa5f5c7cb7ff"
+    },
+    {
+      "id": "furni_set_teaHouse",
+      "name": "山城茶馆",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 602408,
+      "sha256": "0a6695ce144c09e0ac5c362804466e54a49403b7407d894e450d4ec19ae76d2a"
+    },
+    {
+      "id": "furni_set_lightArt",
+      "name": "卡拉顿花草灯艺屋",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 791740,
+      "sha256": "b94173dbb73c0b1fce4ee465aebb38d8b83d8431046e9621cf5e4123a4a48383"
+    },
+    {
+      "id": "furni_set_castle",
+      "name": "“古堡印象”",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 667214,
+      "sha256": "f4494d5ed06ce3c86fa3066d009c6edd1705491f70824073917c6e6cb61c333b"
+    },
+    {
+      "id": "furni_set_NHL",
+      "name": "拉特兰公证所休息室",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 495115,
+      "sha256": "b6ce9e7307f8d38ae8d82984e7ebe4ddf96af08616e268322bc09a3662d00993"
+    },
+    {
+      "id": "furni_set_mis",
+      "name": "乐器维修工坊",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 413723,
+      "sha256": "f32968fe5606997865b355664202fd9a3c088873180918d07acd627a3bd4c8b0"
+    },
+    {
+      "id": "furni_set_vcWarRoom",
+      "name": "风暴突击队作战室",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 627471,
+      "sha256": "240eb35731c1d5ae6e090c7a34b79caeef59b7d39539a195f9e35a1874d95c4a"
+    },
+    {
+      "id": "furni_set_goldBoat",
+      "name": "愚人号会客室",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 439132,
+      "sha256": "26cf08fb482095b2fcc4474232c9dc85c66c0385916c63067735136a9fe481e6"
+    },
+    {
+      "id": "furni_set_concertHall",
+      "name": "夕照区印象音乐室",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 510839,
+      "sha256": "790f7a93f7087111a1269c09fcb44cabb7c2e0a7e74e95365b641233ebc0a332"
+    },
+    {
+      "id": "furni_set_rhineLab",
+      "name": "莱茵实验培养舱",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 612947,
+      "sha256": "1c0c3f00780e5b6b3ec33f24e5fcc806d0c6a8ff905fa76553d0022c2ab8a72c"
+    },
+    {
+      "id": "furni_set_idealCity",
+      "name": "大水坑快活体验屋",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 635718,
+      "sha256": "eb80ec6371065ab77eacdab5ca42607be7279bac0dcb586fe7b0cad1d57cec02"
+    },
+    {
+      "id": "furni_set_durin",
+      "name": "糖果仙子的宴会厅",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 574837,
+      "sha256": "0f78ccd1ce582fc8debf2167801fc0637186eb72327a10964c3a1d41adea7049"
+    },
+    {
+      "id": "furni_set_camp",
+      "name": "茨沃涅克乡野营地",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 576921,
+      "sha256": "b66b3311effd9a05f6a4505d69ec03c3a521d227183550866588eebc9c96fe73"
+    },
+    {
+      "id": "furni_set_outdoor",
+      "name": "海滨印象",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 665188,
+      "sha256": "fecd7124a75466600c19bcae91076a7c5d4bf55a4cb95cb98721c5badf452dae"
+    },
+    {
+      "id": "furni_set_classroom",
+      "name": "圣马尔索校内教室",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 448235,
+      "sha256": "d7c0a269daf33eb16864940ce4f4e3652ad32e996850a8ddc8e2d392a76450ca"
+    },
+    {
+      "id": "furni_set_gangster",
+      "name": "“叙拉古往事”",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 507527,
+      "sha256": "7be1f802d82cd9113597680994506331bffa137cb2b348fa67f216df5ec5a121"
+    },
+    {
+      "id": "furni_set_court",
+      "name": "叙拉古正义法院",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 349986,
+      "sha256": "1518a65a0861774ded802518acee88276b83c529ada8f88c10ebf93f6d050a75"
+    },
+    {
+      "id": "furni_set_bookshop",
+      "name": "侦探的书房",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 606774,
+      "sha256": "68336d0890681feb99a7a8ab04311f1f24d4b41460246d757fdc848a03086891"
+    },
+    {
+      "id": "furni_set_countryside",
+      "name": "苇草的小屋",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 583496,
+      "sha256": "d50e30a1b9e0d2e0a44fec80542f89fed0f4cc71e2630412b8efacb01c24abe8"
+    },
+    {
+      "id": "furni_set_martialClub",
+      "name": "玉门医馆",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 429238,
+      "sha256": "1c94a49734b6e74f742629ab09f8f6de18f920c047f188cc90501f3fc454c8b3"
+    },
+    {
+      "id": "furni_set_msVillage",
+      "name": "“移山庙”",
+      "width": 34,
+      "depth": 10,
+      "count": 14,
+      "size": 645538,
+      "sha256": "6a7aa93668a9da64a421a1c17dc788479ab309bb81e8ce4d776d6c7e117a488f"
+    },
+    {
+      "id": "furni_set_reception",
+      "name": "龙门风情茶室",
+      "width": 34,
+      "depth": 10,
+      "count": 9,
+      "size": 505795,
+      "sha256": "5297871d6d247f3ab3d1064e2eadec486b44492989c1a15f4d071c66063f98aa"
+    },
+    {
+      "id": "furni_set_eastern",
+      "name": "红叶旅舍",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 438773,
+      "sha256": "ddbc06ce51a7b7c14324b94f36f2625e45300837eb3d04553eccb45bd471c573"
+    },
+    {
+      "id": "furni_set_boxing",
+      "name": "格拉斯哥帮拳馆",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 670536,
+      "sha256": "986c5eaeb63ef94e0b16cb6c314f1971fe003cd3cb24efe4bd2de71d01bdad08"
+    },
+    {
+      "id": "furni_set_observation",
+      "name": "天灾观测研究站",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 774842,
+      "sha256": "7cce3873bd683db47416e5deaefa50d026641fa8e5f0d814e448abc3189af6c5"
+    },
+    {
+      "id": "furni_set_molKitchen",
+      "name": "料理研究中心",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 609072,
+      "sha256": "40375e5c42a44548d0b788bfdbe3b6c604b52fcfa8c69855c21b5761d30ab302"
+    },
+    {
+      "id": "furni_set_cultureroom",
+      "name": "莱茵科技生态园",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 707017,
+      "sha256": "527c01b22ba0fb4786e05fc5e02b2c3cb2f9b45f2857f359306db1cadbdb0365"
+    },
+    {
+      "id": "furni_set_LAbbey",
+      "name": "安布罗修休息室",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 560499,
+      "sha256": "125f6c9d2f3da2d0374af0d210f55ad110d37306da95417a4554d69867b157c2"
+    },
+    {
+      "id": "furni_set_snowVenue",
+      "name": "“冷冽节奏”体验馆",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 582983,
+      "sha256": "797292284d2fb07b2fb6f0d68b4a45ab3422eb20782a60728db4dc02336a8131"
+    },
+    {
+      "id": "furni_set_samiRoom",
+      "name": "萨米印象",
+      "width": 34,
+      "depth": 10,
+      "count": 21,
+      "size": 593588,
+      "sha256": "bee5dfe50aa2be6cad0c7af20847932eb65e943fe6996bd90c9c42350c5726ed"
+    },
+    {
+      "id": "furni_set_volcaRoom",
+      "name": "“求索者之梦”科考小屋",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 557995,
+      "sha256": "c27b13d5facbf76049fd8d457d7af891d5fcbe506cdb5f2435d210d798fbccb8"
+    },
+    {
+      "id": "furni_set_coastCottage",
+      "name": "“纯白火山”之旅",
+      "width": 34,
+      "depth": 10,
+      "count": 21,
+      "size": 698997,
+      "sha256": "61a4b4f1647eeca5c575fb605a28836e997d8e101027720322dd7721c596c4ce"
+    },
+    {
+      "id": "furni_set_BSsafehouse",
+      "name": "黑钢国际安全屋",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 343379,
+      "sha256": "24f71d434ee60c6e41fd509da701c05dfa468fd275d72242bc7f8736ddf04c6e"
+    },
+    {
+      "id": "furni_set_hodrerStudy",
+      "name": "佣兵们的落脚处",
+      "width": 34,
+      "depth": 10,
+      "count": 23,
+      "size": 636337,
+      "sha256": "f29534b11a54cc25c5d8f73238ecd265b867ab200643070741080556192990ba"
+    },
+    {
+      "id": "furni_set_magicAcademy",
+      "name": "路德维格大学讲演厅",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 565016,
+      "sha256": "3e3a7aa7ad6b9e7ccf7b14c6c1eeab0f91155e737441fb3ccf08ae48aa7c10a2"
+    },
+    {
+      "id": "furni_set_musicalStore",
+      "name": "秋日乐器行",
+      "width": 34,
+      "depth": 10,
+      "count": 21,
+      "size": 606478,
+      "sha256": "66eae4679a6655b412e46ebf3f5089c57f2b8422b0e3aa2c1a05d8666b657644"
+    },
+    {
+      "id": "furni_set_postOffice",
+      "name": "雪山小邮局",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 627049,
+      "sha256": "93336648b5a64d5db449424453c5989ec8eee53c6f406959d81d577543170d13"
+    },
+    {
+      "id": "furni_set_laundry",
+      "name": "罗德岛洗衣间",
+      "width": 34,
+      "depth": 10,
+      "count": 15,
+      "size": 516148,
+      "sha256": "a2f17e1260af23cd4e3f615a5658246abc998f123fc236b3098f9ababdd0a92c"
+    },
+    {
+      "id": "furni_set_shuttle",
+      "name": "“驰骋荒野运载车”",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 582836,
+      "sha256": "60417284057e6754265cd32e978937785581b4b655b048da358037a4f58afab2"
+    },
+    {
+      "id": "furni_set_TempleFair",
+      "name": "神农祭庙会",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 796285,
+      "sha256": "b0465bfefd52260a2659c355a54833f3d63242e17cda9b6a64266aa21490a8ee"
+    },
+    {
+      "id": "furni_set_TianshiMansion",
+      "name": "大荒天师苑",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 547627,
+      "sha256": "7589f9eb00ecb7d99e9c4e8dba05af6caf745c00da093e968a79315522696fb1"
+    },
+    {
+      "id": "furni_set_SargonFair",
+      "name": "阿尔萨兰旅行营帐",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 907516,
+      "sha256": "d8eb661c383c5e9adb4cad0368cbf144cc598126e6775b33c1768b4e1c7d83aa"
+    },
+    {
+      "id": "furni_set_artmuseum",
+      "name": "克里斯达尔展厅",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 555369,
+      "sha256": "cdac54b888320b87f2b2336ca44afb120142a28979b07310af14e77f37498583"
+    },
+    {
+      "id": "furni_set_ScarMarket",
+      "name": "“疤痕商场的回忆”",
+      "width": 34,
+      "depth": 10,
+      "count": 22,
+      "size": 630389,
+      "sha256": "852b8bc3ec8b4aeaa97dfefab63ecc06538069e70eda34eb76723b37f50b7322"
+    },
+    {
+      "id": "furni_set_Airship",
+      "name": "飞空艇风格宿舍",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 506611,
+      "sha256": "3645f4f30ad3bc2b6b41c0278fdd3a83bf653de06acf16a0aabbd4e75f656d73"
+    },
+    {
+      "id": "furni_set_RhodesRabbit",
+      "name": "“兔兔大派对”宴会厅",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 803004,
+      "sha256": "750014462e7e44c92b991f7f0ab314db71e5ed425286ac6447b65469f53d6cc9"
+    },
+    {
+      "id": "furni_set_HunterInstitute",
+      "name": "深海猎人实验室",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 559235,
+      "sha256": "99132c9f849ad467645e2e1ab7d666a711905b16ba78e911191a9872b6dc40fa"
+    },
+    {
+      "id": "furni_set_mindsanctum",
+      "name": "心像空间",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 515181,
+      "sha256": "f50c8e2fb68c08aaa70153aa1991aab9b2ec149950812136e357aead7989d123"
+    },
+    {
+      "id": "furni_set_MemoryCloister",
+      "name": "魂灵印象",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 419414,
+      "sha256": "ac7d32a76e64d2f57a369680305392e73d17627451060c451e31ebe263911201"
+    },
+    {
+      "id": "furni_set_pepesroom",
+      "name": "“沙洲下”奢华客房",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 709610,
+      "sha256": "eb10fb7b1f9bf3e17c1e4d31161f6247b991831b3396c0c2c2a195e4f649cace"
+    },
+    {
+      "id": "furni_set_citizengarden",
+      "name": "哈迈米纳特花园",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 961335,
+      "sha256": "5610fd9e2a38f480772f9ba209850e6036dc5f44c7b17cace8e60a6514b22bf9"
+    },
+    {
+      "id": "furni_set_amuselounge",
+      "name": "幽蓝午夜自助式清吧",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 618060,
+      "sha256": "e7d441243a9bcc42ecc0403bf8763fa7ac2d6aec17d3641f86ee1b4f3a39e96a"
+    },
+    {
+      "id": "furni_set_rhodesKitchen",
+      "name": "干员才艺展示餐厅",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 550022,
+      "sha256": "7fb3831e8a41cfe4d22eed78755c4f2cbd06b6c0f50ad1f0ec68d98d3724950c"
+    },
+    {
+      "id": "furni_set_trainStation",
+      "name": "伦蒂尼姆火车站台",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 526414,
+      "sha256": "b1dbf54bbbe1139fb2942dafe07ec067475046fd5775c3c8b7d8431a043339b1"
+    },
+    {
+      "id": "furni_set_tailorShop",
+      "name": "老叙拉古裁缝店",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 617621,
+      "sha256": "3f08a4bd7289b87865005f96c4a6558de89f22e836d66e88c4bdee97c9bf5047"
+    },
+    {
+      "id": "furni_set_carnival",
+      "name": "超级狂欢座驾舱室",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 733557,
+      "sha256": "7f46f882c0d92a071fb3413649d51a7240d7bfc124f0ef4b61a83b89eddb91d5"
+    },
+    {
+      "id": "furni_set_shipRoom",
+      "name": "“宝宝摇篮”号船舱",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 690746,
+      "sha256": "16b20c668c9f87670b0d8bdd71c92e640b86c3c508d3b6370e6f88ceec1f6a6e"
+    },
+    {
+      "id": "furni_set_springfeast",
+      "name": "鼎丰楼茶室",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 592685,
+      "sha256": "9a7febdc23f37d6d0d1f0858ca336aa456680153c765c94cd6185d58623a521c"
+    },
+    {
+      "id": "furni_set_niansroom",
+      "name": "“岁岁平安”活动厅",
+      "width": 34,
+      "depth": 10,
+      "count": 16,
+      "size": 642227,
+      "sha256": "2af354b09b81d8530b7681711b3456daae0a6f4f0ddd4314d6a0a2d2ffed2160"
+    },
+    {
+      "id": "furni_set_villagemanor",
+      "name": "“玫瑰河畔安全屋”",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 840999,
+      "sha256": "bac155886380efdc43000b45ac61280a64736412cd31b645116b6f0371e5f6e4"
+    },
+    {
+      "id": "furni_set_tarahouse",
+      "name": "“纳斯尔纱之夜”",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 734819,
+      "sha256": "df751b9ad9039cbbf3ff966c567c5cfc3a78115bace538e34ebd1a49cb29a05c"
+    },
+    {
+      "id": "furni_set_kaltsroom",
+      "name": "“趁呼吸逗留”",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 466235,
+      "sha256": "b10645129596ee1331e2ccd7e309f24b9bdf96ab07a16ada32e32a1d07a538ef"
+    },
+    {
+      "id": "furni_set_skadisp",
+      "name": "“大海的后嗣们”",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 770223,
+      "sha256": "e9901e2b9286110dfaa6ccb4f93119fc4b26e4407d828a1641153dd630739f6f"
+    },
+    {
+      "id": "furni_set_gunworkshop",
+      "name": "潘格尼尼的铳械工坊",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 728931,
+      "sha256": "524de220f94357cf9b98d6064f4286c1d654f6f434047f7ab4fd8b10ff46a439"
+    },
+    {
+      "id": "furni_set_videoStudio",
+      "name": "蓝卡坞摄影棚",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 551947,
+      "sha256": "954fb8ac81ceee6bf2edf4e3c795caf86bfc10c2b407e54752daf1211496a581"
+    },
+    {
+      "id": "furni_set_yanPrivateSchool",
+      "name": "黛青山房",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 486418,
+      "sha256": "2cbd7e0846ee07bfef663a8a2416cbb4b8a8a941b0a5aabdfe4ae6c8aee64e23"
+    },
+    {
+      "id": "furni_set_gardenFantasy",
+      "name": "界园印象",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 604612,
+      "sha256": "c60b725dfea262f6dd7d18dfd4903307829ba3dfcd7bdb75445357f0cb6c04b0"
+    },
+    {
+      "id": "furni_set_higashiYard",
+      "name": "东国夏日宅邸",
+      "width": 34,
+      "depth": 10,
+      "count": 21,
+      "size": 611999,
+      "sha256": "a341bee444ca7abbd2b094e97a8cdc11d07822fc53fe55c6abc03a0388f37b23"
+    },
+    {
+      "id": "furni_set_odenShop",
+      "name": "食事处·御影",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 679583,
+      "sha256": "103bd57c187da1ca4aef2cbd067b5e60314d592771ec0b973cc93887018911f5"
+    },
+    {
+      "id": "furni_set_teaCanteen",
+      "name": "祥苑冰室",
+      "width": 34,
+      "depth": 10,
+      "count": 22,
+      "size": 757580,
+      "sha256": "9c7cb9a81f59d8571fccd64344395c337e860af1398ae4d267c494dd35feac3b"
+    },
+    {
+      "id": "furni_set_dreamCastle",
+      "name": "异变梦城堡大厅",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 680262,
+      "sha256": "24ec564a3bc948c726f4422e52741f8e0f515bef185c17b5790613c9c6ab2234"
+    },
+    {
+      "id": "furni_set_eliteLounge",
+      "name": "精英干员休息室",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 526411,
+      "sha256": "6f0bbdfb506a4f4f69d94cef6721d5d95332a748d5b7a9199757f037e3d5b881"
+    },
+    {
+      "id": "furni_set_tradeLounge",
+      "name": "喀兰贸易接待室",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 611674,
+      "sha256": "58bb2a294a5134f25405ed483b3243d3afd7bf98b9d5bb1e94507e220e0f38b5"
+    },
+    {
+      "id": "furni_set_winterHouse",
+      "name": "谢拉格游客体验中心",
+      "width": 34,
+      "depth": 10,
+      "count": 21,
+      "size": 663424,
+      "sha256": "ef9227c861be63207dab457ae92e22203c1fd1b4075a80e4bd693d27b5f1d947"
+    },
+    {
+      "id": "furni_set_cloudRestaurant",
+      "name": "天空生活体验舱",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 729109,
+      "sha256": "c7056c5b28ddacd3940cfcd77fc4e4f393f21ae9bab9ff9e537ba8463c666104"
+    },
+    {
+      "id": "furni_set_minosMed",
+      "name": "雅赛努斯的新生诗篇",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 941011,
+      "sha256": "45ffb52a37dd4f1feafea9c863dbb655f96253ad42bed0d5770773572c56dd25"
+    },
+    {
+      "id": "furni_set_receptionRoom",
+      "name": "天镜阁会客堂",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 573639,
+      "sha256": "304fe5a857b812096cfcd2979bec59b58683c840f1550850c73bee07b216226e"
+    },
+    {
+      "id": "furni_set_YuKitchen",
+      "name": "余味居后厨",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 701747,
+      "sha256": "219027095c7170222d1ac349976ae6df717c27ff583d2fcfb53f7af7fd327035"
+    },
+    {
+      "id": "furni_set_pizzeria",
+      "name": "威尔德披萨餐厅",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 665324,
+      "sha256": "49be619f0e6a7cc1c589b2df37a3326ad84c32545e07a17f05d5330b3c25b8dd"
+    },
+    {
+      "id": "furni_set_ursusRoom",
+      "name": "乌萨斯学生自治团活动处",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 758514,
+      "sha256": "cb08bca655014f92517c827ff38e4ce9f01c455a670b320db25991ede4bf082c"
+    },
+    {
+      "id": "furni_set_closureRoom",
+      "name": "可露希尔的万能空间",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 714328,
+      "sha256": "ba1f3e91c298baf9cffa8ee576d42a40150f86ccfe051239f54adb242220d00e"
+    },
+    {
+      "id": "furni_set_rabbitCinema",
+      "name": "“兔兔欢声”影音室",
+      "width": 34,
+      "depth": 10,
+      "count": 19,
+      "size": 710052,
+      "sha256": "20e6ceceb479b3d83de9b78b8d4953c955fb8cd5ee62e08df7e89556337af438"
+    },
+    {
+      "id": "furni_set_Azuredream",
+      "name": "泡影国起居室",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 830538,
+      "sha256": "562deb1623c190eab195f3f6a431a3f334356eeba4a0ea3a43b2c7597cb5c54b"
+    },
+    {
+      "id": "furni_set_aphrissaRoom",
+      "name": "源石应用实验室",
+      "width": 34,
+      "depth": 10,
+      "count": 21,
+      "size": 547098,
+      "sha256": "ae367a5d18ad1151c8f7aef9d40ab8ed21f3045c4d26db51ac0ff118e30914b5"
+    },
+    {
+      "id": "furni_set_darkForest",
+      "name": "黑流印象",
+      "width": 34,
+      "depth": 10,
+      "count": 17,
+      "size": 1078473,
+      "sha256": "8dbc82f034761ae5cb52230c127acdc52175a2db83c1e406164659120023272c"
+    },
+    {
+      "id": "furni_set_messengerCottage",
+      "name": "安洁莉娜的信笺小屋",
+      "width": 34,
+      "depth": 10,
+      "count": 21,
+      "size": 681210,
+      "sha256": "8563ba34b1369adb8f759bce3a710647d51a03555a0e56bd28ac1c33b9068e22"
+    },
+    {
+      "id": "furni_set_rabbitTown",
+      "name": "大涌泉镇欢迎你！",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 903401,
+      "sha256": "89e604a29180ff630dd625653bca95ed929d2688970bbc7826ce0dcdd99fb6f9"
+    },
+    {
+      "id": "furni_set_dessertShop",
+      "name": "圣芭菲甜点店",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 861666,
+      "sha256": "3849d8ff4883506e5c9c5a8f180b110b41c7b20495c15e2ea8485994c35caec1"
+    },
+    {
+      "id": "furni_set_clmsRoom",
+      "name": "港都会客室",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 615302,
+      "sha256": "fc6b83fe6b4d8f429c6132aa475dd5445643c05755de258f756bce0ebddee124"
+    },
+    {
+      "id": "furni_set_tsarPalace",
+      "name": "行宫一隅",
+      "width": 34,
+      "depth": 10,
+      "count": 20,
+      "size": 766846,
+      "sha256": "5fe426d48f922f3ed70fea72fedd4fe4e249b8d7b947a85e13cdaf2825631a29"
+    },
+    {
+      "id": "furni_set_talulahCabin",
+      "name": "“并肩之人”",
+      "width": 34,
+      "depth": 10,
+      "count": 21,
+      "size": 860509,
+      "sha256": "7819d3ed507447d3b359d50315366cd2247360bceaef75b6d413a71492ceb876"
+    },
+    {
+      "id": "furni_set_mfsRoom",
+      "name": "梦途休憩小屋",
+      "width": 34,
+      "depth": 10,
+      "count": 18,
+      "size": 897557,
+      "sha256": "2a6f3b31aa25203ddbcf254bb25073f8e695234eb5d22cc8a5e7909fc986b53d"
+    },
+    {
+      "id": "furniM_set_basicRoom",
+      "name": "会客室",
+      "width": 46,
+      "depth": 16,
+      "count": 15,
+      "size": 451488,
+      "sha256": "268fb81121f4effe0cd9e5992a3c395d52a88a59d41ac998356f8076760f45c3"
+    },
+    {
+      "id": "furniM_set_taiko",
+      "name": "“祭典的四拍子太鼓”",
+      "width": 46,
+      "depth": 16,
+      "count": 18,
+      "size": 673241,
+      "sha256": "ba13712c605ec4a029f7c0d9350f35efbc67ef3ba486ae2c45be3d07fffbfbb7"
+    },
+    {
+      "id": "furniM_set_amiya",
+      "name": "阿米娅的寰宇记忆",
+      "width": 46,
+      "depth": 16,
+      "count": 19,
+      "size": 1275135,
+      "sha256": "36143f4c3e36c047a8d951bd6565d581c54ee76c40cd12d669dffaba91c0d2ce"
+    },
+    {
+      "id": "furniM_set_velvet",
+      "name": "蓝丝绒房间",
+      "width": 46,
+      "depth": 16,
+      "count": 19,
+      "size": 894174,
+      "sha256": "ef79e716fe681620d932d7167fb2c77f042502123c4ef00f2c6bc5d235f317b2"
+    }
+  ]
+}

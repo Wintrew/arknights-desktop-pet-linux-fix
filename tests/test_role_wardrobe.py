@@ -57,6 +57,16 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(picker.name_label.text(), "阿米娅")
         self.assertTrue(picker.apply_button.isEnabled())
 
+    def test_kjerag_alters_use_their_canonical_names_and_classes(self):
+        picker = self.picker()
+        for query, name, category in (("领域银灰", "凛御银灰", "先锋"), ("初雪", "圣聆初雪", "术师")):
+            with self.subTest(query=query):
+                picker.search.setText(query)
+                self.app.processEvents()
+                self.assertEqual(picker.name_label.text(), name)
+                self.assertEqual(picker.preview.rig.name, name)
+                self.assertEqual(CATEGORY_BY_ROLE[name], category)
+
     def test_outfit_is_preselected_and_switch_releases_the_previous_preview(self):
         first, alternate = outfit_choices("阿米娅")[:2]
         picker = self.picker(outfit=alternate[0])

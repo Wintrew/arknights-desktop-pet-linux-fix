@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from deskpet.network.roaming_ui import RoamingDesktop
+from deskpet.rooms import store
 from pet import Amiya
 
 
@@ -23,6 +24,7 @@ class ResidentControlTest(unittest.TestCase):
 
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store, "data_directory", return_value=self.folder / "rooms"))
         self.settings = QSettings(str(self.folder / "prefs.ini"), QSettings.IniFormat)
         self.settings.setValue("windowSeatingEnabled", False)
         self.enterContext(patch("pet.QSettings", return_value=self.settings))

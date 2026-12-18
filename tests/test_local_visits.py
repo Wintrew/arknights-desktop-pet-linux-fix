@@ -184,6 +184,81 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertIs(other.rig, other_rig)
         self.assertTrue(other.isVisible())
 
+    def test_departing_local_can_be_kept_even_halfway_out_and_stays(self):
+        guest = self.pair_on_desktop("万顷")
+        rig = guest.rig
+        self.desk.end_local_visit(guest)
+        guest.timer.stop()
+        area = guest.display.availableGeometry()
+        guest.root.setX(area.right()+10.)
+        guest.redraw()
+        self.assertTrue(guest.visible_departure())
+        self.assertFalse(guest.acceptDrops())
+        self.join_residents(guest)
+        self.assertIn(guest, self.desk.residents)
+        self.assertIs(guest.rig, rig)
+        self.assertIsNone(guest.exit_direction)
+        self.assertTrue(guest.acceptDrops())
+        self.assertIn("万顷", self.settings.value("residentRoles"))
+        self.assertTrue(area.contains(guest.root.toPoint()))
+        self.assertEqual(guest.travel_direction, LEFT)
+        guest.walkedOut.emit()
+        self.desk.set_local_visits(False)
+        with patch("pet.QCursor.pos", return_value=QPoint(-10000, -10000)):
+            for _ in range(15):
+                guest.last_time -= .04
+                guest.tick()
+        self.assertEqual(guest.mode, "walk")
+        self.assertTrue(guest.isVisible())
+        self.assertNotIn(guest, self.desk.local_guests)
+
+    def test_departure_started_inside_replacement_menu_can_be_cancelled(self):
+        self.desk.set_resident_roles(("阿米娅", "万顷", "塞雷娅"))
+        guest = self.pair_on_desktop("伊芙利特")
+        self.join_residents(guest, replace=self.home, during_menu=lambda: self.desk.end_local_visit(guest))
+        self.assertIs(self.desk.home, guest)
+        self.assertEqual(self.desk.resident_roles, ("伊芙利特", "万顷", "塞雷娅"))
+        self.assertIsNone(guest.exit_direction)
+        self.assertEqual(guest.mode, "walk")
+        self.assertTrue(guest.acceptDrops())
+
+    def test_departed_visitor_cannot_replace_a_resident_from_a_stale_menu(self):
+        roles = ("阿米娅", "万顷", "塞雷娅")
+        self.desk.set_resident_roles(roles)
+        guest = self.pair_on_desktop("伊芙利特")
+        self.desk.end_local_visit(guest)
+        guest.timer.stop()
+        self.join_residents(guest, replace=self.desk.residents[0], during_menu=guest.walkedOut.emit)
+        self.assertEqual(self.desk.resident_roles, roles)
+        self.assertNotIn(guest, self.desk.visitor_pets)
+        self.assertTrue(guest.isHidden())
+
+    def test_resident_settings_reuse_the_visible_departing_visitor(self):
+        guest = self.pair_on_desktop("万顷")
+        self.desk.end_local_visit(guest)
+        guest.timer.stop()
+        self.desk.set_resident_roles(("阿米娅", "万顷"))
+        self.assertEqual(self.desk.residents, [guest])
+        self.assertIsNone(guest.exit_direction)
+        self.assertEqual(guest.mode, "walk")
+        self.assertTrue(guest.acceptDrops())
+
+    def test_departing_remote_guest_is_copied_without_interrupting_the_return(self):
+        remote = Amiya("塞雷娅", owner="好友", size=60)
+        remote.desktop = self.desk
+        remote.show()
+        self.desk.leaving.add(remote)
+        remote.start_exit(RIGHT)
+        remote.timer.stop()
+        self.join_residents(remote)
+        resident, = self.desk.residents
+        self.assertIsNot(resident, remote)
+        self.assertTrue(resident.local_guest)
+        self.assertEqual(resident.rig.name, remote.rig.name)
+        self.assertIsNone(resident.exit_direction)
+        self.assertIn(remote, self.desk.leaving)
+        self.assertEqual(remote.exit_direction, RIGHT)
+
     def test_guest_menu_preserves_both_seats_on_a_shared_bench(self):
         guest = self.pair_on_desktop("伊芙利特")
         area = self.home.rest_area()
@@ -967,7 +1042,8 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertTrue(layout[group-1][2])
         self.assertLess(texts.index("单手招呼"), group)
         self.assertGreater(texts.index("一起坐安洁莉娜的魔法扫帚"), group)
-        first_setting = texts.index("设置")
+        first_setting = texts.index("基建宿舍…")
+        self.assertEqual(texts[first_setting+1], "设置")
         if sys.platform == "win32":
             first_setting -= 1
             self.assertEqual(texts[first_setting], "动捕直播间…")

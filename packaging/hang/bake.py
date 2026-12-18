@@ -30,6 +30,12 @@ ARMS = sides("B_{s}_Arm B_{s}_Forearm B_{s}_Hand")
 LEGS = sides("B_{s}_Leg B_{s}_Calf B_{s}_Foot")
 SUFFIX_LEGS = sides("B_Leg_{s} B_Calf_{s} B_Shoes_{s}")
 MODELS = {
+    "1045_svash2": ([("B_L_Arm", "B_L_Forearm", "B_L_Hand_2"), ("B_R_Arm", "B_R_Forearm", "B_R_Palm_2")],
+                    [("B_L_Leg_A", "B_L_Calf_A", "B_L_Foot2"), ("B_R_Leg_A", "F_R_Calf2", "F_R_Foot_2")],
+                    ("C_Weapon", "C_BirdPerch"), 1),
+    "1046_sbell2": ([("B_L_Arm_I", "B_L_Forearm_I", "B_L_Hand_I"),
+                     ("B_R_Arm_I", "B_R_Forearm_I", "F_L_Hand_I4")],
+                    sides("B_{s}_Leg_I B_{s}_Calf_I B_{s}_Foot_I"), (), -1),
     "002_amiya": (ARMS, LEGS, (), -1),
     "202_demkni": (sides("B_{s}_Arm B_{s}_Shoulder B_{s}_Hand"), LEGS,
                    ("B_Shield", "B_Weapon", "B_Pinhead"), -1),
@@ -163,7 +169,8 @@ HD_REAR_ATLASES = {"1041_angel2", "4247_oxi", "1028_texas2"}
 GRASP_ROOTS = {"4133_logos": ("B_L_Hand", "B_R_Hand"),
                "4182_oblvns": ("B_L_Hand", "B_R_Hand")}
 # Bring each whole sleeve forward where the hair or coat would cut it at the elbow.
-for _key in ("1032_excu2", "4064_mlynar", "1040_blaze2", "003_kalts", "1042_phatm2", "4228_closur"):
+for _key in ("1032_excu2", "4064_mlynar", "1040_blaze2", "003_kalts", "1042_phatm2", "4228_closur",
+             "1045_svash2", "1046_sbell2"):
     GRASP_ROOTS[_key] = tuple(arm for arm, _, _ in MODELS[_key][0])
 
 ELBOW_HINGES = {"4064_mlynar": ("B_L_Forearm_C", "B_L_Forearm_A")}
@@ -184,7 +191,8 @@ DRAPES = {
     }),
 }
 # Spread the grip to keep it visible beside wide hair and overlapping shoulders.
-GRASP_SPREAD = {"188_helage": .82, "2012_typhon": .78, "213_mostma": .78, "274_astesi": .78,
+GRASP_SPREAD = {"1045_svash2": .82, "1046_sbell2": .77,
+                "188_helage": .82, "2012_typhon": .78, "213_mostma": .78, "274_astesi": .78,
                 "1032_excu2": .78, "4146_nymph": .8, "1038_whitw2": .81, "1042_phatm2": .8,
                 "204_platnm": .88, "4228_closur": .78, "4116_blkkgt": .86, "4193_lemuen": .79,
                 "1040_blaze2": .79, "4064_mlynar": .77, "134_ifrit": .79, "2027_wang": .84}

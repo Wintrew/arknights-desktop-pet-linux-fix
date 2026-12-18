@@ -157,6 +157,62 @@ class HeadBadgeTest(unittest.TestCase):
                 display.badge_item.submit.assert_called_once()
                 display.badge_item.setPosition.assert_called_with(current.topLeft())
 
+    def test_silverash_wings_do_not_move_the_walking_badge(self):
+        for owner, size, facing in (("", 100, 1), ("好友", 80, -1), ("凛御银灰", 60, 1)):
+            with self.subTest(owner=owner, size=size):
+                pet = Amiya(role="凛御银灰", owner=owner, size=size)
+                self.addCleanup(self.desk.dispose_pet, pet)
+                pet.timer.stop()
+                pet.facing = facing
+                area = pet.display.availableGeometry()
+                pet.root.setX(area.center().x())
+                pet.align_to_surface(area, pet.ground_offset())
+                tips, tops = [], []
+                for phase in (0., .08, .125, .25, .333, .5, .75, .915):
+                    pet.rig.set_walk_phase(phase)
+                    pet.rig.step(0., 0, 0., 0.)
+                    pet.redraw()
+                    tips.append(pet.body_region.boundingRect().top())
+                    tops.append(pet.badge_rect.top())
+                    self.assertLess(pet.badge_rect.bottom(), tips[-1])
+                    self.assertEqual(pet.name_rect.isEmpty(), not owner)
+                self.assertGreater(max(tips)-min(tips), 10)
+                self.assertEqual(len(set(tops)), 1)
+
+    def test_silverash_mesh_refresh_keeps_the_same_badge_anchor(self):
+        pet = self.gpu_walker()
+        pet.switch_role("凛御银灰")
+        pet.redraw()
+        old = pet.gpu_display.present.call_args.kwargs["badge"]
+        pet.rig.set_walk_phase(.08)
+        pet.rig.step(0., 0, 0., 0., redraw=False)
+        pet.rig.draw_mesh()
+        pet.redraw(reuse_input=True)
+        self.assertTrue(pet.rig.mesh_only)
+        self.assertEqual(pet.gpu_display.present.call_args.kwargs["badge"].top(), old.top())
+        pet.redraw()
+        self.assertEqual(pet.gpu_display.present.call_args.kwargs["badge"].top(), old.top())
+
+    def test_silverash_edge_crossing_keeps_the_walking_anchor_on_floor_and_ceiling(self):
+        pet = self.friend
+        pet.switch_role("凛御银灰")
+        area = pet.display.availableGeometry()
+        for surface in (pet.surface, UP):
+            pet.surface = surface
+            pet.root.setX(area.center().x())
+            pet.align_to_surface(area, pet.ground_offset())
+            pet.mode = "walk"
+            pet.redraw()
+            y = pet.badge_rect.top() + pet.y()
+            for mode in ("enter", "cross", "exit"):
+                with self.subTest(surface=surface, mode=mode):
+                    pet.mode = mode
+                    for phase in (0., .08, .25):
+                        pet.rig.set_walk_phase(phase)
+                        pet.rig.step(0., 0, 0., 0.)
+                        pet.redraw()
+                        self.assertEqual(pet.badge_rect.top() + pet.y(), y)
+
     def gpu_walker(self):
         pet = self.home
         # The default offscreen desktop can be narrower than one pet at high DPI.

@@ -23,7 +23,7 @@ from deskpet.desktop.depth_order import raise_on_fullscreen
 from deskpet.desktop.displays import display_distance, display_neighbor
 from deskpet.desktop.fullscreen import fullscreen_screens
 from deskpet.desktop.residents import MAX_RESIDENTS, RESIDENTS_KEY, place_resident, saved_companions, validate_roster
-from deskpet.desktop.screen_edges import DOWN, WALK_DIRECTION, edge_distance
+from deskpet.desktop.screen_edges import DOWN, WALK_DIRECTION, along, edge_distance
 from deskpet.desktop.social import SocialDirector
 from deskpet.desktop.updates import ReleaseChecker
 from deskpet.desktop.visit_blocks import LocalVisitBlocks
@@ -60,6 +60,7 @@ class RoamingDesktop(QObject):
         """
         super().__init__()
         self.home = home
+        self.stool_race = False
         self.settings = home.settings
         self.show_in_fullscreen = self.settings.value("showInFullscreen", True, type=bool)
         self.fullscreen_displays = ()
@@ -300,6 +301,9 @@ class RoamingDesktop(QObject):
     def _change_primary(self, pet):
         old = self.home
         old.control.stop()
+        if self.stool_race:
+            from deskpet.desktop.stool_race import stop
+            stop(self)
         old.interactionStarted.emit()
         pet.interactionStarted.emit()
         old.owner, old.local_guest = old.rig.name, True
@@ -327,7 +331,8 @@ class RoamingDesktop(QObject):
         roles = tuple(roles)
         validate_roster(roles, self.home.rig.name)
         existing = {pet.rig.name: pet for pet in self.residents}
-        visiting = {pet.rig.name: pet for pet in self.local_guests if pet.exit_direction is None}
+        visiting = {pet.rig.name: pet for pet in self.local_guests
+                    if pet.exit_direction is None or pet.visible_departure()}
         selected, created = [], []
         try:
             for name in roles[1:]:
@@ -352,6 +357,25 @@ class RoamingDesktop(QObject):
         removed = [pet for pet in previous if pet not in members]
         for pet in members:
             if self.local_guests.pop(pet, None) is not None:
+                if pet.exit_direction is not None:
+                    # Removing the visit first also disarms its walkedOut callback.
+                    direction = pet.exit_direction
+                    pet.exit_direction = None
+                    pet.wall_attempt = 0
+                    pet.setAcceptDrops(not pet.mouse_passthrough)
+                    if pet.mode in ("exit", "walk", "hover"):
+                        if pet.mode == "exit":
+                            pet.mode = "walk"
+                        # A nearly departed visitor can still be clicked by the
+                        # trailing edge of its sprite. Bring it back into view.
+                        area = pet.display.availableGeometry()
+                        length = area.width() if abs(direction) == 1 else area.height()
+                        margin = min(pet.edge_span(), length * .45)
+                        gap = edge_distance(area, pet.root, direction)
+                        if gap < margin:
+                            pet.root += along(-direction, margin-gap)
+                        pet.face_exit(-direction)
+                        pet.redraw(refresh_hover_area=True)
                 self.remember_outfit(pet)
             if pet not in previous:
                 self.end_local_visits_for_role(pet.rig.name, immediate=True)
@@ -383,8 +407,13 @@ class RoamingDesktop(QObject):
     def add_visitor_to_residents(self, guest, replace=None):
         """菜单展开期间名单可能变化，替换前重新核对访客和被选中的名额。"""
         members = [self.home, *self.residents]
-        if (guest not in self.local_guests and guest not in self.guests.values()
-                or guest.exit_direction is not None or guest.rig.name in self.resident_roles):
+        if guest not in self.local_guests and guest not in self.guests.values() and guest not in self.leaving:
+            return False
+        # A disconnected visitor may still be walking out. Only copy its
+        # outfit to a new local pet; never take ownership of a network window.
+        if guest in self.leaving and not guest.visible_departure():
+            return False
+        if guest.rig.name in self.resident_roles:
             return False
         if replace is None:
             if len(members) >= MAX_RESIDENTS:

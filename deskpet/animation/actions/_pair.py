@@ -23,6 +23,8 @@ def step_grounded(pet, x, dt, moving, floor, *, redraw=True, walk_broom=False, s
     if jump:
         moving = False
     pet.root.setX(x)
+    if pet.rig.stool:
+        pet.rig.stool.face_target(pet.facing)
     pet.rig.walk(moving)
     pet.rig.step(travel/max(1., pet.rig.walk_speed*scale) if moving else dt, 0, 0., 0.,
                  face=pet.face_override or 0, redraw=redraw, walk_broom=walk_broom,
@@ -84,6 +86,9 @@ class PairAction(PolicyAction):
             guest = self.passenger
             elevated = guest.control.depth > 0. or self.manual.lift > 0.
             guest.control.depth = 0.
+            if self.manual.room_pair:
+                self.manual.room_pair = guest.control.room_pair = False
+                guest.control.room = None
             if elevated and guest is not interruptor and guest.mode == "pair":
                 guest.leave_window()
         for pet in self.pets:

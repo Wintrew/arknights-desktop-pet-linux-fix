@@ -48,6 +48,8 @@ from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_po
 from deskpet.animation.role_assets import BUILTIN_ROLES, installed_roles, role_asset_root, role_available
 from deskpet.animation.roster import ROSTER
 from deskpet.animation.wheelchair import RUNNING_PUSHERS, UOFFICIAL, has_fixed_seat, pair_allowed, uses_seat, wheelchair_layers
+from deskpet.desktop.sprint import Sprint
+from deskpet.desktop import stool_race
 from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
 from deskpet.desktop.window_edges import HostLayer, raise_overlay, reveal_windows_overlay, visible_windows, window_exists
 from deskpet.desktop.window_hang import WindowHang
@@ -335,6 +337,7 @@ class Amiya(QWidget):
         self.control_target = False
         self.control = ManualControl(self)
         self.effects = OperatorEffects(role)
+        self.sprint = Sprint() if role == "水灯心" else None
         self.desktop = None
         self.fullscreen_hidden = False
         self.file_press = None
@@ -626,7 +629,7 @@ class Amiya(QWidget):
     def basis(self):
         """返回当前姿态的镜像及旋转变换，用于绘制和命中坐标转换。"""
         transform = self.surface_basis()
-        if self.control.depth:
+        if self.control.depth or self.control.room:
             scale = self.control.scale
             transform.scale(scale, scale)
         if self.mode == "flip":
@@ -636,6 +639,9 @@ class Amiya(QWidget):
             transform.translate(-self.flip_pivot.x(), -self.flip_pivot.y())
             return transform
         transform.rotate(math.degrees(self.angle))
+        if self.rig.stool and self.rig.stool.layout is not None:
+            self.rig.stool.project(transform)
+            return transform
         transform.scale(self.facing if self.broom_mirror is None else self.broom_mirror, 1)
         return transform
 
@@ -733,7 +739,7 @@ class Amiya(QWidget):
     def ground_offset(self):
         """按当前脚底或倾倒后的轮廓计算贴地所需的根节点偏移。"""
         sole = self.rig.support(self.angle*self.facing)[2]
-        if self.control.depth:
+        if self.control.depth or self.control.room:
             return sole*self.control.scale
         if self.grip != LEG or abs(self.angle) < .12:
             return sole
@@ -947,6 +953,8 @@ class Amiya(QWidget):
                 replacement.walk(False)
             else:
                 replacement.set_walk_phase(previous.walk_phase())
+            if previous.stool:
+                replacement.set_stool(stool_race.Ride(self.facing))
             replacement.step(.3 if self.mode == "rest" else 0., self.side, 0., 0., face=self.face_override or 0)
             if replacement.frame.isNull() or replacement.paint_region.isEmpty():
                 raise RuntimeError("重建后角色画面为空")
@@ -961,7 +969,7 @@ class Amiya(QWidget):
 
     def render_motion(self):
         if self.last_time < self._basic_until and self.mode in ("walk", "hover"):
-            draw = self.rig.draw if self.rig.wheelchair else self.rig.draw_front
+            draw = self.rig.draw if self.rig.wheelchair or self.rig.stool else self.rig.draw_front
             self.timer.render(draw, self.present_basic_frame, immediate=True)
             return
         if (self.mode == "walk" and self.gpu_display and self.rig.paints_mesh()
@@ -1045,6 +1053,7 @@ class Amiya(QWidget):
         ratio = self.devicePixelRatioF()
         # The shared seat uses each sitter's full-density frame, including labels.
         mesh_enabled = bool(self.gpu_display and self.gpu_display.supports_mesh
+                            and self.control.room is None
                             and not self.bench and not self.portal and self.descent is None
                             and self.pin_hold.progress is None
                             and self.mode != "gesture" and (self.mode != "pair" or isinstance(pair, BroomRide))
@@ -1086,6 +1095,16 @@ class Amiya(QWidget):
             body_bounds = front.intersected(drag_clip)
         else:
             self.descent.paint(painter, self, corner)
+        if self.control.room and self.control.depth > 0:
+            # Clear the same pixels in the input and display frame. Name badges
+            # are painted later so the player can still find a hidden operator.
+            contact = self.control.furniture
+            depth = contact.visible_depth if contact else self.control.depth/self.control.span
+            hidden = self.control.room.occluded(self.geometry(), depth)
+            if not hidden.isEmpty():
+                painter.setClipRegion(hidden)
+                painter.setCompositionMode(QPainter.CompositionMode_Clear)
+                painter.fillRect(self.rect(), Qt.transparent)
         painter.end()
         self._body_bounds = body_bounds
         self._logical_hit_image = None
@@ -1296,6 +1315,15 @@ class Amiya(QWidget):
             height += head_badge.BADGE_HEIGHT + (head_badge.ROW_GAP if height else 0)
         return width, height
 
+    def walking_badge_tip(self):
+        # SilverAsh's bird flies independently above his head. model_layout
+        # already measures the full wing clearance once across the walk cycle.
+        if (self.rig.name == "凛御银灰" and self.mode in ("walk", "enter", "cross", "exit")
+                and self.surface in (DOWN, UP)
+                and not self.rig.stool and not self.rig.wheelchair and self.descent is None):
+            return self.origin.y() + self.basis().map(QPointF(0., -self.rig.standing_height)).y()
+        return None
+
     def badge_position(self, area, height):
         """优先放在头顶，贴顶倒立或上方空间不足时整组放在下方。"""
         low = area.top()+1
@@ -1304,6 +1332,10 @@ class Amiya(QWidget):
             anchor = round(area.bottom()-6-self.rig.standing_height)
         elif not self.media_hover_bridge.isEmpty():
             anchor = self.media_hover_bridge.top()
+        elif (tip := self.walking_badge_tip()) is not None:
+            if self.surface == UP:
+                return clamp(math.ceil(tip)+3, low, high), True
+            anchor = math.floor(tip)
         elif self._body_region is None:
             anchor = native_alpha_top(self.frame, self._body_bounds)
         else:
@@ -1346,8 +1378,10 @@ class Amiya(QWidget):
             self._badge_head_y = None
             return self.badge_rect
         bounds = QRectF(self.badge_rect)
-        head = self.basis().mapRect(self.rig.head_bounds())
-        y = self.origin.y() + (head.bottom() if self.badge_below else head.top())
+        y = self.walking_badge_tip()
+        if y is None or (self.badge_below and self.surface != UP):
+            head = self.basis().mapRect(self.rig.head_bounds())
+            y = self.origin.y() + (head.bottom() if self.badge_below else head.top())
         if not self.rig.mesh_only or self._badge_head_y is None:
             self._badge_head_y = y
         bounds.moveLeft(clamp(self.overlay_center_x()-bounds.width()/2,
@@ -1536,6 +1570,8 @@ class Amiya(QWidget):
 
     def mouseMoveEvent(self, event):
         """更新拖住的角色、文件拖出操作或可坐窗沿的反馈。"""
+        if self.sprint:
+            self.sprint.move(event)
         if self.passes_mouse_input or self.pointer_locked() or self.control.active:
             return
         if self.mode == "held" and self.pin_hold.origin is not None:
@@ -1590,6 +1626,8 @@ class Amiya(QWidget):
         """按点击目标处理持物、特效、坐姿起身或抓取角色。"""
         if self.passes_mouse_input or self.pointer_locked():
             return
+        if self.sprint:
+            self.sprint.press(self, event)
         if self.mode == "held":
             # Keep the explicit mouse grab across both releases, in either order.
             # A new left click resumes the normal drop path on its release.
@@ -1655,6 +1693,8 @@ class Amiya(QWidget):
 
     def cancel_pointer_interaction(self):
         """清除指针交互状态，并释放本窗体的鼠标抓取。"""
+        if self.sprint:
+            self.sprint.cancel()
         self.hands_free_drag = False
         self.grab_start = self.rest_press = self.file_press = None
         self.file_drag_over = False
@@ -1709,6 +1749,8 @@ class Amiya(QWidget):
         """处理松手后的取物、起身、窗沿入座或空中下落。"""
         if self.passes_mouse_input:
             return
+        if self.sprint and self.sprint.release(self, event):
+            return
         if self.hands_free_drag:
             event.accept()
             return
@@ -1745,7 +1787,7 @@ class Amiya(QWidget):
 
     def set_wheelchair(self, enabled):
         """落地时切换通用轮椅，立即用轮底或脚底重新贴地。"""
-        if (has_fixed_seat(self.rig) or self.rig.wheelchair == enabled
+        if (self.rig.stool or has_fixed_seat(self.rig) or self.rig.wheelchair == enabled
                 or self.mode not in ("walk", "hover") or self.portal or self.control.jump):
             return False
         if enabled:
@@ -1774,6 +1816,8 @@ class Amiya(QWidget):
                 QMessageBox.warning(self, "角色切换失败", str(error))
                 return
             if self.desktop and self is self.desktop.home:
+                if self.desktop.stool_race and name != self.rig.name:
+                    stool_race.stop(self.desktop)
                 self.desktop.end_local_visits_for_role(name, immediate=True)
             if self.desktop and self.mode in ("pair", "gesture"):
                 self.desktop.interrupt_actions(self)
@@ -1813,6 +1857,7 @@ class Amiya(QWidget):
                              walk_broom=self.mode == "walk" and not self.rig.carrying)
             self.effects.clear(self)
             self.effects = OperatorEffects(name)
+            self.sprint = Sprint() if name == "水灯心" else None
             previous, self.rig = self.rig, replacement
             self._next_render_log = self._next_rig_rebuild = self._basic_until = 0.
             if previous.carrying:
@@ -1997,8 +2042,12 @@ class Amiya(QWidget):
         unpin = menu.addAction("解除固定") if self.mode == "pinned" else None
         for action in (rest, flip):
             action.setEnabled(not seated and self.surface == DOWN and self.mode in ("walk", "hover"))
-        chair = sheep = None
-        if not has_fixed_seat(self.rig):
+        chair = sheep = race = reverse = None
+        if stool_race.can_lead(self):
+            race = menu.addAction("结束圆凳滑行" if self.desktop.stool_race else "全员圆凳滑行")
+            if self.desktop.stool_race:
+                reverse = menu.addAction("全员转身")
+        if not has_fixed_seat(self.rig) and not self.rig.stool:
             chair = menu.addAction("离开轮椅" if seated else "坐上轮椅")
             chair.setEnabled(self.mode in ("walk", "hover") and not self.portal)
         if self.rig.has_mount:
@@ -2023,7 +2072,8 @@ class Amiya(QWidget):
         if partner is not None:
             menu.addSeparator()
             menu.addAction("多人操作").setEnabled(False)
-            if seated != uses_seat(partner.rig) and UOFFICIAL not in (self.rig.name, partner.rig.name):
+            if (not self.rig.stool and not partner.rig.stool and seated != uses_seat(partner.rig)
+                    and UOFFICIAL not in (self.rig.name, partner.rig.name)):
                 pusher = partner if seated else self
                 pace = "跑" if pusher.rig.name in RUNNING_PUSHERS else "走"
                 label = f"让{partner.rig.name}推我{pace}" if seated else f"推着{partner.rig.name}{pace}"
@@ -2079,6 +2129,7 @@ class Amiya(QWidget):
         else:
             if self.desktop and sys.platform == "win32":
                 menu.addAction("动捕直播间…", self.desktop.show_studio)
+            menu.addAction("基建宿舍…", self.show_room_picker)
             menu.addAction("设置", self.show_settings)
             if self.desktop:
                 self.desktop.add_recall_action(menu)
@@ -2101,6 +2152,10 @@ class Amiya(QWidget):
             self.start_rest()
         elif selected == flip:
             self.start_flip()
+        elif race is not None and selected == race:
+            QToolTip.showText(event.globalPos(), stool_race.toggle(self), self)
+        elif reverse is not None and selected == reverse:
+            stool_race.reverse(self)
         elif chair is not None and selected == chair:
             self.set_wheelchair(not seated)
         elif sheep is not None and selected == sheep:
@@ -2176,6 +2231,32 @@ class Amiya(QWidget):
                 if recent:
                     label += f" · {state.mood} · {state.section}"
                 menu.addAction(label).setEnabled(False)
+
+    def show_room_picker(self):
+        """管理本机主控双击时显示的宿舍。"""
+        from deskpet.rooms import store
+        from deskpet.rooms.dialog import RoomDialog
+
+        self.control.stop()
+        try:
+            dialog = RoomDialog(self)
+        except store.RoomError as error:
+            QMessageBox.warning(self, "基建宿舍", str(error))
+            return
+        if dialog.exec() == QDialog.Accepted:
+            if dialog.edit_on_desktop:
+                # Let the context menu release the pet before activating keyboard control.
+                QTimer.singleShot(0, self.enter_room_editor)
+            else:
+                message = "已应用宿舍，双击主控干员进入" if store.selected() else "已关闭宿舍"
+                QToolTip.showText(QCursor.pos(), message, self)
+        dialog.deleteLater()
+
+    def enter_room_editor(self):
+        if self.control.start() and self.control.room:
+            self.control.edit_room()
+        else:
+            QToolTip.showText(QCursor.pos(), "宿舍已应用，双击主控后按 E 布置家具", self)
 
     def show_settings(self, *, network=False):
         """从桌宠或托盘打开同一设置窗口，出访时也可使用。"""
@@ -3267,6 +3348,14 @@ class Amiya(QWidget):
             self.badge_rect = QRect()
             return
         bounds = silhouette.boundingRect()
+        tip = self.walking_badge_tip()
+        if tip is not None:
+            # Both screen halves share these root-relative bounds. Do not
+            # measure or clamp the visible wing on either screen separately.
+            if self.surface == UP:
+                bounds.setBottom(math.ceil(tip)-self.origin.toPoint().y()-1)
+            else:
+                bounds.setTop(math.floor(tip)-self.origin.toPoint().y())
         skill = self.effects.skill_rect(self, QPointF())
         if not skill.isEmpty():
             bounds |= skill.toAlignedRect()
@@ -3529,6 +3618,10 @@ class Amiya(QWidget):
         if (self.fullscreen_hidden and not self.portal and self.exit_direction is None
                 and self.mode not in ("enter", "exit", "cross", "perch", "unperch")):
             return
+        if self.desktop and self.desktop.stool_race and not self.rig.stool:
+            stool_race.join(self)
+        if self.rig.stool and not self.control.active:
+            self.rig.stool.turn(self.facing, dt, self.mode == "walk")
         if self.control.active and self.control.advance(dt):
             return
         if self.mode == "pair":
@@ -3607,14 +3700,16 @@ class Amiya(QWidget):
             self.advance_crossing(dt)
             return
         policy_active = self.desktop and self.desktop.policy_controls(self)
-        if on_floor and not policy_active and self.desktop and self.desktop.duet_tick(self, dt, now, area):
+        sprinting = self.sprint and self.sprint.active(now) and not uses_seat(self.rig) and not self.rig.carrying
+        free = not (policy_active or self.rig.stool or sprinting)
+        if free and on_floor and self.desktop and self.desktop.duet_tick(self, dt, now, area):
             return
         if self.waiting_for_duet:
             self.waiting_for_duet = False
             if self.mode == "walk":
                 self.rig.walk(True)
         floor = surface_floor(area, self.surface)
-        if not policy_active and self.dance_tick(dt, now, floor):
+        if free and self.dance_tick(dt, now, floor):
             return
         basis = self.surface_basis()
         local_basis = basis.inverted()[0]
@@ -3697,9 +3792,14 @@ class Amiya(QWidget):
                 self.mode = "exit"
                 self.face_exit(self.exit_direction)
             elif not holding_local_file and not self.file_drag_over and self.file_press is None:
-                if on_floor and not policy_active and not self.menu_open and self.walk_to_rest(now, area, stride):
+                if free and on_floor and not self.menu_open and self.walk_to_rest(now, area, stride):
                     return
-                self.walk_across_displays(area, stride)
+                if self.rig.stool:
+                    self.walk_across_displays(area, self.rig.stool.stride(self, dt))
+                elif sprinting:
+                    self.sprint.walk(self, area, stride)
+                else:
+                    self.walk_across_displays(area, stride)
         if self.descent and not self.descent.airborne(self, dt):
             self.descent = None
         if batch_draw:
@@ -3735,6 +3835,8 @@ def run_desktop(app, role=None):
         desktop = RoamingDesktop(pet)
         app.aboutToQuit.connect(desktop.close)
         pet.show()
+        from deskpet.desktop.resource_import import imports
+        imports().start_watching()
         desktop.updates.start()
         return app.exec()
 
@@ -3773,7 +3875,15 @@ if __name__ == "__main__":
         QMessageBox.information(None, "明日方舟桌宠 · 需要 X11 或 XWayland", wayland_message)
         sys.exit(1)
     if sys.argv[1:] == ["--check-assets"]:
+        import ssl
         from deskpet.desktop.social import load_roster_cards
+        from deskpet.rooms.raster import check_backend
+
+        check_backend()
+        stool_race.stool_image()
+        # Check bundled TLS data without opening sockets or touching the user's LAN identity.
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         if not set(BUILTIN_ROLES).issubset(load_roster_cards()):
             raise RuntimeError("缺少预装干员的 PRTS 角色卡")
         bench_image()

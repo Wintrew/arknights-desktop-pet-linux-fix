@@ -1,0 +1,128 @@
+"""Check the workshop race through the desktop, including real keyboard events."""
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from deskpet.animation.wheelchair import pair_allowed, uses_seat
+from deskpet.desktop import stool_race
+from deskpet.network.roaming_ui import RoamingDesktop
+from deskpet.rooms import store
+from pet import Amiya
+
+
+class StoolRaceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        cls.app.setQuitOnLastWindowClosed(False)
+
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store, "data_directory", return_value=folder/"rooms"))
+        prefs = QSettings(str(folder/"prefs.ini"), QSettings.IniFormat)
+        self.enterContext(patch("pet.QSettings", return_value=prefs))
+        self.leader = Amiya("逻各斯", size=60)
+        self.desk = RoamingDesktop(self.leader, identity_directory=folder/"identity")
+        self.addCleanup(self.desk.close)
+        self.leader.show()
+        self.desk.set_resident_roles(("逻各斯", "水灯心", "蕾缪安"))
+        self.second, self.third = self.desk.residents
+        self.pets = (self.leader, self.second, self.third)
+        for pet in self.pets:
+            pet.timer.stop()
+        self.app.processEvents()
+
+    def test_turn_glide_and_restore_wheelchair(self):
+        leader = self.leader
+        self.assertFalse(stool_race.toggle(self.second))
+        self.assertTrue(self.second.set_wheelchair(True))
+        self.assertTrue(leader.control.start())
+        hint = leader.control.hint
+        self.assertIs(hint.race, False)
+        QTest.keyClick(hint, Qt.Key_G)
+        self.assertTrue(hint.race)
+        for pet in self.pets:
+            self.assertTrue(uses_seat(pet.rig))
+            self.assertIsNotNone(pet.rig.stool)
+            self.assertTrue(pet.rig.sitting)
+            self.assertFalse(pet.rig.paints_mesh())
+        self.assertFalse(pair_allowed("push_wheelchair", leader, self.second))
+        facings = [p.facing for p in self.pets]
+        QTest.keyClick(hint, Qt.Key_R)
+        self.assertEqual([p.facing for p in self.pets], [-f for f in facings])
+        for _ in range(12):
+            leader.control.advance(.03)
+        self.assertAlmostEqual(leader.rig.stool.direction, leader.facing)
+        leader.root.setX(leader.display.availableGeometry().center().x())
+        QTest.keyPress(hint, Qt.Key_D)
+        for _ in range(6):
+            leader.control.advance(.025)
+        QTest.keyClick(hint, Qt.Key_R)
+        for _ in range(15):
+            leader.control.advance(.025)
+        self.assertEqual(leader.facing, -1)
+        self.assertEqual(leader.rig.stool.direction, -1.)
+        self.assertLess(leader.rig.stool.vx, 0.)
+        QTest.keyClick(hint, Qt.Key_R)
+        leader.control.advance(.025)
+        QTest.keyRelease(hint, Qt.Key_D)
+        x = leader.root.x()
+        leader.control.advance(.025)
+        self.assertGreater(leader.root.x(), x)
+        for _ in range(24):
+            leader.control.advance(.035)
+        self.assertEqual(leader.rig.stool.vx, 0.)
+        QTest.keyClick(hint, Qt.Key_G)
+        self.assertFalse(self.desk.stool_race)
+        self.assertTrue(all(not p.rig.stool for p in self.pets))
+        self.assertFalse(leader.rig.sitting)
+        self.assertTrue(self.second.rig.wheelchair)
+        self.assertIsNotNone(self.second.rig.wheelchair_layout)
+
+    def test_wait_for_busy_rider_and_stop_on_handoff(self):
+        self.second.carry_files(True)
+        stool_race.toggle(self.leader)
+        self.assertIsNone(self.second.rig.stool)
+        self.second.carry_files(False)
+        self.second.last_time -= .03
+        self.second.tick()
+        self.assertIsNotNone(self.second.rig.stool)
+        self.assertTrue(self.desk.make_primary(self.second))
+        self.assertFalse(self.desk.stool_race)
+        self.assertTrue(all(not p.rig.stool for p in self.pets))
+        self.assertFalse(stool_race.can_lead(self.leader))
+
+    def test_high_five_faces_partner_on_the_stool(self):
+        leader = self.leader
+        self.third.hide()
+        leader.root.setX(300.)
+        self.second.root.setX(405.)
+        leader.facing = -1
+        self.assertTrue(leader.control.start())
+        hint = leader.control.hint
+        QTest.keyClick(hint, Qt.Key_G)
+        QTest.keyClick(hint, Qt.Key_9)
+        self.assertIsNotNone(self.desk.pair_contact)
+        for _ in range(14):
+            leader.last_time -= .035
+            leader.tick()
+        self.assertEqual(leader.mode, "pair")
+        self.assertEqual(leader.facing, 1)
+        self.assertEqual(leader.rig.stool.direction, leader.facing)
+        self.assertEqual(self.second.rig.stool.direction, self.second.facing)
+
+    def test_outfit_and_role_switch_while_gliding(self):
+        stool_race.toggle(self.leader)
+        self.leader.switch_role("逻各斯", "build_char_4133_logos_ambiencesynesthesia#6")
+        self.leader.tick()
+        self.assertIsNotNone(self.leader.rig.stool)
+        self.leader.switch_role("阿米娅")
+        self.assertFalse(self.desk.stool_race)
+        self.assertTrue(all(not p.rig.stool for p in self.pets))

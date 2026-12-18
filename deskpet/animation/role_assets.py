@@ -24,7 +24,7 @@ from deskpet.desktop.single_instance import acquire_instance
 BUILTIN_ROLES = ("阿米娅", "新约能天使")
 PORTRAIT_PREVIEWS = "portrait-previews"
 WHEELCHAIR_FILES = ("wheelchair/back.png", "wheelchair/front.png")
-SHARED_FILES = ("rest_bench.png", "hang/frames.json", *WHEELCHAIR_FILES,
+SHARED_FILES = ("rest_bench.png", "logos_stool.png", "hang/frames.json", *WHEELCHAIR_FILES,
                 *(f"{PORTRAIT_PREVIEWS}/{profile.asset}.svg" for profile in ROSTER.values()),
                 *(f"portraits/{key}.png" for role in ROSTER for key, _ in outfit_choices(role, studio=True) if key))
 ASSET_ROOT = ROOT / "assets"

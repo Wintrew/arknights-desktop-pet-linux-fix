@@ -63,6 +63,8 @@ def _stack(pet):
             if not item.layer.host and not item.shelf.dragging:
                 yield item.shelf
     yield pet.control.hint
+    yield getattr(pet.control, "edit_button", None)
+    yield getattr(pet.control, "editor", None)
 
 
 def raise_on_fullscreen(pet, screens):

@@ -527,6 +527,27 @@ ROSTER = {
         foreground_dance_arm=True,
         dance=DanceStyle(stance=29., sway=.93, dip=.96, jump=1.02, arm_open=8., smile=.91),
     ),
+    "凛御银灰": Character(
+        "build_char_1045_svash2",
+        Gait(3, .242, 146.97, 1.,
+             Sole(3.188, 32.604, 3.869, -91.297), Sole(-7.325, 27.824, 3.283, -90.633)),
+        limb("L", palm="Palm_1"),
+        limb("R", palm="Hand_2"),
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=35., sway=.82, dip=.87, jump=.9, arm_open=6., smile=.62),
+    ),
+    "圣聆初雪": Character(
+        "build_char_1046_sbell2",
+        Gait(4, .75, 124.98, -.25,
+             Sole(-3.717, 27.049, 9.336, -91.518), Sole(8.592, 30.613, 9.904, -88.933),
+             playback_rate=2.),
+        # The visible hands on Relax and Move use the opposite-side slot names.
+        ("B_R_Hand_I", "B_R_Hand_I", "F_L_Foot_I", "F_L_Leg_I", "F_L_Calf_I"),
+        ("F_L_Hand_I2", "F_L_Hand_I2", "F_R_Foot_I", "F_R_Leg_I", "F_R_Calf_I"),
+        head="F_Head_II", waist="F_Waist_II",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=28., sway=.76, dip=.8, jump=.86, arm_open=7., smile=.83),
+    ),
     "牙仙": Character(
         "re1999_305301_toothfairy",
         Gait(1, .25, 151.04, -6.05,
@@ -571,6 +592,14 @@ ROSTER["大肥鱼"] = replace(ROSTER["塞雷娅"], asset="dafeiyu", motion_asset
 
 # These packs provide separate standing, rear and window poses.
 STANDING_ROLES = {role: profile for role, profile in ROSTER.items() if not profile.chair_only}
+
+
+_SEARCH_ALIASES = {"尤里卡": "u-official", "凛御银灰": "领域银灰"}
+
+
+def matches_role(name, query):
+    """两个选择器共用别名，保存和联网时仍用正式代号。"""
+    return query in name.casefold() or query in _SEARCH_ALIASES.get(name, "")
 
 
 # Cloth slots grouped by fastening bone. An empty name pins the panel to

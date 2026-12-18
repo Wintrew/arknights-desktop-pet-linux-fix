@@ -8,6 +8,7 @@ from shiboken6 import Shiboken
 from deskpet.animation.jump import Jump
 from deskpet.animation.rig import HAND
 from deskpet.animation.wheelchair import UOFFICIAL, pair_allowed, uses_seat
+from deskpet.desktop import stool_race
 from deskpet.desktop.control_hint import ControlHint
 from deskpet.desktop.depth_guide import FAR_SCALE, DepthGuide
 from deskpet.desktop.depth_order import DepthOrder
@@ -46,6 +47,10 @@ class ManualControl(QObject):
         self.active = False
         self.hint = None
         self.guide = None
+        self.room = None
+        self.furniture = None
+        self.edit_button = self.editor = None
+        self.room_pair = False
         self.order = DepthOrder()
         self.depth = 0.
         self.keys = set()
@@ -57,15 +62,29 @@ class ManualControl(QObject):
 
     @property
     def span(self):
+        if self.room:
+            return self.room.camera.span
         return max(1., min(280., self.area.height()*.28))
 
     @property
+    def room_scale(self):
+        if self.room and (self.room_pair or self.parent().mode in ("walk", "hover", "gesture")):
+            return self.room.camera.zoom
+        return 1.
+
+    @property
     def scale(self):
-        return 1.-(1.-FAR_SCALE)*self.depth/self.span if self.depth else 1.
+        far = self.room.camera.far_scale if self.room else FAR_SCALE
+        perspective = 1.-(1.-far)*self.depth/self.span if self.depth else 1.
+        return perspective*self.room_scale
+
+    @property
+    def platform_height(self):
+        return self.furniture.elevation*self.furniture.unit if self.furniture else 0.
 
     @property
     def floor(self):
-        return surface_floor(self.area, DOWN)-self.depth
+        return surface_floor(self.area, DOWN)-self.depth-self.platform_height
 
     @property
     def lift(self):
@@ -76,7 +95,7 @@ class ManualControl(QObject):
 
     def _show_guide(self, partner=None):
         base = surface_floor(self.area, DOWN)
-        self.guide.present(self.area, base-self.span, base, self.floor)
+        self.guide.present(self.area, base-self.span, base, base-self.depth)
         if self.jump:
             pet = self.parent()
             x = pet.root.x()
@@ -84,7 +103,7 @@ class ManualControl(QObject):
             if partner is not None:
                 width += abs(partner.root.x()-x)
                 x = (partner.root.x()+x)/2
-            self.guide.set_shadow(x, width, self.jump.progress)
+            self.guide.set_shadow(x, width, self.jump.progress, self.platform_height)
 
     def start(self):
         pet = self.parent()
@@ -110,8 +129,20 @@ class ManualControl(QObject):
         pet.root += old_center - pet.basis().map(center)
         self.area = pet.display.availableGeometry()
         height = surface_floor(self.area, DOWN)-(pet.root.y()-pet.ground_offset())
+        from deskpet.rooms import store, viewport
+        problem = ""
+        try:
+            self.room = viewport.open_selected(self.area, pet.devicePixelRatioF(),
+                                               view_name=pet.settings.value("room/view", ""))
+            if self.room:
+                from deskpet.rooms.interaction import FurnitureControl
+                self.furniture = FurnitureControl(self)
+        except store.RoomError as error:
+            self.room = None
+            problem = str(error)
         self.depth = min(height, self.span) if height > 10 else 0.
         self.guide = DepthGuide()
+        self.guide.room = self.room
         pet.destroyed.connect(self.guide.deleteLater)
         self.hint = ControlHint()
         self.hint.installEventFilter(self)
@@ -119,6 +150,8 @@ class ManualControl(QObject):
         self.active = True
         self._move(0.)
         self._show_hint()
+        if problem:
+            self.hint.set_status(problem)
         # Cocoa's raise also activates the application. Only the explicit
         # double-click may do this, never a resize or a change in depth.
         if QApplication.platformName() == "cocoa":
@@ -132,7 +165,92 @@ class ManualControl(QObject):
     def _show_hint(self):
         # Only this click-through tool accepts focus. The layered pet window
         # retains its original no-focus flags and GPU surface throughout.
+        if self.furniture:
+            self.furniture.update_hint()
+        pet = self.parent()
+        self.hint.race = (pet.desktop.stool_race if stool_race.can_lead(pet) else None)
         self.hint.present(self.area, tuple(label for label, _ in SOLO), tuple(label for label, _ in PAIRED))
+        if self.room:
+            if self.edit_button is None:
+                from deskpet.rooms.desktop import EditButton
+                self.edit_button = EditButton()
+                self.edit_button.clicked.connect(self.edit_room)
+                self.parent().destroyed.connect(self.edit_button.deleteLater)
+            self.edit_button.present(self.area, self.room)
+
+    def edit_room(self):
+        """Transfer input to a temporary layer over this room, keeping its walk camera intact."""
+        pet = self.parent()
+        if not self.active or not self.room or self.editor:
+            return
+        if self.jump or pet.mode not in ("walk", "hover"):
+            self.hint.set_status("请等动作结束后再布置家具")
+            return
+        self.furniture.wake()
+        from deskpet.rooms import store
+        from deskpet.rooms.desktop import DesktopEditor
+
+        try:
+            self.editor = DesktopEditor(self.room, self.depth/self.span)
+        except store.RoomError as error:
+            self.hint.set_status(str(error))
+            return
+        pet.destroyed.connect(self.editor.deleteLater)
+        self.keys.clear()
+        self.taps.clear()
+        self.pending = None
+        self._set_target(None)
+        self.edit_button.hide()
+        self.hint.hide()
+        self.room = self.guide.room = self.editor.view
+        self.editor.changed.connect(self._preview_room)
+        self.editor.finished.connect(self._finish_edit)
+        self.editor.arrange(self.area, surface_floor(self.area, DOWN))
+        self.editor.show()
+        self.order.sync(pet)
+        self.editor.activateWindow()
+        self.editor.setFocus(Qt.OtherFocusReason)
+
+    def _preview_room(self):
+        if not self.active or not self.editor:
+            return
+        self.depth = self.editor.fraction*self.span
+        self._show_guide()
+        self.guide.update()
+        pet = self.parent()
+        x = self.room.camera.actor_x(self.editor.fraction)
+        pet.root = QPointF(x, self.floor+pet.ground_offset())
+        pet.redraw()
+
+    def _finish_edit(self, applied):
+        editor = self.editor
+        if not editor:
+            return
+        editor.hide()
+        editor.deleteLater()
+        self.editor = None
+        pet = self.parent()
+        self.area = pet.display.availableGeometry()
+        self.room = self.guide.room = editor.original
+        self.room.camera.resize(self.area)
+        self.depth = editor.fraction*self.span
+        if not self.active:
+            # An external stop can interrupt an edit with the operator panned
+            # off screen. Reproject from the walk camera without reopening UI.
+            x = self.room.camera.follow(pet.root.x(), 0., editor.fraction, 0.)
+            pet.root = QPointF(x, self.floor+pet.ground_offset())
+            return
+        self.furniture.fit()
+        if applied:
+            self.furniture.refresh()
+        self._move(0.)
+        self.guide.update()
+        self._show_hint()
+        self.hint.set_status("已应用当前布置" if applied else "已取消桌面修改")
+        self.hint.activateWindow()
+        self.hint.setFocus(Qt.OtherFocusReason)
+        self._sync_target()
+        self.order.sync(self.parent())
 
     def _set_target(self, target, op=None, *, out_of_range=False):
         """提示和头顶箭头共用一个对象，只在对象改变时重绘干员。"""
@@ -148,8 +266,8 @@ class ManualControl(QObject):
                              out_of_range=out_of_range,
                              seated=uses_seat(self.parent().rig),
                              target_seated=target is not None and uses_seat(target.rig),
-                             fixed_chair=self.parent().rig.name == UOFFICIAL or
-                             (target is not None and target.rig.name == UOFFICIAL))
+                             fixed_chair=self.parent().rig.name == UOFFICIAL or bool(self.parent().rig.stool)
+                             or (target is not None and (target.rig.name == UOFFICIAL or bool(target.rig.stool))))
 
     def _cycle_target(self, reverse):
         pet = self.parent()
@@ -190,8 +308,19 @@ class ManualControl(QObject):
     def stop(self):
         if not self.active:
             return
-        elevated = self.depth > 1. or self.lift > 0.
         self.active = False
+        if self.editor:
+            self._finish_edit(False)
+        elevated = self.depth > 1. or self.lift > 0. or self.platform_height > 0.
+        if self.edit_button:
+            self.edit_button.hide()
+            self.edit_button.deleteLater()
+            self.edit_button = None
+        had_room = self.room is not None
+        if self.furniture:
+            self.furniture.close()
+            self.furniture = None
+        self.room = None
         self.depth = 0.
         self.order.clear()
         self.keys.clear()
@@ -221,9 +350,12 @@ class ManualControl(QObject):
             else:
                 pet.mode = "walk"
                 pet.rig.walk(True)
+                if had_room:
+                    pet.root.setY(self.floor+pet.ground_offset())
+                    pet.redraw()
 
     def eventFilter(self, watched, event):
-        if not self.active:
+        if not self.active or self.editor is not None or watched is not self.hint:
             return False
         kind = event.type()
         if kind == QEvent.WindowDeactivate:
@@ -240,7 +372,47 @@ class ManualControl(QObject):
             self.stop()
         if kind not in (QEvent.KeyPress, QEvent.KeyRelease):
             return False
+        pet = self.parent()
         key = Qt.Key_Tab if event.key() == Qt.Key_Backtab else event.key()
+        if (key in (Qt.Key_G, Qt.Key_R) and not event.modifiers() and stool_race.can_lead(pet)
+                and (key == Qt.Key_G or pet.desktop.stool_race or key in self.keys)):
+            if event.isAutoRepeat():
+                return True
+            if kind == QEvent.KeyRelease:
+                self.keys.discard(key)
+            else:
+                self.keys.add(key)
+                if key == Qt.Key_G:
+                    self.hint.set_status(stool_race.toggle(pet))
+                    self._show_hint()
+                    self._sync_target()
+                else:
+                    stool_race.reverse(pet)
+            self.hint.set_pressed(self.keys)
+            return True
+        if self.furniture and key in (Qt.Key_E, Qt.Key_F, Qt.Key_P) and not event.modifiers():
+            if event.isAutoRepeat():
+                return True
+            if kind == QEvent.KeyRelease:
+                self.keys.discard(key)
+            elif key == Qt.Key_E:
+                self.edit_room()
+            elif key == Qt.Key_F:
+                self.furniture.toggle()
+            elif self.jump or self.parent().mode not in ("walk", "hover") or self.pending:
+                self.hint.set_status("请等当前动作结束后再切换视角")
+            else:
+                self.furniture.cycle()
+                if self.furniture.pose:
+                    self.furniture.rest(0.)
+                else:
+                    self._move(0.)
+                self._show_hint()
+            if self.editor is None:
+                if kind == QEvent.KeyPress:
+                    self.keys.add(key)
+                self.hint.set_pressed(self.keys)
+            return True
         if key not in _MOVEMENT and key not in _ACTIONS and key not in (Qt.Key_Escape, Qt.Key_Space, Qt.Key_Tab):
             return False
         modified = event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
@@ -253,8 +425,13 @@ class ManualControl(QObject):
         elif key == Qt.Key_Escape:
             self.stop()
             return True
+        elif (key == Qt.Key_5 and key not in self.keys and self.furniture
+              and self.furniture.try_sit()):
+            self.keys.add(key)
         elif key not in self.keys:
             self.keys.add(key)
+            if self.furniture and self.furniture.pose and key != Qt.Key_Tab:
+                self.furniture.wake()
             if key == Qt.Key_Tab:
                 self._cycle_target(event.key() == Qt.Key_Backtab or bool(event.modifiers() & Qt.ShiftModifier))
             elif key == Qt.Key_Space:
@@ -283,10 +460,14 @@ class ManualControl(QObject):
     def _start_jump(self):
         if self.jump:
             return
+        if self.furniture and self.furniture.velocity:
+            self.hint.set_status("等站稳后再跳")
+            return
         pet = self.parent()
         pair = pet.desktop.pair_contact if pet.mode == "pair" else None
         if uses_seat(pet.rig) or (pair and pair.action == "push_wheelchair"):
-            self.hint.set_status("电竞椅无法跳跃" if pet.rig.name == UOFFICIAL else "轮椅无法跳跃")
+            self.hint.set_status("按 G 结束滑行后再跳跃" if pet.rig.stool else
+                                 "电竞椅无法跳跃" if pet.rig.name == UOFFICIAL else "轮椅无法跳跃")
             return
         if pair and pair.manual is self and pair.can_jump:
             partner = pair.passenger
@@ -297,6 +478,9 @@ class ManualControl(QObject):
             return
         self.hint.set_status("")
         self.jump = Jump(pet, partner)
+        if self.furniture and partner is None:
+            from deskpet.rooms.interaction import JUMP_HEIGHT
+            self.jump.height = JUMP_HEIGHT*self.furniture.unit/self.scale
 
     def _stop_long_action(self):
         """新按下的数字键仅用于停止当前长动作，包括走向搭档的阶段。"""
@@ -320,7 +504,8 @@ class ManualControl(QObject):
             return
         seated = uses_seat(pet.rig)
         if seated and op in ("rest", "flip"):
-            self.hint.set_status("坐电竞椅时无法做这个动作" if pet.rig.name == UOFFICIAL else "坐轮椅时无法做这个动作")
+            self.hint.set_status("请先按 G 结束滑行" if pet.rig.stool else
+                                 "坐电竞椅时无法做这个动作" if pet.rig.name == UOFFICIAL else "坐轮椅时无法做这个动作")
             return
         if op == "rest" and pet.mode == "rest":
             pet.start_rise()
@@ -356,7 +541,7 @@ class ManualControl(QObject):
                 return
         # Only the controlled pet leaves the desktop plane. Walk back before
         # handing over to the existing contact, bench or flip choreography.
-        if self.depth and (partner or op in ("rest", "flip")):
+        if (self.depth or self.platform_height) and (partner or op in ("rest", "flip")):
             self.pending = (op, partner)
             self.hint.set_status("正在靠近搭档" if partner else "正在走回前景")
             return
@@ -383,13 +568,36 @@ class ManualControl(QObject):
             self.guide.set_shadow(None)
             self.hint.set_status("")
         area = pet.display.availableGeometry()
+        if self.editor:
+            if pet.mode not in ("hover", "walk"):
+                self.stop()
+                return False
+            if area != self.area:
+                self.area = area
+                self.editor.arrange(area, surface_floor(area, DOWN))
+            pet.rig.walk(False)
+            pet.rig.step(dt, pet.side, 0., 0., face=pet.reaction(dt)[1], walk_broom=True)
+            pet.root.setY(self.floor+pet.ground_offset())
+            pet.redraw()
+            self.order.sync(pet)
+            return True
         if area != self.area:
             fraction = self.depth/self.span
             self.area = area
+            if self.room:
+                self.room.camera.resize(area)
+                self.furniture.fit()
             self.depth = fraction*self.span
             self._show_guide()
             self._show_hint()
+        if self.furniture and self.furniture.pose:
+            self.furniture.rest(dt)
+            self._sync_target()
+            self.order.sync(pet)
+            return True
         if pet.mode in ("gesture", "pair", "flip", "rest", "rise"):
+            if self.furniture:
+                self.furniture.update_hint()
             self._sync_target()
             # RoamingDesktop syncs both partners after their new pose is drawn.
             if pet.mode != "pair":
@@ -402,6 +610,8 @@ class ManualControl(QObject):
             # Finishing a pair, flip or rise hands movement back on the floor.
             pet.mode = "hover"
             self.depth = 0.
+            if self.room:
+                self.room.camera.u = None
         if self.pending:
             op, partner = self.pending
             if partner and pet.desktop.nearby_contact_partner(pet, partner, allow_approach=True) is None:
@@ -412,20 +622,26 @@ class ManualControl(QObject):
                 self.hint.set_status("轮椅状态已改变，已取消互动")
         self._move(dt)
         self.order.sync(pet)
-        if self.pending and not self.depth:
+        if self.pending and not self.depth and not self.platform_height:
             op, partner = self.pending
             self.pending = None
             self._action(op, partner)
         self._sync_target()
         return True
 
-    def _step(self, dt, speed=_MOVE_SPEED):
+    def _step(self, dt, speed=_MOVE_SPEED, companion=0.):
         """单人和双人共用方向、斜向限速和透视投影，返回屏幕上的实际步长。"""
         pet = self.parent()
         keys = self.keys | self.taps
+        if self.room:
+            fraction = self.depth/self.span
+            self.room.camera.advance(dt, bool(keys & _MOVEMENT or self.pending))
+            self.depth = fraction*self.span
         self.taps.clear()
         dx = bool(keys & _RIGHT) - bool(keys & _LEFT)
         dz = bool(keys & _AWAY) - bool(keys & _NEAR)
+        if pet is not None and pet.rig.stool and not self.pending and pet.mode in ("walk", "hover"):
+            dx, dz = pet.rig.stool.steer(dx, dz, dt)
         if self.pending:
             # The pair action handles the final horizontal approach at equal depth.
             dx, dz = 0, -1
@@ -434,10 +650,12 @@ class ManualControl(QObject):
                 dx = 1 if partner.root.x() > pet.root.x() else -1
         if (dz > 0 and self.depth >= self.span) or (dz < 0 and self.depth <= 0.):
             dz = 0
+        if self.furniture:
+            return self.furniture.step(dt, dx, dz, speed/_MOVE_SPEED, companion)
         # Use the same projected speed on both axes. Average the scale over
         # this step so equal walks away and back return to the same position.
         travel = speed*dt / max(1., math.hypot(dx, dz))
-        travel *= self.scale / (1.+dz*(1.-FAR_SCALE)*travel/(2.*self.span))
+        travel *= self.scale / (1.+dz*(1.-FAR_SCALE)*self.room_scale*travel/(2.*self.span))
         previous = self.depth
         self.depth = min(self.span, max(0., self.depth+dz*travel))
         if self.depth < .01:
@@ -448,14 +666,27 @@ class ManualControl(QObject):
         """以受控干员为基准平移两人，接触动作继续约束各自的骨骼。"""
         actor, passenger = pair.pets
         previous_scale = self.scale
-        dx, dz = self._step(dt)
+        if self.room and not self.room_pair:
+            # Approach is staged on the desktop. Once contact is complete the
+            # two operators share the same depth, zoom and foreground mask.
+            self.room_pair = passenger.control.room_pair = True
+            passenger.control.room = self.room
+            self.room.camera.u = None
+        companion = 0.
+        if self.furniture and pair.action != "carry":
+            companion = (passenger.root.x()-actor.root.x())/self.furniture.unit
+        dx, dz = self._step(dt, companion=companion)
         scale = self.scale
         left = self.area.left()+left_margin*scale
         right = self.area.right()-right_margin*scale
-        x = min(right, max(left, actor.root.x()+dx))
+        x = actor.root.x()+dx
+        if self.room:
+            camera = self.room.camera
+            x = camera.follow(actor.root.x(), dx, self.depth/self.span, max(left_margin, right_margin)*scale)
+        x = min(right, max(left, x))
         # Scaling back up near an edge can nudge the pair sideways. That
         # correction must not turn the two pets when walking only in depth.
-        moved = x-actor.root.x()
+        moved = self.room.camera.travel if self.room else x-actor.root.x()
         dx = moved if dx*moved > 0. else 0.
         pivot = QPointF(actor.root.x(), pair.floor)
         pair.floor = self.floor-self.lift
@@ -475,20 +706,52 @@ class ManualControl(QObject):
         area = self.area
         seated = uses_seat(rig)
         speed = min(_MOVE_SPEED, rig.walk_speed) if seated else _MOVE_SPEED
+        if rig.stool:
+            speed = _MOVE_SPEED*1.65
+        sprint = None if seated else pet.sprint
+        if sprint:
+            # The sprint lean belongs to the running pose only. Stop leaning
+            # on a jump, a released key, or the frame the ten seconds expire.
+            pet.angle = 0.
+            if sprint.active() and not (self.jump or self.pending or rig.carrying):
+                speed *= sprint.factor
+            else:
+                sprint = None
         dx, dz = self._step(dt, speed)
         if dx:
             pet.facing = 1 if dx > 0 else -1
         moving = bool(dx or dz) and self.jump is None
+        if rig.stool:
+            rig.stool.turn(pet.facing, dt, moving)
         rig.walk(moving)
         face = pet.reaction(dt)[1]
         pose = self.jump.pose(rig) if self.jump else None
         rate = 1.8 if moving and not seated else 1.
-        rig.step(dt*rate, pet.side, 0., 0., face=face, flip=pose, walk_broom=True)
+        running = moving and sprint is not None
+        rig.step(dt*rate, pet.side, 0., 0., face=face, flip=pose, walk_broom=True, redraw=not running)
+        if running:
+            sprint.pose(pet, math.hypot(dx, dz), self.floor, self.scale)
+            rig.draw()
         bounds = pet.basis().mapRect(rig.paint_rect())
         margin = min(area.width()/2, rig.standing_height*.75*self.scale)
         left = area.left()+min(margin, -bounds.left())
         right = area.right()-min(margin, bounds.right())
-        offset = self.jump.offset(pet) if self.jump else pet.ground_offset()
-        pet.root = QPointF(min(right, max(left, pet.root.x()+dx)), self.floor+offset-self.lift)
+        if running:
+            offset = pet.root.y()-self.floor
+        else:
+            offset = self.jump.offset(pet) if self.jump else pet.ground_offset()
+        start = pet.root.x()
+        x = start+dx
+        if self.room:
+            margin = max(left-area.left(), area.right()+1-right)
+            x = self.room.camera.follow(pet.root.x(), dx, self.depth/self.span, margin)
+            self.furniture.land(dt)
+            x = self.furniture.settle(x, margin)
+            self.furniture.update_hint()
+            if self.jump:
+                offset = self.jump.offset(pet)
+        pet.root = QPointF(min(right, max(left, x)), self.floor+offset-self.lift)
+        if running and dx:
+            sprint.pass_by(pet, start)
         self._show_guide()
         pet.redraw()

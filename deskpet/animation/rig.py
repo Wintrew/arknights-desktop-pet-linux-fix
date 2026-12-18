@@ -15,6 +15,7 @@ from deskpet.animation.blink import BLINK_DURATION, BLINK_WINDOWS, CLOSED_PHASE,
 from deskpet.animation.outfit_bindings import OUTFIT_BLINK, OUTFIT_DRAPES, OUTFIT_GREETING, OUTFIT_PROFILES
 from deskpet.animation.role_assets import role_asset_root
 from deskpet.animation.roster import DRAPES, ROSTER
+from deskpet.animation.stool import compose_stool, stool_layout
 from deskpet.animation.wheelchair import (
     compose_wheelchair, has_fixed_seat, seat_projection, uses_seat, wheelchair_layout,
 )
@@ -87,7 +88,8 @@ def library_path():
         libraries.append("-lpulse")
     lib = ROOT / "build" / name
     lib.parent.mkdir(exist_ok=True)
-    headers = [ROOT / "native/dance_tracks.h", ROOT / "native/audio_levels.h", *list((source / "include/spine").glob("*.h"))]
+    headers = [ROOT / "native/dance_tracks.h", ROOT / "native/audio_levels.h", ROOT / "native/room.h",
+               *list((source / "include/spine").glob("*.h"))]
     if not lib.exists() or lib.stat().st_mtime < max(p.stat().st_mtime for p in inputs + headers):
         temporary = lib.with_name(f"{lib.name}.{os.getpid()}")
         flags = ["-static-libgcc", "-Wl,--export-all-symbols"] if windows else ["-fPIC"]
@@ -144,6 +146,7 @@ def load_library():
         ("model_seated_height", f, [ptr]),
         ("model_seat_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_seat_swing", None, [ptr, f]),
+        ("model_sleep", i, [ptr, f]),
         ("model_hip", None, [ptr, ct.POINTER(f)]),
         ("model_sole_point", None, [ptr, i, ct.POINTER(f)]),
         ("model_aim_sole", None, [ptr, i, f, f, f, f]),
@@ -274,6 +277,7 @@ class Rig:
         self.mount_suspended = False
         self.wheelchair = False
         self.wheelchair_layout = None
+        self.stool = None
         self.chair_travel = 0.
         self._moving = True
         if outfit in OUTFIT_GREETING:
@@ -331,7 +335,7 @@ class Rig:
         self.set_scale(factor)
 
     def paints_mesh(self):
-        return (self.mesh_enabled and not self.wheelchair and self.costume is None
+        return (self.mesh_enabled and not self.wheelchair and not self.stool and self.costume is None
                 and self.turn_phase is None and self.rear_pose is None)
 
     def set_render_density(self, device_ratio):
@@ -370,13 +374,26 @@ class Rig:
         self.size = 2 * radius
         self.base = QPointF(radius, math.ceil(FRAME_HEADROOM * model_scale) * DENSITY)
         self.set_render_density(self.device_ratio)
-        if self.wheelchair:
+        if self.stool:
+            self.stool.layout = stool_layout(self)
+            self.turn_projection = seat_projection(self)
+        elif self.wheelchair:
             self.wheelchair_layout = wheelchair_layout(self)
             self.turn_projection = seat_projection(self)
 
+    def set_stool(self, ride):
+        """圆凳临时替代已有座具，退出时恢复轮椅和坐骑偏好。"""
+        self.stool = ride
+        self.wheelchair_layout = None
+        if ride or self.wheelchair:
+            self.sit(on_furniture=True)
+        else:
+            self.walk(self._moving)
+        self.step(.4, 0, 0., 0., walk_broom=self._moving)
+
     def set_wheelchair(self, enabled):
         """切换通用轮椅，保留角色自带的座椅。"""
-        if has_fixed_seat(self) or self.wheelchair == enabled:
+        if self.stool or has_fixed_seat(self) or self.wheelchair == enabled:
             return
         self.wheelchair = bool(enabled)
         self.wheelchair_layout = None
@@ -415,11 +432,14 @@ class Rig:
             # pose while procedural gestures and the camera control the arms.
             flip = dance = None
             weight = air = lag = impact = 0.
-        if self.wheelchair:
+        if self.stool or self.wheelchair:
             flip = dance = None
             walk_broom = False
             weight = air = lag = impact = 0.
-            if self._moving:
+            if self.stool:
+                mount_visible = False
+                seat_swing = self.stool.swing
+            elif self._moving:
                 self.chair_travel += dt * self.walk_speed
         if self.has_mount:
             dismount = (dance is not None or flip is not None or
@@ -457,6 +477,9 @@ class Rig:
                                               *footwork, *soft, stage_weights) * self.scale/DENSITY
         if redraw:
             self.draw()
+        elif self.stool:
+            self.stool.layout = stool_layout(self)
+            self.turn_projection = seat_projection(self)
         elif self.wheelchair:
             self.wheelchair_layout = wheelchair_layout(self)
             self.turn_projection = seat_projection(self)
@@ -587,7 +610,10 @@ class Rig:
             self.set_render_density(self.device_ratio)
         if self.turn_phase is None and self.rear_pose is None:
             self.draw_front()
-            if self.wheelchair:
+            if self.stool:
+                self.stool.layout = compose_stool(self)
+                self.turn_projection = seat_projection(self)
+            elif self.wheelchair:
                 self.wheelchair_layout = compose_wheelchair(self, self.chair_travel)
                 self.turn_projection = seat_projection(self)
             return
@@ -666,9 +692,10 @@ class Rig:
 
     def support(self, angle=0.):
         """返回指定倾角下两侧脚底的横坐标、支撑高度和左脚承重权重。"""
-        if self.wheelchair_layout is not None:
-            ground = self.wheelchair_layout.ground
-            half = 65. * self.wheelchair_layout.unit
+        layout = self.stool.layout if self.stool else self.wheelchair_layout
+        if layout is not None:
+            ground = layout.ground
+            half = 65. * layout.unit
             c, s = math.cos(angle), math.sin(angle)
             x = c*ground.x() - s*ground.y()
             low = -c*ground.y() - s*ground.x() - abs(s)*half
@@ -866,9 +893,9 @@ class Rig:
         self.api.model_leg_pivot(self.handle, side, xy)
         return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
 
-    def sit(self, arrival_duration=0.):
-        """切入坐姿，可指定坐下过渡持续的秒数。"""
-        if self.profile.chair_only:
+    def sit(self, arrival_duration=0., *, on_furniture=False):
+        """切入坐姿。坐到宿舍家具时，使用不带自有座椅的 Sit 动作。"""
+        if self.profile.chair_only and not on_furniture:
             self.walk(False)
             return
         self.sitting = True
@@ -877,10 +904,21 @@ class Rig:
         else:
             self.api.model_motion(self.handle, 2)
 
+    def sleep(self, elapsed):
+        """采样模型自带的睡眠片段，下一次 step 仍按原来的动作轨道播放。"""
+        if not self.api.model_sleep(self.handle, elapsed):
+            return False
+        self.lid_phase = CLOSED_PHASE if self.costume else None
+        self.turn_phase = self.rear_pose = self.turn_projection = None
+        self.mesh_only = False
+        # Keep a selected wheelchair for the next step, off the mattress.
+        self.draw_front()
+        return True
+
     def walk(self, enabled):
         """根据开关切换骨骼的原始走路与待机动画。"""
         self._moving = bool(enabled)
-        if self.wheelchair:
+        if self.stool or self.wheelchair:
             return
         self.sitting = False
         self.api.model_motion(self.handle, enabled)
