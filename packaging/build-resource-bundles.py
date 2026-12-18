@@ -17,7 +17,8 @@ def build(kind, directory, packages, version):
     with tempfile.TemporaryDirectory(dir=directory) as temp:
         staged = Path(temp) / target.name
         with ZipFile(staged, "x") as bundle:
-            for source, digest in sorted(packages.items()):
+            # Path ordering differs between Windows and POSIX for mixed-case theme IDs.
+            for source, digest in sorted(packages.items(), key=lambda item: item[0].name.casefold()):
                 data = source.read_bytes()
                 if digest and sha256(data).hexdigest() != digest:
                     raise ValueError(f"Catalog mismatch for {source}")
