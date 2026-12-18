@@ -8,9 +8,11 @@ QQ群：978533157
 
 「设置 → 帮助与支持」可以复制 QQ 群号、打开 GitHub 仓库和查看发布版本。桌宠默认自动查询 GitHub 正式版，发现新版时提醒，点击提醒可打开发布页。
 
-**2.9.0** 新增凛御银灰、圣聆初雪和 [142 套基建宿舍预设](#基建宿舍体验版)。应用宿舍后，双击主控进入房间，按 `E` 在桌面上布置家具。逻各斯可以带领全员滑圆凳，单击水灯心可以让她加速冲刺。
+**2.9.1** 可在「设置 → 常规」[清理已安装的压缩包](#稍后清理已安装的压缩包)，也修复了 Linux 下部分离线包无法清理的问题。已有 2.9.0 的干员和宿舍合集可直接沿用，升级只需下载主程序。
 
-[下载最新版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) · [离线安装干员和宿舍](#离线安装干员和宿舍) · [中文手册 PDF](output/pdf/桌宠使用说明.pdf)
+从 [142 套基建宿舍预设](#基建宿舍体验版) 中选一套应用，双击主控进入房间，按 `E` 在桌面上布置家具。可以邀请凛御银灰和圣聆初雪入住，让逻各斯带领全员滑圆凳，或单击水灯心让她加速冲刺。
+
+[下载最新版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) · [离线安装干员和宿舍](#离线安装干员和宿舍) · [在线使用手册](https://tangjiewei0336.github.io/arknights-desktop-pet/manual/guide.html) · [中文手册 PDF](https://tangjiewei0336.github.io/arknights-desktop-pet/manual/desktop-pet-guide.pdf)
 
 | 干员在桌面散步 | 串门后一起跳舞 | 帮忙送文件 |
 | :---: | :---: | :---: |
@@ -30,7 +32,7 @@ QQ群：978533157
 在下载目录执行以下命令，将示例版本号换成你下载的版本。解压后也可以在文件管理器里打开 `ArknightsDesktopPet` 目录，双击同名程序。程序自带 Python、Qt 和角色资源，移动时请保留整个目录。
 
 ```sh
-tar -xzf "Arknights-Desktop-Pet-2.9.0-Linux-$(uname -m).tar.gz"
+tar -xzf "Arknights-Desktop-Pet-2.9.1-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet
 ```
 
@@ -42,7 +44,7 @@ tar -xzf "Arknights-Desktop-Pet-2.9.0-Linux-$(uname -m).tar.gz"
 
 ### Windows
 
-从 [最新发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载主程序 **Arknights-Desktop-Pet-2.9.0-Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。预装干员可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
+从 [最新发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载主程序 **Arknights-Desktop-Pet-2.9.1-Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。预装干员可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
 
 使用摄像头动捕时，再下载 **ArknightsMotion-Windows-x64.zip**，解压后让 `ArknightsMotion` 文件夹与 `ArknightsDesktopPet.exe` 位于同一目录。普通桌宠和动作演示无需安装这个组件。
 
@@ -52,18 +54,26 @@ tar -xzf "Arknights-Desktop-Pet-2.9.0-Linux-$(uname -m).tar.gz"
 
 ### 离线安装干员和宿舍
 
-各平台预装阿米娅和新约能天使，Windows 还预装凯尔希和尤里卡。其他资源可以在「切换干员」或「基建宿舍」中按需下载。需要离线安装时，从 [2.9.0 发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.9.0) 任选一个或两个合集。
+各平台预装阿米娅和新约能天使，Windows 还预装凯尔希和尤里卡。其他资源可以在「切换干员」或「基建宿舍」中按需下载。需要离线安装时，从 [2.9.1 发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.9.1) 任选一个或两个合集。
 
 | 文件 | 内容 |
 | --- | --- |
-| `Arknights-Operators-2.9.0.zip` | 50 位角色及其服装和动作 |
-| `Arknights-Rooms-2.9.0.zip` | 142 套宿舍与会客室预设的家具模型和贴图 |
+| `Arknights-Operators-2.9.1.zip` | 50 位角色及其服装和动作 |
+| `Arknights-Rooms-2.9.1.zip` | 142 套宿舍与会客室预设的家具模型和贴图 |
 
 1. 打开「设置 → 常规 → 切换干员」，或右键主控打开「基建宿舍」。两处的「资源文件夹」指向同一目录。**把合集或单个干员、主题 ZIP 直接放进去，保留原名，无需解压。**
 2. 桌宠启动时会检查该目录，运行中也会监测新文件。复制完成后等几秒，程序会在后台补齐缺少的资源。也可以在上述任一窗口点击「刷新资源」。若要直接从下载目录手动导入，可在「基建宿舍」点「导入 ZIP」选择合集、干员包或主题包。
 3. 安装后，若有可清理的文件，提示框默认选择「保留压缩包」。展开详情可查看文件列表。选择「删除压缩包」只会删除本次成功安装且复核通过的源 ZIP。导入失败的包、安装后变动过的文件、已安装的资源和个人布置都会保留。
 
 旧版 `Arknights-Desktop-Pet-…-Role-Packs.zip` 合集和单个角色 ZIP 仍可用。缺少新服装时，在「切换干员」里选中该服装并下载新版干员包即可。
+
+### 稍后清理已安装的压缩包
+
+安装时选了「保留压缩包」，以后可以打开**「设置 → 常规 → 清理已安装压缩包」**。这个按钮从 2.9.1 起提供，在「切换干员」下方。
+
+1. 等待核对完成。桌宠会检查共享资源文件夹，也会检查本机已记录的手动导入文件。旧版没有记录的文件，可点「选择其他文件夹」定位到保存 ZIP 的那一层目录。不会扫描子文件夹。
+2. 核对文件名、所在文件夹和预计释放空间。共享目录里的可清理文件默认勾选，其他位置的文件需手动勾选。想留下整套离线备份时，取消勾选两个合集即可。
+3. 点「删除所选」并确认。文件会直接删除，不经过回收站。清理前会再次检查文件和安装内容，总包中有任一小包尚未完整安装就会保留整个总包。已安装的干员、时装、宿舍和个人方案不受影响。
 
 ### 开机启动
 

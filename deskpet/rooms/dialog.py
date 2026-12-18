@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 from threading import Event
+from time import monotonic
 
 from PySide6.QtCore import QObject, QRectF, QSignalBlocker, QSize, Qt, QThreadPool, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPen, QPixmap
@@ -216,6 +217,8 @@ class InstallJob(QObject):
                 self.progress.emit(i, 0)
                 store.install(theme, self.source, cancelled=self.cancelled.is_set,
                               progress=lambda n, total: self.progress.emit(i, 100*n//total if total else 0))
+            if self.archive and not self.cancelled.is_set():
+                bundles.remember_external_archives([self.archive])
         except (store.RoomError, OSError) as error:
             self.done.emit("", str(error))
         else:
@@ -226,7 +229,13 @@ class RoomDialog(QDialog):
     """An edit session keeps its own undo history. Apply and named saves are independent."""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
+        # On X11/XWayland, a transient of the pinned pet can cover the file manager.
+        linux = sys.platform.startswith("linux")
+        detached = linux and parent is not None and bool(parent.windowFlags() & Qt.WindowStaysOnTopHint)
+        super().__init__(None if detached else parent)
+        if detached:
+            self.setWindowIcon(parent.windowIcon())
+            parent.destroyed.connect(self.reject)
         self.setWindowTitle("明日方舟桌宠 · 基建宿舍")
         self.setModal(True)
         self.setStyleSheet(STYLE)
@@ -279,6 +288,9 @@ class RoomDialog(QDialog):
         bottom = QHBoxLayout()
         self.message = _label()
         self.message.setWordWrap(True)
+        self.opener = None
+        if linux:
+            self.message.setTextInteractionFlags(Qt.TextSelectableByMouse)
         bottom.addWidget(self.message, 1)
         self.cancel = _button("取消安装", self.stop_install)
         self.cancel.hide()
@@ -789,9 +801,9 @@ class RoomDialog(QDialog):
         except OSError as error:
             self.message.setText(f"无法创建资源文件夹。{error}")
             return
-        self.message.setText("把干员或宿舍 ZIP 放入此文件夹即可自动安装。")
         if sys.platform.startswith("linux"):
             from deskpet.desktop.role_picker import LinuxDirectoryOpener
+            self.message.setText(f"资源文件夹：{directory}")
             self.opener = LinuxDirectoryOpener(directory)
             self.opener.completed.connect(self.directory_opened)
             self.opener.launch()
@@ -800,8 +812,24 @@ class RoomDialog(QDialog):
 
     @Slot(str, bool)
     def directory_opened(self, directory, opened):
+        linux = sys.platform.startswith("linux")
+        if linux:
+            if self.opener is None or self.sender() is not self.opener:
+                return
+            opener, self.opener = self.opener, None
+            # Don't hide a newer status such as an import already in progress.
+            if self.message.text() != f"资源文件夹：{directory}" or not self.isVisible():
+                return
         if not opened:
-            self.message.setText(f"请手动打开资源文件夹 {directory}")
+            self.message.setText(f"无法打开资源文件夹。可手动打开：{directory}")
+            return
+        message = "把干员或宿舍 ZIP 放入此文件夹即可自动安装。"
+        if linux:
+            message += f"\n资源文件夹：{directory}"
+            # Some launchers only exit after the user closes the file manager.
+            if QApplication.platformName() == "xcb" and monotonic() - opener.requested_at < 3:
+                self.lower()
+        self.message.setText(message)
 
     def scan_packs(self):
         if not self.offline.scan():

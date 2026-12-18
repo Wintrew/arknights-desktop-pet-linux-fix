@@ -26,13 +26,18 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y build-essential libpulse-dev libgl1 libegl1 fonts-noto-cjk \
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-xinerama0 \
-            libxcb-image0 libxcb-render-util0 libxcb-shape0 dbus-daemon python3-dbus python3-gi
+            libxcb-image0 libxcb-render-util0 libxcb-shape0 dbus-daemon python3-dbus python3-gi xvfb xauth
           python --version
           python -m pip install -r requirements.txt PySide6-Essentials==6.8.3 pyinstaller==6.22.3
       - name: Exercise media controls on an isolated session bus
         run: python tests/linux_mpris_smoke.py
       - name: Run tests and package resources
         run: python packaging/build-linux.py
+      - name: Install both offline bundles and verify retained ZIP cleanup on X11
+        timeout-minutes: 6
+        run: |
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' \
+            python tests/linux_resources_smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-pet-linux-${{ matrix.machine }}

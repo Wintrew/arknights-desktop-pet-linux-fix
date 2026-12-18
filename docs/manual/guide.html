@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>明日方舟桌宠使用指南 · v2.3.0</title><style>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>明日方舟桌宠使用指南 · 2.9.1</title><style>
 @page{size:A4;margin:0}
 *{box-sizing:border-box}
 html,body{padding:0;margin:0}
@@ -114,12 +114,73 @@ body{font-size:11.5pt;line-height:1.62}
 
 .cmd{font-size:8.8pt}
 
-.pairing{display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:5mm;margin:4mm 0 6mm}.pairing img{display:block;width:100%;border-radius:2mm}.pairing figcaption{margin-top:2mm;font-size:10pt;line-height:1.55}</style>
+.pairing{display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:5mm;margin:4mm 0 6mm}.pairing img{display:block;width:100%;border-radius:2mm}.pairing figcaption{margin-top:2mm;font-size:10pt;line-height:1.55}
+body{font:11.2pt/1.58 'PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif}
+h1,h2{font-family:'Songti SC','Noto Serif SC','SimSun',serif}
+code,.cmd,.index,.pg{font-family:Consolas,Menlo,monospace}
+.cmd{font-size:9.3pt}
+.toc{gap:1.5mm 4mm;margin-top:4mm}
+.starter .row{padding:2.7mm 0}
+.starter .hero{min-height:54mm}
+.starter .startup p{line-height:1.5}
+.starter .tagline{margin-top:3mm}
+h3{color:#173c39}
+a:hover,a:focus-visible{background:#ddede6}
+.pairing img,.capture img{display:block;width:100%;border-radius:2mm}
+.capture{margin:4mm 0 5mm}
+.capture figcaption,.compare figcaption{font-size:9.6pt;line-height:1.55;color:#446258;margin-top:1.8mm}
+.compare,.settings-shot,.keygrid{display:grid;grid-template-columns:1fr 1fr;gap:4mm;margin:5mm 0}
+.compare img,.settings-shot img{width:100%;display:block;border-radius:2mm}
+.settings-shot{grid-template-columns:.96fr 1.04fr;gap:5mm;align-items:center}
+.settings-shot p+p,.keygrid p+p,.after p+p{margin-top:2.5mm}
+.settings-shot p{font-size:10.5pt}
+.keygrid{gap:0 6mm}
+.keygrid p{display:flex;align-items:center;gap:3mm;border-bottom:1px solid #d6dfd8;padding:1.4mm 0 2.8mm}
+kbd{display:inline-block;background:#e8f1ec;border:1px solid #c1d8cf;border-bottom:2px solid #9ebfb3;color:#18564f;font:600 10pt/1.6 Consolas,monospace;min-width:8mm;text-align:center;border-radius:1.3mm;padding:0 1.4mm}
+.spaced{margin-top:5mm}
+#packs .row{grid-template-columns:28mm 1fr}
+#packs .row code{display:block;color:#1c514d;font-weight:600;margin-bottom:1mm}
+#cleanup .capture{max-width:155mm;margin:3mm auto}
+#edit .data div{grid-template-columns:45mm 1fr}
+#edit .data b{font-size:10.7pt}
+#play .panel{margin:4mm 0}
+#play .data div{grid-template-columns:38mm 1fr}
+@media screen{
+  body{background:#e2eae6}
+  section.sheet{height:auto;min-height:297mm;margin:4mm auto;padding-bottom:25mm;box-shadow:0 2px 14px #16372d15}
+  section.sheet:target{scroll-margin-top:2mm}
+}
+@media screen and (max-width:800px){
+  section.sheet{width:100%;min-height:0;margin:0 0 10px;padding:24px 5% 22px}
+  footer{position:static;margin-top:28px}
+  .cmd{overflow:auto}
+  .toc{grid-template-columns:repeat(2,1fr)}
+  .row,.data div,#packs .row,#edit .data div,#play .data div{grid-template-columns:1fr;gap:5px}
+  .hero,.interaction,.settings-shot,.duet,.media,.pairing,.compare,.rest{grid-template-columns:1fr}
+  .hero,.settings-shot,.media{gap:16px}
+  .hero{padding:22px 0 8px}
+  .keygrid{grid-template-columns:1fr;gap:12px}
+  .settings-shot img,.duet img{max-width:390px;justify-self:center}
+  .sectionhead{flex-wrap:wrap}
+  h1{font-size:28pt} h2{font-size:23pt}
+  code{overflow-wrap:anywhere}
+}
+
+#cleanup .steps{margin:3mm 0}
+#cleanup .step{padding:1.9mm 0}
+#cleanup .capture{max-width:148mm}
+#cleanup .panel{padding:3mm 4mm}
+#interact .data div{padding:2mm 0}
+#interact .rest img{height:35mm}
+#interact .rest{padding:3mm 4mm}
+#visit .duet{margin:3mm 0}
+#visit .step{padding:2mm 0}
+</style>
 <!-- 在 Chrome 打开此页，选择“打印 → 另存为 PDF”，选 A4、100% 缩放、开启背景图形并关闭页眉页脚。 -->
 <body>
-<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>v2.3.0</span></header>
+<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>2.9.1</span></header>
 
-<div class="hero"><div><p class="eyebrow">安装与启动</p><h1>明日方舟桌宠</h1><p class="lead">和干员一起听歌、串门，也可以请她把文件送到朋友的电脑。</p></div><figure><img src="images/cover.webp" alt="缪尔赛思、阿米娅和塞雷娅"></figure></div>
+<div class="hero"><div><p class="eyebrow">安装与启动</p><h1>明日方舟桌宠</h1><p class="lead">和干员一起听歌、串门，布置一间自己的宿舍。</p></div><figure><img src="images/cover.webp" alt="缪尔赛思、阿米娅和塞雷娅"></figure></div>
 <div class="sectionhead"><h3>按系统和文件名后缀选安装包</h3><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest">下载最新正式版 ↗</a></div>
 <div class="rows">
 <div class="row"><div class="os">macOS<span class="sub">14.4 或更高</span></div><p>下载 <b>macOS-universal.dmg</b>，打开后把 <b>Arknights Desktop Pet</b> 拖进「应用程序」，再从那里启动。Intel 和 Apple 芯片使用同一份。</p></div>
@@ -127,25 +188,113 @@ body{font-size:11.5pt;line-height:1.62}
 <div class="row"><div class="os">Windows<span class="sub">Intel / AMD 64 位</span></div><p>下载 <b>Windows-x64.zip</b>，选择「全部解压缩」。打开解压出的 <b>ArknightsDesktopPet</b> 文件夹，双击 <b>ArknightsDesktopPet.exe</b>。</p></div>
 
 <div class="row"><div class="os">Linux<span class="sub">X11 / XWayland</span></div><p>在终端运行 <code>uname -m</code> 查看架构，再选对应的 <b>.tar.gz</b>。<br><b>x86_64</b> 对应 Intel / AMD（glibc 2.35 起）。<br><b>aarch64</b> 对应 ARM64（glibc 2.39 起）。</p></div></div>
-<div class="tagline"><h3>在 Linux 上启动</h3><p>在存放安装包的文件夹中打开终端，把示例版本号换成下载的版本。</p><div class="cmd">tar -xzf "Arknights-Desktop-Pet-2.3.0-Linux-$(uname -m).tar.gz"
+<div class="tagline"><h3>在 Linux 上启动</h3><p>在存放安装包的文件夹中打开终端，把示例版本号换成下载的版本。</p><div class="cmd">tar -xzf "Arknights-Desktop-Pet-2.9.1-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet</div><p class="small">也可以在文件管理器里双击同名程序。Linux 和 Windows 用户移动桌宠时，请保留解压后的整个文件夹，包括里面的 <code>_internal</code>。</p></div>
-<div class="startup"><h3>首次启动</h3><p><b>Mac</b>　此版尚未经过 Apple 公证。如果确认下载自本项目，遇到拦截时，可按苹果说明在「隐私与安全性」中选择「仍要打开」。<a href="https://support.apple.com/zh-cn/102445">苹果操作说明 ↗</a></p><p><b>Linux</b>　如果提示需要 X11，在 Wayland 桌面启用 XWayland，或在登录界面选用 X11 会话后再启动。</p></div><nav class="toc"><a href="#interact">02　鼠标与设置</a><a href="#perch">03　坐上窗沿</a><a href="#music">04　音乐与舞步</a><a href="#visit">05　跨屏与串门</a><a href="#delivery">06　暂存与发送</a><a href="#receive">07　接收与续传</a></nav>
+<div class="startup"><h3>首次启动</h3><p><b>Mac</b>　此版尚未经过 Apple 公证。如果确认下载自本项目，遇到拦截时，可按苹果说明在「隐私与安全性」中选择「仍要打开」。<a href="https://support.apple.com/zh-cn/102445">苹果操作说明 ↗</a></p><p><b>Linux</b>　如果提示需要 X11，在 Wayland 桌面启用 XWayland，或在登录界面选用 X11 会话后再启动。</p></div><nav class="toc"><a href="#packs">02　资源安装</a><a href="#cleanup">03　清理压缩包</a><a href="#interact">04　鼠标与设置</a><a href="#control">05　常驻与键盘</a><a href="#room">06　进入宿舍</a><a href="#edit">07　布置与存档</a><a href="#play">08　彩蛋与动捕</a><a href="#perch">09　坐上窗沿</a><a href="#music">10　音乐与舞步</a><a href="#visit">11　跨屏与串门</a><a href="#delivery">12　暂存与发送</a><a href="#receive">13　接收与续传</a></nav>
 
-<footer><span>桌面使用指南</span><span class="pg">01 / 07</span></footer></section>
+<footer><span>桌面使用指南</span><span class="pg">01 / 13</span></footer></section>
+
+<section class="sheet" id="packs">
+<header><span>明日方舟桌宠　/　使用指南</span><span>资源安装</span></header>
+<div class="title"><p class="eyebrow">离线安装</p><h2>把干员和宿舍装到桌面上</h2><p class="lead">只想用一位干员或一间宿舍，可以在对应面板点「下载资源」。需要离线安装时，再到发布页下载一个或两个合集。</p></div>
+<div class="sectionhead"><h3>两个可选合集</h3><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.9.1">前往 2.9.1 发布页 ↗</a></div>
+<div class="rows">
+<div class="row"><div class="os">干员<span class="sub">50 位角色</span></div><p><code>Arknights-Operators-2.9.1.zip</code>含凛御银灰、圣聆初雪等角色，以及收录的服装和动作。</p></div>
+<div class="row"><div class="os">宿舍<span class="sub">142 套预设</span></div><p><code>Arknights-Rooms-2.9.1.zip</code>含宿舍与会客室的家具模型和贴图。预览图已随主程序提供。</p></div>
+</div>
+<div class="settings-shot"><img src="images/general.png" alt="常规设置中的切换干员、清理已安装压缩包与常驻干员入口"><div>
+<h3>共用一个资源文件夹</h3>
+<p>右键桌宠，打开「设置 → 常规」，点「切换干员」右侧的名字。也可以右键主控打开「基建宿舍」。</p>
+<p>两个窗口的「资源文件夹」指向同一处。把下载好的 ZIP 原样放进去，<b>不用手动解压</b>。</p>
+<p>桌宠会自动拆成小包，检查并安装缺少的内容。启动时也会检查。复制结束后若没有反应，点「刷新资源」。</p>
+</div></div>
+<div class="panel"><h3>文件已经在下载目录里？</h3><p>在「基建宿舍」点「导入 ZIP」，可以直接选取合集、单个干员包或宿舍主题包。旧版 Role-Packs 合集也能导入。</p>
+<p>安装结束后会询问是否删除压缩包。直接按回车或关闭提示会保留源文件。以后想腾出空间，见<a href="#cleanup">下一页的清理方法</a>。</p></div>
+<p class="note">从 2.9.0 升级时，只需更新主程序。已安装的资源会保留，之前下载的两个合集也能直接导入，无需改名或重新下载。</p>
+<footer><a href="#start">返回目录</a><span class="pg">02 / 13</span></footer></section>
+
+<section class="sheet" id="cleanup">
+<header><span>明日方舟桌宠　/　使用指南</span><span>清理压缩包</span></header>
+<div class="title"><p class="eyebrow">存储管理</p><h2>保留过的 ZIP，随时可以清理</h2><p class="lead">右键桌宠或托盘图标，打开「设置 → 常规」，在「切换干员」下方点「清理已安装压缩包」。打开窗口只会检查文件。</p></div>
+<figure class="capture"><img src="images/cleanup.png" alt="清理窗口中取消勾选宿舍合集，只选择两个小包，预计释放 7.4 MiB"><figcaption>示例中保留了 2.9.0 的宿舍合集，只勾选两个小包。下方的预计释放空间会随选择变化。</figcaption></figure>
+<div class="steps">
+<div class="step"><span class="index">01</span><div><b>先找压缩包。</b><p>默认检查共享资源文件夹和本机记录过的外部导入文件。如果是旧版保留的下载，点「选择其他文件夹」，选中直接存放 ZIP 的文件夹。不会向下搜索子文件夹。</p></div></div>
+<div class="step"><span class="index">02</span><div><b>看清文件名和位置。</b><p>共享资源文件夹里的可清理项已勾选。其他位置的文件要自己勾选。想留一份离线备份，可以保留两个合集，只清理拆出的小包。</p></div></div>
+<div class="step"><span class="index">03</span><div><b>点「删除所选」，再次确认。</b><p>源 ZIP 会被永久删除，不经过回收站。已安装的干员、服装、宿舍和个人方案都会保留。不确定时点「否」，或关闭清理窗口。</p></div></div></div>
+<div class="panel soft"><h3>为什么有些 ZIP 没出现在列表里？</h3><p>只列出有完整安装副本的包。合集只装了一部分、安装内容被改动，或文件未通过校验时会保留。若显示「查看保留原因」，可展开详情核对。</p></div>
+<p class="note">2.9.0 只在安装完成时询问是否删除压缩包。升级到 2.9.1 后，就能从设置里清理当时保留的文件。</p>
+<footer><a href="#start">返回目录</a><span class="pg">03 / 13</span></footer></section>
 
 <section class="sheet" id="interact"><header><span>明日方舟桌宠　/　使用指南</span><span>鼠标互动</span></header>
 <div class="title"><p class="eyebrow">日常互动</p><h2>牵手、休息，换个表情</h2><p class="lead">桌宠启动后会沿屏幕下沿走动。把指针放到身上，她就会停下。</p></div>
 <div class="interaction"><figure class="gripfig"><div class="marked"><img src="images/grip.webp" alt="阿米娅身上的手、胸口和小腿位置"><span class="pin" style="left:33.6%;top:66.5%">1</span><span class="pin" style="left:56.4%;top:51.6%">2</span><span class="pin" style="left:65.4%;top:88%">3</span></div></figure><div class="grips"><h3>左键按住，向上拖</h3><div><b><span class="key">1</span> 手掌</b><p>牵起任一只手，左右移动鼠标，她会顺着你的动作摆动。</p></div>
 <div><b><span class="key">2</span> 胸口</b><p>点头部也能拎起。她会低头蜷腿。松手时伸脚迎地，再站直继续走。</p></div>
 <div><b><span class="key">3</span> 小腿</b><p>抓住任一小腿倒提，手里的文件会掉下，传输照常进行。松手后她会走过去捡回。缪尔赛思也会掉自己的文件夹。</p></div></div></div>
-<div class="rest"><div><h3>让她坐一会儿</h3><p>右键选「坐下休息」，她会一直坐到你轻点角色或板凳。平时走动约 2–4 分钟后，她也会自己找凳子，休息 1–5 分钟再起身。</p></div><img src="images/sit.webp" alt="坐在板凳一端的阿米娅"></div>
+<div class="rest"><div><h3>让她坐一会儿</h3><p>右键选「坐下休息」，她会一直坐到你轻点角色。平时走动约 2 至 4 分钟后，她也会自己找凳子，休息 1 至 5 分钟再起身。</p></div><img src="images/sit.webp" alt="坐在板凳一端的阿米娅"></div>
 <h3>右键自己的角色或托盘图标，打开「设置 → 常规」</h3>
-<div class="data"><div><b>切换干员</b><span>点击右侧的名字打开头像面板。窗口较小时可向下滚动，当前角色的头像右上角带有勾选标记。</span></div>
+<div class="data"><div><b>切换干员</b><span>点右侧名字，按职业筛选或搜索。选中干员和服装，点「应用」。绿色对勾表示当前造型。</span></div>
 <div><b>人物大小</b><span>大档为素材原尺寸的 50%，中、小档分别为大档的 80% 和 60%。重启后会记住。</span></div>
 <div><b>表情</b><span>选「随互动变化」，或固定为自然、微笑、紧张、闭眼、专注或惊讶。</span></div>
-<div><b>开机启动</b><span>先把程序放到固定位置，再勾选。每次登录会自动启动一只桌宠。</span></div></div>
-<p class="note">点击新约能天使的光环可点亮或熄灭。塔露拉头顶出现技能图标时，点击可放出横向火雨。</p>
-<footer><span>左键拖动或轻点　·　右键打开菜单</span><span class="pg">02 / 07</span></footer></section>
+<div><b>开机启动</b><span>先把程序放到固定位置，再勾选。登录时会恢复常驻名单。</span></div></div>
+<p class="note">在服装列表点「设为默认皮肤」，金色星标会标记默认造型。临时换装不会覆盖星标。右键桌宠选「切换皮肤」可以快速换装。</p>
+<footer><span>左键拖动或轻点　·　右键打开菜单</span><span class="pg">04 / 13</span></footer></section>
+
+<section class="sheet" id="control">
+<header><span>明日方舟桌宠　/　使用指南</span><span>常驻与键盘</span></header>
+<div class="title"><p class="eyebrow">多人同屏</p><h2>选一位主控，找一个搭档</h2><p class="lead">在「设置 → 常规 → 多人同屏」点「常驻干员」，选好同伴再点「应用」。连同主控最多常驻 3 位，重启后仍会保留。</p></div>
+<div class="panel"><h3>想留住正在离开的访客？</h3><p>趁她还在屏幕上，右键选择「加入常驻队列」。名额已满时选择替换对象。单机访客会留下，好友访客会按当前造型在本机新增一位同伴，好友仍能召回自己的干员。</p></div>
+<div class="steps">
+<div class="step"><span class="index">01</span><div><b>双击同伴切换主控，双击主控进入键盘控制。</b><p>蓝箭头指向主控，绿色标记好友，红色标记互动目标。右侧会显示按键提示。开了鼠标穿透时，从托盘或菜单栏关闭穿透。</p></div></div>
+<div class="step"><span class="index">02</span><div><b>按 WASD 或方向键走动，空格跳跃。</b><p>W 走远，S 走近，A 和 D 左右移动。可以斜走，也能在跳起后调整落点。双击主控、按 Esc 或切换到其他应用即可退出。</p></div></div>
+<div class="step"><span class="index">03</span><div><b>按 Tab 切换搭档，Shift + Tab 反向切换。</b><p>同屏的常驻同伴、好友和单机访客都可以选。看准红箭头，靠近后按右侧的多人动作键。</p></div></div></div>
+<h3>数字键速查</h3>
+<div class="keygrid"><div><p><kbd>1</kbd>点头</p><p><kbd>2</kbd>招手</p><p><kbd>3</kbd>行礼</p><p><kbd>4</kbd>后空翻</p><p><kbd>5</kbd>坐下或起身</p></div>
+<div><p><kbd>6</kbd>拖拉或推轮椅</p><p><kbd>7</kbd>牵手跑</p><p><kbd>8</kbd>扛上肩</p><p><kbd>9</kbd>击掌</p><p><kbd>0</kbd>拥抱</p></div></div>
+<p class="note">拖拉、牵手跑或肩扛时，等两人会合后用移动键一起走，按空格一起跳。按任意数字键结束动作。恰好一人坐轮椅时，按 6 会推车，推行中不能跳跃。</p>
+<footer><a href="#start">返回目录</a><span class="pg">05 / 13</span></footer></section>
+
+<section class="sheet" id="room">
+<header><span>明日方舟桌宠　/　使用指南</span><span>进入宿舍</span></header>
+<div class="title"><p class="eyebrow">基建宿舍</p><h2>从一间喜欢的房间开始</h2><p class="lead">右键主控打开「基建宿舍」。在「预设」里搜索“纯色简约家居”，选中后点「下载资源」。也可以先看预览，再决定下载哪一套。</p></div>
+<figure class="capture"><img src="images/room.png" alt="基建宿舍的已下载列表、纯色简约家居预览和应用按钮"><figcaption>「已下载」只列出本机已有的主题。「我的方案」里能找到自己保存的布置。</figcaption></figure>
+<div class="panel"><h3>先住进去，还是先布置？</h3><p>点「应用宿舍」，再双击主控进入房间。想直接挪家具，点「应用并布置」。已经进入房间时，按 E 也能<a href="#edit">开始布置</a>。</p></div>
+<div class="data">
+<div><b>走动与跳跃</b><span>进房间后干员会自动调整大小。落地家具会挡路，地毯和墙饰可以穿过。按空格能跳上够得着的桌面、床垫或坐垫。</span></div>
+<div><b>坐下与躺卧</b><span>沙发旁按 5 坐下，按 F 躺下。床边按 F 躺下。椅子、凳子旁按 5 或 F 坐下。再按一次或移动即可起身。</span></div>
+<div><b>视角与窄屏</b><span>按 P 轮换六种视角。窄屏会跟随干员移动，走动时适当缩小，停稳后恢复。按 Esc 离开房间，角色恢复桌面大小。</span></div></div>
+<p class="note">在宿舍列表中点「关闭宿舍」，下次进入键盘控制时就会恢复桌面的透视线。已保存的个人方案仍在。</p>
+<footer><a href="#start">返回目录</a><span class="pg">06 / 13</span></footer></section>
+
+<section class="sheet" id="edit">
+<header><span>明日方舟桌宠　/　使用指南</span><span>布置与存档</span></header>
+<div class="title"><p class="eyebrow">家具编辑</p><h2>拖动时，先看家具边缘</h2><p class="lead">在房间里按 E，或点「布置家具」。窄屏会先展示整间房。用鼠标选中家具，按住左键拖动，松手放下。</p></div>
+<div class="compare"><figure><img src="images/placement.png" alt="沙发轮廓发出黄色柔光，可放置"><figcaption><b>黄色柔光</b>　位置有效，可以松手。</figcaption></figure>
+<figure><img src="images/conflict.png" alt="沙发与床重合，轮廓变红"><figcaption><b>红色柔光</b>　位置冲突，松手会退回最近一次有效位置。</figcaption></figure></div>
+<div class="panel"><h3>试着把沙发移到茶几左边</h3><p>如果沙发被其他家具挡住，在「已摆放」列表选中它。用方向键逐格挪动。实体家具可以贴边。地毯可以放在桌子下，同类贴饰之间不能重叠。</p></div>
+<div class="data">
+<div><b>右键或 R</b><span>旋转选中的可转向家具。按 Delete 移除。可从「家具库」添加同尺寸主题的物件，也能替换地板和壁纸。</span></div>
+<div><b>滚轮、中键、F</b><span>滚轮缩放，拖动空地或按住中键平移。编辑时按 F 看全景，退出编辑后 F 恢复家具互动功能。</span></div>
+<div><b>Ctrl + Z</b><span>撤销上一步。完整的一次拖动只占一步。macOS 使用 ⌘ + Z。</span></div>
+<div><b>Shift + Z</b><span>恢复上一步，也可以按 Ctrl + Shift + Z。macOS 可用 ⌘ + Shift + Z。</span></div>
+<div><b>Ctrl + S</b><span>打开「保存方案」，给布置起名。macOS 使用 ⌘ + S。以后从「我的方案」里切换。</span></div></div>
+<div class="panel soft spaced"><h3>保留这次布置</h3><p>按回车或点「完成」保留当前布置，按 Esc 放弃本次编辑。想留几套不同的方案，请分别命名保存。预设窗口也可以编辑、撤销、恢复和保存。</p></div>
+<p class="note">「恢复预设」会还原这个主题的初始布局。异形家具的碰撞区域根据模型估算，凹处放不下时，可以试试换个方向或向外移一格。</p>
+<footer><a href="#start">返回目录</a><span class="pg">07 / 13</span></footer></section>
+
+<section class="sheet" id="play">
+<header><span>明日方舟桌宠　/　使用指南</span><span>彩蛋与动捕</span></header>
+<div class="title"><p class="eyebrow">更多玩法</p><h2>带大家滑一圈圆凳</h2><p class="lead">切换主控试试不同干员的互动。玩圆凳滑行时，请先结束家具编辑，让 R 键回到转身功能。</p></div>
+<div class="panel"><h3>逻各斯 · 全员圆凳滑行</h3><p>让逻各斯担任主控，右键选「全员圆凳滑行」。空闲的干员会坐上罗德岛工作间的白色圆凳，忙碌的伙伴稍后加入。</p><p>键盘控制下按 G 开始或结束滑行，按 R 全员转身。用方向键控制滑行，松开后还会滑一小段。更换主控时会恢复原来的座具。</p></div>
+<div class="panel soft"><h3>水灯心 · 点击冲刺</h3><p>水灯心在地面时，每单击一次，速度提高基础速度的 20%。连续点 5 次达到两倍速，跑过同一平面的空闲同伴时，有 30% 的机会绊倒对方。最后一次单击 10 秒后恢复原速。</p></div>
+<div class="after"><h3>藏在角色身上的小互动</h3><p>点击新约能天使的光环，可以点亮或熄灭它。塔露拉（友方）登场约 45 秒后，点头顶的技能图标可放出火雨。纯烬艾雅法拉穿「远行前的野餐」时，右键「显示小羊」切换骑乘或徒步。</p></div>
+<h3 class="spaced">Windows 动捕直播间</h3>
+<p>右键自己的桌宠或托盘图标，打开「动捕直播间」。这里单独选角，不会替换桌面的主控。</p>
+<div class="data"><div><b>先试动作演示</b><span>点「动作演示」直接预览，无需摄像头。点「桌面悬浮」可以把小人拖到桌面，右键收起。</span></div>
+<div><b>接入摄像头</b><span>将发布页的 <code>ArknightsMotion-Windows-x64.zip</code> 解压到主程序旁。选中设备，点「启用摄像头」。让头、肩和双手入镜，面向镜头保持两秒。</span></div>
+<div><b>小人开播</b><span>把手腕靠近鼻尖并稍停，触发「闻手腕」。也可以换干员和服装，手臂和口型的表现取决于模型。</span></div>
+<div><b>隔空互动</b><span>左侧是由你控制的凯尔希。抬手至肩膀附近并平伸手指，搭档会靠近摸头。朝搭档竖起手掌可以邀请击掌。</span></div></div>
+<p class="note">动捕在本机处理。用完点「关闭摄像头」或关闭直播间。直播时可用「OBS 画面」调整背景色和弹幕预留区域。</p>
+<footer><a href="#start">返回目录</a><span class="pg">08 / 13</span></footer></section>
 
 <section class="sheet" id="perch">
 <header><span>明日方舟桌宠　/　使用指南</span><span>窗沿休息</span></header>
@@ -170,7 +319,7 @@ body{font-size:11.5pt;line-height:1.62}
 <p class="note">坐在窗沿时会暂停后空翻。想回到平地跳舞，轻点让她转身、抓边、蹬开，落地后移开鼠标。</p>
 
 
-<footer><span>桌面使用指南</span><span class="pg">03 / 07</span></footer></section>
+<footer><a href="#start">返回目录</a><span class="pg">09 / 13</span></footer></section>
 
 <section class="sheet" id="music"><header><span>明日方舟桌宠　/　使用指南</span><span>音乐与舞步</span></header>
 <div class="title"><p class="eyebrow">音乐互动</p><h2>放首歌，让她跟着跳</h2><p class="lead">用头顶的按钮切歌，用右键菜单开启跳舞。</p></div>
@@ -184,7 +333,7 @@ body{font-size:11.5pt;line-height:1.62}
 <div><b>Windows</b><span>桌宠监听默认播放设备。确认播放器和系统选中了同一副耳机或音箱。</span></div>
 <div><b>Linux</b><span>跟拍需要 PulseAudio 或 PipeWire 的 <code>pipewire-pulse</code>。切歌需要播放器支持 MPRIS 系统媒体控制。</span></div></div>
 <p class="note"><b>为什么慢歌显示 140 BPM？</b>　低于 80 BPM 时，桌宠会把每拍拆成两拍，所以 70 BPM 的慢歌会按 140 BPM 跟拍。氛围和段落都是实时估计。音频只在本机分析。</p>
-<footer><span>桌面使用指南</span><span class="pg">04 / 07</span></footer></section>
+<footer><a href="#start">返回目录</a><span class="pg">10 / 13</span></footer></section>
 
 <section class="sheet" id="visit"><header><span>明日方舟桌宠　/　使用指南</span><span>跨屏与串门</span></header>
 <div class="title"><p class="eyebrow">多屏与多人</p><h2>走到另一块屏幕上</h2><p class="lead">接上扩展屏，她就能在几块屏幕之间走动。想去朋友的电脑，两台电脑都要开启局域网穿屏。</p></div>
@@ -193,11 +342,11 @@ body{font-size:11.5pt;line-height:1.62}
 <div class="step"><span class="index">01</span><div>把两台电脑连到同一局域网。在<b>各自的桌宠</b>上右键，打开「设置 → 局域网与互信」，再打开「开启局域网穿屏」。</div></div>
 <div class="step"><span class="index">02</span><div>在同一页查看已发现的电脑数，并在「我的名字」填入昵称。出门后，这个名字会显示在角色头顶，默认是电脑账号名。</div></div>
 <div class="step"><span class="index">03</span><div>让角色自由走动。走到本机整条屏幕路线的尽头时，有 <b>25%</b> 的机会随机去一台开启局域网穿屏的电脑串门。</div></div></div></div>
-<div class="duet"><img src="images/duet.webp" alt="缪尔赛思与阿米娅面对面跳舞"><div><h3>访客来了，可以一起做什么？</h3><p>接待方开启「随音乐起舞」，自己和一位走动中的访客会靠近、面对面跟同一拍跳。休息时一张凳子能背靠背坐两人。访客会坐 1–5 分钟。</p></div></div>
-<p class="note"><b>单机随机串门</b>　默认关闭。右键打开「设置 → 常规 → 单机随机串门」后，本机访客会随机出现，头顶显示角色名。文件拖给访客暂存后，访客会原地等候，取走后再走。主人开启「随音乐起舞」后，也能和本机访客一起跳。「设置 → 常规 → 桌面人数上限」可选 3–10 人，默认 5 人，包含自己的桌宠。局域网访客和送件干员优先到场，超额时会请单机访客走离。</p>
+<div class="duet"><img src="images/duet.webp" alt="缪尔赛思与阿米娅面对面跳舞"><div><h3>访客来了，可以一起做什么？</h3><p>接待方开启「随音乐起舞」，自己和一位走动中的访客会靠近、面对面跟同一拍跳。休息时一张凳子能背靠背坐两人。访客会坐 1 至 5 分钟。</p></div></div>
+<p class="note"><b>单机随机串门</b>　默认关闭。右键打开「设置 → 常规 → 单机随机串门」后，本机访客会随机出现，头顶显示角色名。文件拖给访客暂存后，访客会原地等候，取走后再走。要留住访客，右键选「加入常驻队列」。「设置 → 常规 → 桌面人数上限」可选 3 至 10 人，默认 5 人，包含所有常驻干员。局域网访客和送件干员优先到场，超额时会请单机访客走离。</p>
 <div class="help"><h3>找回自己的桌宠</h3><p>右键 Mac 菜单栏或 Windows / Linux 托盘里的桌宠图标，选「召回我的桌宠」，她会出现在鼠标所在的屏幕。Linux 桌面没有托盘时，点召回窗口里的按钮也能带她回家。在朋友的电脑上，可以右键访客，选「送回主人身边」。</p><p class="caption"><b>一直显示 0 台？</b>　确认双方都已开启串门。Mac 允许访问本地网络，Windows 防火墙允许桌宠在当前专用网络通信。访客 Wi-Fi 的设备隔离也可能阻止互相发现。</p></div>
 
-<footer><a href="https://github.com/tangjiewei0336/arknights-desktop-pet">项目主页与更新 ↗</a><span class="pg">05 / 07</span></footer></section>
+<footer><a href="https://github.com/tangjiewei0336/arknights-desktop-pet">项目主页与更新 ↗</a><span class="pg">11 / 13</span></footer></section>
 
 <section class="sheet" id="delivery">
 <header><span>明日方舟桌宠　/　使用指南</span><span>暂存与发送</span></header>
@@ -210,7 +359,7 @@ body{font-size:11.5pt;line-height:1.62}
 <div><b>一台收件电脑</b><span>双方完成互信后，悬停头顶文件名可见「点击发送」。点击即可发送，传完前再点可取消。</span></div>
 <div><b>多台收件电脑</b><span>从已信任的在线设备中按头像和名字点选。单边授权时无法传送，对方也不会收到文件清单。</span></div></div>
 <p class="note"><b>信任的范围</b>　这台电脑以后可以直接发文件给你。软件不会扫描文件是否安全，打开前请核实来源和用途。每批最多 1,024 个普通文件，每个不超过 1 GB。</p>
-<footer><span>下一页　自动接收、取走与续传</span><span class="pg">06 / 07</span></footer></section>
+<footer><span>下一页　自动接收、取走与续传</span><span class="pg">12 / 13</span></footer></section>
 
 <section class="sheet" id="receive">
 <header><span>明日方舟桌宠　/　使用指南</span><span>接收与续传</span></header>
@@ -229,5 +378,5 @@ body{font-size:11.5pt;line-height:1.62}
 <div class="panel soft recovery"><h3>传到一半断线了？</h3><p>网络恢复后会尝试续传。如果停在等待状态，发送方可右键头顶文件名，选「继续发送」。重启程序后，重新投递同一批未改动的文件，双方信任仍有效时可复用已传的部分。</p><p>连续 7 天没有成功收发文件，信任会自动到期。要提前撤回，可在「设置 → 局域网与互信」中操作。</p></div>
 
 
-<footer><span><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest">下载最新正式版 ↗</a></span><span class="pg">07 / 07</span></footer></section>
+<footer><span><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest">下载最新正式版 ↗</a></span><span class="pg">13 / 13</span></footer></section>
 </body></html>

@@ -178,6 +178,14 @@ class SettingsDialog(QDialog):
         self.role.setAutoDefault(False)
         self.role.clicked.connect(self.pick_role)
         row(layout, "切换干员", self.role)
+        self.cleanup = QPushButton("清理已安装压缩包")
+        self.cleanup.setMinimumWidth(176)
+        self.cleanup.setAutoDefault(False)
+        self.cleanup.clicked.connect(self.review_archives)
+        detail = label("只清理源 ZIP，保留已安装内容和布置。", self, 12)
+        detail.setWordWrap(True)
+        row(layout, "干员与宿舍资源", self.cleanup, detail)
+        self.cleanup.setAccessibleName(self.cleanup.text())
         if self.desk:
             self.resident_picker = None
             self.residents = QPushButton()
@@ -299,6 +307,17 @@ class SettingsDialog(QDialog):
         self.home.show_role_picker()
         if self.home.role_picker:
             self.home.role_picker.finished.connect(self.refresh)
+
+    def review_archives(self):
+        from deskpet.desktop.archive_cleanup import ArchiveCleanup
+        from deskpet.desktop.resource_import import imports
+
+        queue = imports()
+        if queue.busy or queue.cleaning or queue.prompt is not None:
+            QMessageBox.information(self, "资源正在使用", "请等待当前安装或清理完成后重试。")
+            return
+        self.archive_dialog = ArchiveCleanup(self, queue)
+        self.archive_dialog.show()
 
     def pick_residents(self):
         """编辑当前主控之外的常驻名单，应用后立即更新人数。"""

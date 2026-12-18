@@ -12,6 +12,7 @@ from PySide6.QtCore import QRect, Qt, QUrl
 from PySide6.QtWidgets import QApplication, QWidget
 
 from deskpet.desktop import role_picker
+from deskpet.rooms import dialog as room_dialog
 
 
 class RoleFolderTest(unittest.TestCase):
@@ -55,6 +56,76 @@ class RoleFolderTest(unittest.TestCase):
         picker.show()
         self.app.processEvents()
         return picker
+
+    def room(self, flags=Qt.Tool | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus):
+        self.enterContext(patch.object(room_dialog, "sys", self.system))
+        self.enterContext(patch.object(room_dialog.role_assets, "pack_directory", return_value=self.directory))
+        self.enterContext(patch.object(room_dialog.store, "data_directory", return_value=self.directory.parent.parent))
+        self.owner = QWidget(None, flags)
+        self.addCleanup(self.owner.close)
+        dialog = room_dialog.RoomDialog(self.owner)
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        self.app.processEvents()
+        return dialog
+
+    def test_xwayland_room_does_not_cover_file_manager(self):
+        flags = Qt.Window | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.X11BypassWindowManagerHint
+        room = self.room(flags)
+        self.assertIsNone(room.windowHandle().transientParent())
+        self.assertFalse(room.windowFlags() & (Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus |
+                                               Qt.X11BypassWindowManagerHint))
+        self.assertTrue(room.isModal())
+        self.assertEqual(room.focusWidget(), room.search)
+        self.results = [0]
+        with patch.object(QApplication, "platformName", return_value="xcb"), patch.object(room, "lower") as lower:
+            room.folder.click()
+            self.assertIn(str(self.directory), room.message.text())
+            self.dispatch()
+        lower.assert_called_once()
+        self.open_url.assert_not_called()
+        self.assertTrue(self.directory.is_dir())
+        self.assertIn(str(self.directory), room.message.text())
+        self.assertTrue(room.message.textInteractionFlags() & Qt.TextSelectableByMouse)
+
+    def test_wayland_room_keeps_normal_owner_and_copyable_path_on_failure(self):
+        room = self.room(Qt.Window)
+        self.assertIs(room.parentWidget(), self.owner)
+        self.results = [0, 4, 1]
+        with patch.object(QApplication, "platformName", return_value="wayland"), patch.object(room, "lower") as lower:
+            room.folder.click()
+            self.dispatch()
+            self.assertIn("自动安装", room.message.text())
+            room.folder.click()
+            self.dispatch()
+        lower.assert_not_called()
+        self.assertIn("无法打开", room.message.text())
+        self.assertIn(str(self.directory), room.message.text())
+        self.assertTrue(room.message.textInteractionFlags() & Qt.TextSelectableByMouse)
+
+    def test_room_ignores_late_launches_and_preserves_install_progress(self):
+        room = self.room()
+        self.results = [0, 0]
+        with patch.object(QApplication, "platformName", return_value="xcb"), patch.object(room, "lower") as lower:
+            with (patch.object(role_picker, "monotonic", return_value=1),
+                  patch.object(room_dialog, "monotonic", return_value=20)):
+                room.folder.click()
+                self.dispatch()
+            room.folder.click()
+            room.offline_progress(2, 8)
+            self.dispatch()
+        lower.assert_not_called()
+        self.assertIn("2/8", room.message.text())
+
+    def test_windows_room_keeps_owner_and_native_opener(self):
+        self.system.platform = "win32"
+        room = self.room()
+        self.assertIs(room.parentWidget(), self.owner)
+        room.folder.click()
+        self.open_url.assert_called_once_with(QUrl.fromLocalFile(str(self.directory)))
+        self.assertEqual(self.launches, [])
+        self.assertIn("自动安装", room.message.text())
 
     def test_xwayland_picker_does_not_inherit_the_unmanaged_pet(self):
         flags = Qt.Window | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.X11BypassWindowManagerHint

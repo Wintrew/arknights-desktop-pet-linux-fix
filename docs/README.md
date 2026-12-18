@@ -9,7 +9,7 @@ hide:
 
 # 明日方舟桌宠文档
 
-让干员在桌面上散步、串门、随音乐起舞。查看安装与使用方法，或了解这些动作是怎么做出来的。
+带干员在桌面上散步、串门、随音乐起舞，或从 142 套预设中选一间宿舍，亲手布置。
 
 [阅读使用手册](manual/guide.html){ .md-button .md-button--primary }
 [查阅 API](api/index.md){ .md-button }
@@ -22,6 +22,10 @@ hide:
 
 </div>
 </div>
+
+## 常用操作
+
+[安装离线资源](manual/guide.html#packs) · [清理已安装压缩包](manual/guide.html#cleanup) · [常驻与键盘控制](manual/guide.html#control) · [进入宿舍](manual/guide.html#room) · [布置与存档](manual/guide.html#edit)
 
 ## 开发
 

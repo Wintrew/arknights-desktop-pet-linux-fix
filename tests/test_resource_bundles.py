@@ -1,7 +1,10 @@
+import errno
 from hashlib import sha256
+import os
 from pathlib import Path
 import stat
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
@@ -118,6 +121,37 @@ class ResourceBundlesTest(unittest.TestCase):
         self.assertFalse(result.removable)
         self.assertEqual(original.read_bytes(), b"keep it")
 
+    def test_posix_unsupported_hardlinks_only_omit_redundant_inner_zips(self):
+        first = self.bundle("Arknights-Operators-2.9.0.zip", self.operator)
+        second = self.bundle()
+
+        def unsupported(source, target):
+            raise OSError(errno.EOPNOTSUPP, "links unavailable")
+
+        with patch.object(bundles, "os", SimpleNamespace(name="posix", path=os.path, link=unsupported)):
+            result = bundles.install_bundles()
+        self.assertEqual(result.failures, [])
+        self.assertEqual((result.operators, result.rooms, result.extracted), (1, 1, 0))
+        self.assertEqual({a.path for a in result.removable}, {first, second})
+        self.assertEqual(set(self.inbox.glob("*.zip")), {first, second})
+        self.assertEqual(bundles.delete_verified_archives(result.removable), [])
+        self.assertTrue(store.installed(self.theme))
+        self.assertTrue(roles.role_available(self.role))
+
+    def test_posix_link_error_preserves_concurrent_target_and_source(self):
+        outer = self.bundle()
+
+        def race(source, target):
+            target.write_bytes(b"personal")
+            raise OSError(errno.EPERM, "links unavailable")
+
+        with patch.object(bundles, "os", SimpleNamespace(name="posix", path=os.path, link=race)):
+            result = bundles.install_bundles()
+        self.assertTrue(result.failures)
+        self.assertFalse(result.removable)
+        self.assertTrue(outer.exists())
+        self.assertEqual((self.inbox/self.room.name).read_bytes(), b"personal")
+
     def test_already_installed_rooms_do_not_recreate_archives(self):
         store.install(self.theme, self.room)
         self.bundle()
@@ -126,3 +160,157 @@ class ResourceBundlesTest(unittest.TestCase):
         self.assertEqual(result.skipped, 1)
         self.assertFalse(result.removable)
         self.assertFalse((self.inbox/self.room.name).exists())
+
+    def test_manual_scan_works_without_history_and_never_installs(self):
+        legacy = self.bundle("Arknights-Desktop-Pet-2.8.0-Role-Packs.zip", self.operator)
+        room_bundle = self.bundle()
+        self.assertEqual(bundles.find_installed_archives().removable, [])
+        self.assertFalse(roles.role_available(self.role))
+        self.assertFalse(store.installed(self.theme))
+        result = bundles.install_bundles()
+        self.assertEqual(result.installed, 2)
+        unrelated = self.inbox/"private.zip"
+        with ZipFile(unrelated, "w") as archive:
+            archive.writestr("private.txt", b"private")
+        progress = []
+        with patch.object(roles, "install_role_pack", side_effect=AssertionError("scan installed role")), \
+                patch.object(store, "install", side_effect=AssertionError("scan installed room")):
+            result = bundles.find_installed_archives(progress=lambda n, count: progress.append((n, count)))
+        self.assertEqual(progress[-1], (5, 5))
+        self.assertEqual(result.failures, [])
+        self.assertEqual({a.path for a in result.removable},
+                         {legacy, room_bundle, self.inbox/self.operator.name, self.inbox/self.room.name})
+        self.assertEqual(bundles.delete_verified_archives(result.removable), [])
+        self.assertTrue(unrelated.exists())
+        self.assertTrue(store.installed(self.theme))
+        self.assertTrue(roles.role_available(self.role))
+
+    def test_external_import_remembers_only_selected_copy_and_rejects_replacements(self):
+        renamed = self.root/"download.zip"
+        renamed.write_bytes(self.room.read_bytes())
+        result = bundles.install_bundles(renamed)
+        self.assertEqual(result.rooms, 1)
+        bundles.remember_external_archives(result.removable)
+        self.assertEqual(bundles.find_installed_archives().removable, result.removable)
+        self.assertEqual(bundles.find_installed_archives(self.inbox).removable, [])
+        self.assertEqual({a.path for a in bundles.find_installed_archives(self.root).removable},
+                         {renamed, self.room})
+        replacement = self.root/"replacement"
+        replacement.write_bytes(renamed.read_bytes())
+        replacement.replace(renamed)
+        self.assertFalse(bundles.find_installed_archives().removable)
+        self.assertFalse(bundles.find_installed_archives(renamed).removable)
+        self.assertTrue(bundles.delete_verified_archives(result.removable))
+        self.assertTrue(renamed.exists())
+
+    def test_deletion_rechecks_every_installed_file_even_when_size_unchanged(self):
+        self.bundle("Arknights-Operators-2.9.0.zip", self.operator)
+        self.bundle()
+        bundles.install_bundles()
+        verified = bundles.find_installed_archives().removable
+        self.assertEqual(len(verified), 4)
+        model = roles._cached_pack(self.role)/roles.required_role_files(self.role)[0]
+        model.write_bytes(b"x"*model.stat().st_size)
+        room = store.pack_path(self.theme)
+        room.write_bytes(b"x"*room.stat().st_size)
+        self.assertFalse(bundles.find_installed_archives().removable)
+        self.assertEqual(len(bundles.delete_verified_archives(verified)), 4)
+        self.assertTrue(all(a.path.exists() for a in verified))
+
+    def test_bundled_atlas_may_differ_only_by_line_endings(self):
+        source = self.root/"assets"
+        atlas = source/(roles.pack_id(self.role)+".atlas")
+        lf = b"portrait.png\nsize: 256,256\n"
+        crlf = lf.replace(b"\n", b"\r\n")
+        with patch.object(roles, "ASSET_ROOT", source):
+            for packed, builtin in ((crlf, lf), (lf, crlf)):
+                atlas.write_bytes(packed)
+                roles.build_role_pack(self.role, self.root, assets=source)
+                outer = self.bundle("Arknights-Operators-2.9.0.zip", self.operator)
+                atlas.write_bytes(builtin)
+                verified = bundles.find_installed_archives(outer).removable
+                self.assertEqual([item.path for item in verified], [outer])
+                atlas.write_bytes(builtin.replace(b"256", b"128"))
+                self.assertFalse(bundles.find_installed_archives(outer).removable)
+                self.assertTrue(bundles.delete_verified_archives(verified))
+                self.assertTrue(outer.is_file())
+
+    def test_line_ending_conversion_never_applies_to_binary_assets(self):
+        source = self.root/"assets"
+        image = source/(roles.pack_id(self.role)+".png")
+        image.write_bytes(b"abc\r\nxyz")
+        roles.build_role_pack(self.role, self.root, assets=source)
+        image.write_bytes(b"abc\nxyz")
+        with patch.object(roles, "ASSET_ROOT", source):
+            self.assertFalse(bundles.find_installed_archives(self.operator).removable)
+
+    def test_supplemental_data_or_runtime_files_are_never_removable(self):
+        outer = self.bundle()
+        store.install(self.theme, self.room)
+        self.assertFalse(bundles.find_installed_archives(store.pack_path(self.theme)).removable)
+        with ZipFile(outer, "a") as z:
+            z.writestr("extra.txt", b"retain")
+        self.assertFalse(bundles.find_installed_archives(outer).removable)
+        renamed = self.root/"old-operator.zip"
+        renamed.write_bytes(self.operator.read_bytes())
+        roles.install_role_pack(self.role, self.operator)
+        self.assertEqual(len(bundles.find_installed_archives(renamed).removable), 1)
+        with renamed.open("ab") as output:
+            output.write(b"keep my appended data")
+        self.assertFalse(bundles.find_installed_archives(renamed).removable)
+
+    def test_cancelled_scan_or_deletion_leaves_originals(self):
+        self.bundle()
+        result = bundles.install_bundles()
+        done = []
+        scan = bundles.find_installed_archives(progress=lambda i, n: done.append(i),
+                                                cancelled=lambda: bool(done and done[-1]))
+        self.assertTrue(scan.cancelled)
+        self.assertEqual(scan.removable, [])
+        self.assertTrue(bundles.delete_verified_archives(result.removable, cancelled=lambda: True))
+        self.assertTrue(all(a.path.exists() for a in result.removable))
+
+    def test_cancel_after_final_digest_still_preserves_download(self):
+        item, = bundles.install_bundles(self.room).removable
+        signed = bundles.Archive.signed
+        reads = []
+
+        def finish(archive, check):
+            result = signed(archive, check)
+            if archive.path == self.room:
+                reads.append(archive)
+            return result
+
+        with patch.object(bundles.Archive, "signed", finish):
+            failures = bundles.delete_verified_archives([item], cancelled=lambda: len(reads) == 2)
+        self.assertIn("取消", failures[0])
+        self.assertTrue(self.room.exists())
+
+    def test_verifies_optional_files_even_if_default_role_is_available(self):
+        source = self.root/"assets"
+        optional = next(name for name in roles.role_files(self.role) if name.startswith("portraits/"))
+        extra = source/optional
+        extra.parent.mkdir()
+        extra.write_bytes(b"picture")
+        roles.build_role_pack(self.role, self.root, assets=source)
+        self.assertTrue(bundles.install_bundles(self.operator).operators)
+        self.assertTrue(bundles.find_installed_archives(self.operator).removable)
+        (roles._cached_pack(self.role)/optional).unlink()
+        self.assertTrue(roles.role_available(self.role))
+        self.assertFalse(bundles.find_installed_archives(self.operator).removable)
+        with patch.object(roles, "ASSET_ROOT", source):
+            self.assertTrue(bundles.find_installed_archives(self.operator).removable)
+
+    def test_link_to_an_installed_room_does_not_count_as_an_independent_copy(self):
+        store.install(self.theme, self.room)
+        installed = store.pack_path(self.theme)
+        installed.unlink()
+        try:
+            installed.symlink_to(self.room)
+        except OSError:
+            # Windows without developer mode still supports regular file links.
+            installed.hardlink_to(self.room)
+        saved = bundles.Archive.capture(self.room)
+        self.assertFalse(bundles.find_installed_archives(self.room).removable)
+        self.assertTrue(bundles.delete_verified_archives([saved]))
+        self.assertTrue(self.room.exists())

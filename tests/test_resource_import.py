@@ -1,4 +1,5 @@
 """Verify the offline installer's cleanup prompt with isolated download and cache paths."""
+from hashlib import sha256
 import os
 from pathlib import Path
 import tempfile
@@ -12,6 +13,7 @@ from PySide6.QtCore import QEvent, QFileSystemWatcher, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from deskpet import resource_bundles as bundles
 from deskpet.animation import role_assets
 from deskpet.desktop.resource_import import ResourceImport
 from deskpet.resource_bundles import Archive, BundleResult
@@ -33,11 +35,15 @@ class ResourceImportTest(unittest.TestCase):
         self.addCleanup(self.dispose)
         self.source = role_assets.pack_directory()/"Arknights-Rooms-2.9.0.zip"
         self.source.parent.mkdir()
+        inner = root/"example.zip"
+        with ZipFile(inner, "w") as room:
+            room.writestr("room.json", "{}")
+        self.contents = inner.read_bytes()
+        row = dict(id="example", size=len(self.contents), sha256=sha256(self.contents).hexdigest())
+        self.enterContext(patch.object(store, "catalog", return_value={"example": row}))
         with ZipFile(self.source, "w") as archive:
-            archive.writestr("example.zip", b"example")
-        self.installed = store.data_directory()/"v1"/"example.zip"
-        self.installed.parent.mkdir(parents=True)
-        self.installed.write_bytes(b"example")
+            archive.write(inner, inner.name)
+        self.installed = store.install("example", source=inner)
         self.result = BundleResult(rooms=1, removable=[Archive.capture(self.source)])
 
     def dispose(self):
@@ -70,7 +76,27 @@ class ResourceImportTest(unittest.TestCase):
         delete.click()
         self.drain()
         self.assertIsNone(self.ui.prompt)
-        self.assertEqual(self.installed.read_bytes(), b"example")
+
+    def test_broken_link_or_missing_entry_does_not_hide_a_real_download(self):
+        broken = self.source.with_name("00-broken.zip")
+        try:
+            broken.symlink_to(self.source.with_name("missing"))
+        except OSError:
+            pass  # A concurrently removed file is also skipped without symlink privileges.
+        stat = Path.stat
+
+        def no_follow(path, *args, **kwargs):
+            if path == broken and kwargs.get("follow_symlinks", True):
+                raise AssertionError("attempted to follow a broken link")
+            return stat(path, *args, **kwargs)
+
+        with patch.object(bundles, "_sources", side_effect=lambda root: iter((broken, self.source))), \
+                patch.object(Path, "stat", no_follow):
+            self.assertEqual(set(self.ui._snapshot()), {self.source})
+            self.assertTrue(bundles.has_bundles())
+            self.assertTrue(self.ui.scan())
+            self.drain()
+            self.assertIsNone(self.ui.prompt)
 
     def test_default_and_escape_keep_download(self):
         box = self.prompt()
@@ -98,7 +124,29 @@ class ResourceImportTest(unittest.TestCase):
         neighbor.write_bytes(b"unrelated")
         self.confirm(self.prompt())
         self.assertFalse(self.source.exists())
+        self.assertEqual(self.installed.read_bytes(), self.contents)
         self.assertEqual(neighbor.read_bytes(), b"unrelated")
+        self.warning.assert_not_called()
+
+    def test_changed_install_preserves_download_after_confirmation(self):
+        box = self.prompt()
+        self.installed.write_bytes(b"x"*len(self.contents))
+        self.confirm(box)
+        self.assertTrue(self.source.exists())
+        self.warning.assert_called_once()
+        self.assertIn(self.source.name, self.warning.call_args.args[2])
+
+    def test_shutdown_during_cleanup_cancels_before_removing_the_source(self):
+        copy = bundles._copy
+
+        def stop(*args, **kwargs):
+            self.ui.cancelled.set()
+            return copy(*args, **kwargs)
+
+        with patch.object(bundles, "_copy", side_effect=stop):
+            self.confirm(self.prompt())
+        self.assertTrue(self.ui.cancelled.is_set())
+        self.assertTrue(self.source.exists())
         self.warning.assert_not_called()
 
     def test_replaced_file_is_preserved_after_confirmation(self):

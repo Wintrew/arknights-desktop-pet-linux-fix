@@ -65,9 +65,7 @@ class ResourceImport(QObject):
     @staticmethod
     def _snapshot():
         try:
-            return {p: (s.st_size, s.st_mtime_ns)
-                    for p in role_assets.pack_directory().absolute().iterdir()
-                    if p.suffix.casefold() == ".zip" for s in (p.stat(),)}
+            return {a.path: (a.size, a.mtime_ns) for a in bundles.inbox_archives()}
         except OSError:
             return {}
 
@@ -100,6 +98,8 @@ class ResourceImport(QObject):
             try:
                 result = bundles.install_bundles(source, progress=self.progress.emit,
                                                   cancelled=self.cancelled.is_set)
+                if source is not None and result.removable and not result.cancelled:
+                    bundles.remember_external_archives(result.removable)
             except Exception as error:
                 result = bundles.BundleResult(failures=[str(error)])
             if not self.cancelled.is_set():
@@ -121,7 +121,7 @@ class ResourceImport(QObject):
 
     def offer_cleanup(self, result):
         files = tuple(result.removable)
-        if result.cancelled or (not files and not result.failures):
+        if self.cancelled.is_set() or result.cancelled or (not files and not result.failures):
             return
         parent = QApplication.activeModalWidget()
         if self.watch is None and not parent:
@@ -149,12 +149,18 @@ class ResourceImport(QObject):
             box.addButton(QMessageBox.Ok)
         box.setDetailedText("\n".join(details))
 
+        def clean():
+            try:
+                failures = bundles.delete_verified_archives(files, cancelled=self.cancelled.is_set)
+            except Exception as error:
+                failures = [str(error)]
+            self._cleaned.emit(failures)
+
         def decide(_):
             self.prompt = None
-            if remove is not None and box.clickedButton() is remove:
+            if remove is not None and box.clickedButton() is remove and not self.cancelled.is_set():
                 self.cleaning = True
-                QThreadPool.globalInstance().start(
-                    lambda: self._cleaned.emit(bundles.delete_installed_archives(files)))
+                QThreadPool.globalInstance().start(clean)
             box.deleteLater()
 
         box.finished.connect(decide)
@@ -163,5 +169,5 @@ class ResourceImport(QObject):
     @Slot(object)
     def _after_cleanup(self, failures):
         self.cleaning = False
-        if failures:
+        if failures and not self.cancelled.is_set():
             QMessageBox.warning(QApplication.activeModalWidget(), "部分压缩包已保留", "\n".join(failures[:5]))

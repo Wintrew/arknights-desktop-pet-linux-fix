@@ -1,6 +1,9 @@
 """Install offline operator and furniture ZIPs without extracting arbitrary archive paths."""
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
+import errno
 import hashlib
+from io import BytesIO
+import json
 import os
 from pathlib import Path
 import re
@@ -99,6 +102,15 @@ def _sources(root):
                           key=lambda p: p.name.casefold())
 
 
+def inbox_archives(directory=None):
+    """Inspect entries individually. A broken link or a concurrent move must not hide other ZIPs."""
+    for path in _sources(_directory(directory)):
+        try:
+            yield Archive.inspect(path)
+        except (OSError, ValueError):
+            continue
+
+
 def is_bundle(path):
     return bool(_OPERATORS.fullmatch(path.name) or _ROOMS.fullmatch(path.name))
 
@@ -108,9 +120,9 @@ def has_bundles(directory=None):
     try:
         operators = {roles.pack_filename(r) for r in roles.ROSTER}
         sizes = {row["size"] for row in store.catalog().values()}
-        return any(is_bundle(p)
-                   or p.name in operators or p.stem in store.catalog() or p.stat().st_size in sizes
-                   for p in _sources(_directory(directory)))
+        return any(is_bundle(a.path) or a.path.name in operators
+                   or a.path.stem in store.catalog() or a.size in sizes
+                   for a in inbox_archives(directory))
     except _ERRORS:
         return False
 
@@ -120,31 +132,35 @@ def _members(archive, allowed):
     if archive.size > (len(allowed)+1)*roles._LIMIT:
         raise ValueError("总包超出资源清单的大小限制")
     with ZipFile(archive.path) as source:
-        entries = source.infolist()
-        if len(entries) > 2*len(allowed)+1:
-            raise ValueError("压缩包条目过多")
-        members = {}
-        for entry in entries:
-            name = entry.filename
-            parts = name.removesuffix("/").split("/")
-            kind = stat.S_IFMT(entry.external_attr >> 16)
-            if (entry.orig_filename != name or "\\" in name or ":" in name or len(parts) > 2
-                    or any(p in ("", ".", "..") for p in parts)
-                    or entry.flag_bits & 1 or entry.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
-                    or entry.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                    or kind not in (0, stat.S_IFDIR if entry.is_dir() else stat.S_IFREG)):
-                raise ValueError("总包包含不安全的路径、链接或不支持的条目")
-            if entry.is_dir():
-                if len(parts) != 1 or entry.file_size:
-                    raise ValueError("仅允许一层资源目录")
-                continue
-            filename = parts[-1]
-            if filename not in allowed or filename in members:
-                raise ValueError(f"总包包含未知或重复的小包 {filename}")
-            members[filename] = entry
-        if not members:
-            raise ValueError("总包中未找到可安装的资源包")
-        return members
+        return _member_table(source, allowed)
+
+
+def _member_table(source, allowed):
+    entries = source.infolist()
+    if len(entries) > 2*len(allowed)+1:
+        raise ValueError("压缩包条目过多")
+    members = {}
+    for entry in entries:
+        name = entry.filename
+        parts = name.removesuffix("/").split("/")
+        kind = stat.S_IFMT(entry.external_attr >> 16)
+        if (entry.orig_filename != name or "\\" in name or ":" in name or len(parts) > 2
+                or any(p in ("", ".", "..") for p in parts)
+                or entry.flag_bits & 1 or entry.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
+                or entry.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or kind not in (0, stat.S_IFDIR if entry.is_dir() else stat.S_IFREG)):
+            raise ValueError("总包包含不安全的路径、链接或不支持的条目")
+        if entry.is_dir():
+            if len(parts) != 1 or entry.file_size:
+                raise ValueError("仅允许一层资源目录")
+            continue
+        filename = parts[-1]
+        if filename not in allowed or filename in members:
+            raise ValueError(f"总包包含未知或重复的小包 {filename}")
+        members[filename] = entry
+    if not members:
+        raise ValueError("总包中未找到可安装的资源包")
+    return members
 
 
 def _copy(source, size, check, output=None):
@@ -251,7 +267,15 @@ def _nested(outer, entry, target, role, theme, result, check):
             if os.name == "nt":
                 path.rename(target)
             else:
-                os.link(path, target)
+                try:
+                    os.link(path, target)
+                except OSError as error:
+                    # The independent installed copy is already published. On
+                    # exFAT and some FUSE mounts we can omit this redundant ZIP.
+                    if (error.errno in (errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EXDEV)
+                            and not os.path.lexists(target)):
+                        return None, True
+                    raise
                 path.unlink()
         result.extracted += 1
         return replace(Archive.inspect(target), sha256=digest), installed
@@ -276,10 +300,11 @@ def install_bundles(directory=None, *, progress=None, cancelled=None):
         operators = {roles.pack_filename(r): r for r in roles.ROSTER}
         rooms = {key+".zip": key for key in store.catalog()}
         sizes = {row["size"] for row in store.catalog().values()}
-        for path in _sources(root):
+        archives = (Archive.inspect(root),) if single else inbox_archives(root)
+        for archive in archives:
             check()
+            path = archive.path
             try:
-                archive = Archive.inspect(path)
                 if is_bundle(path):
                     allowed = operators if _OPERATORS.fullmatch(path.name) else rooms
                     members = _members(archive, allowed)
@@ -330,7 +355,7 @@ def install_bundles(directory=None, *, progress=None, cancelled=None):
                                     result.rooms += 1
                             else:
                                 result.skipped += 1
-                            if installed and not (theme and item.path == store.pack_path(theme)):
+                            if installed and item is not None and not (theme and item.path == store.pack_path(theme)):
                                 _check_download(item.path)
                                 result.removable.append(item if item.sha256 else item.signed(check))
                         except _ERRORS as error:
@@ -366,18 +391,301 @@ def install_bundles(directory=None, *, progress=None, cancelled=None):
     return result
 
 
+def _remove_original(item, check):
+    _check_download(item.path)
+    if not item.sha256:
+        raise ValueError("没有核验原文件")
+    if item.signed(check) != item:
+        raise ValueError("压缩包已更改，已保留")
+    check()
+    item.path.unlink()
+
+
 def delete_installed_archives(removable):
     """Call only on explicit confirmation. Never follow links or remove a replacement download."""
     failures = []
     for item in removable:
         try:
-            path = item.path
-            _check_download(path)
-            if not item.sha256:
-                raise ValueError("没有核验原文件")
-            if item.signed(lambda: None) != item:
-                raise ValueError("压缩包已更改，已保留")
-            path.unlink()
+            _remove_original(item, lambda: None)
         except _ERRORS as error:
             failures.append(f"{item.path.name}：{error}")
+    return failures
+
+
+_HISTORY = ".external-archives-v1.json"
+
+
+def _external_archives():
+    """Only revisit specific, signed import sources. Never enumerate a download folder."""
+    path = _directory(None)/_HISTORY
+    if not path.exists():
+        return {}
+    if Archive.inspect(path).size > 4*1024**2:
+        raise ValueError("导入记录过大")
+    data = json.loads(path.read_bytes())
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("files"), list):
+        raise ValueError("导入记录格式无效")
+    records = {}
+    for row in data["files"]:
+        try:
+            item = Archive(**{**row, "path": Path(row["path"])})
+            if (not item.path.is_absolute() or not re.fullmatch("[0-9a-f]{64}", item.sha256)
+                    or any(type(n) is not int for n in (item.size, item.mtime_ns, item.ctime_ns,
+                                                       item.inode, item.device))):
+                raise ValueError("导入记录格式无效")
+            records[item.path] = item
+        except (KeyError, TypeError) as error:
+            raise ValueError("导入记录格式无效") from error
+    return records
+
+
+def remember_external_archives(files):
+    """Record only successful imports supplied by the installer, never a directory scan."""
+    try:
+        inbox = _directory(None)
+        new = {}
+        for item in files:
+            if item.path.parent == inbox or not item.sha256:
+                continue
+            try:
+                _check_download(item.path)
+                item.check()
+                new[item.path] = item
+            except _ERRORS:
+                continue
+        if not new:
+            return
+        records = _external_archives()
+        records.update(new)
+        rows = [dict(asdict(item), path=str(item.path)) for item in list(records.values())[-1024:]]
+        inbox.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=inbox) as work:
+            temp = Path(work)/_HISTORY
+            temp.write_text(json.dumps(dict(version=1, files=rows), ensure_ascii=False), encoding="utf-8")
+            temp.replace(inbox/_HISTORY)
+    except _ERRORS:
+        # History is optional. A damaged history file must not be overwritten
+        # or turn an already completed installation into a failed one.
+        return
+
+
+def _manual_path(path):
+    _check_download(path)
+    if (_redirected(path.parent.lstat()) or path.lstat().st_nlink != 1
+            or path.resolve().is_relative_to(roles.ASSET_ROOT.resolve())):
+        raise ValueError("保留链接和程序资源")
+
+
+def _plain_zip(source, size):
+    """Do not offer to delete archives carrying unrelated metadata, prefixes or trailing data."""
+    offset, directory_size = 0, 0
+    for entry in sorted(source.infolist(), key=lambda e: e.header_offset):
+        if (entry.header_offset != offset or entry.comment or entry.extra or entry.flag_bits & 9
+                or entry.orig_filename != entry.filename or entry.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or entry.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
+            raise ValueError("压缩包含有额外或不支持的数据")
+        length = len(entry.filename.encode("utf-8" if entry.flag_bits & 0x800 else "cp437"))
+        offset += 30+length+entry.compress_size
+        directory_size += 46+length
+    if source.comment or source.start_dir != offset or offset+directory_size+22 != size:
+        raise ValueError("压缩包含有额外数据")
+
+
+def _unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("清单含重复字段")
+    return result
+
+
+class _Installed:
+    """One pass over archives and independent runtime copies. No install or download calls."""
+
+    def __init__(self, cancelled):
+        self.cancelled = cancelled
+        self.operators = {roles.pack_filename(r): r for r in roles.ROSTER}
+        self.rooms = {tid+".zip": tid for tid in store.catalog()}
+        self.digests = {}
+
+    def check(self):
+        if self.cancelled and self.cancelled():
+            raise _Cancelled
+
+    def matches(self, path, spec):
+        self.check()
+        try:
+            item = Archive.inspect(path)
+            if _redirected(path.parent.lstat()):
+                return False
+            if item.size != spec["size"]:
+                # Git ships LF atlases, while some original packs were built on
+                # Windows with CRLF. Reconstruct only the built-in text variant.
+                # The archive and every extracted file still need exact digests.
+                if (path.parent != roles.ASSET_ROOT or path.suffix != ".atlas"
+                        or item.size > min(roles._LIMIT, 2 * spec["size"])):
+                    return False
+                with path.open("rb") as stream:
+                    data = stream.read(item.size + 1)
+                item.check()
+                if len(data) != item.size:
+                    return False
+                if item.size < spec["size"] and b"\r" not in data:
+                    data = data.replace(b"\n", b"\r\n")
+                elif item.size > spec["size"] and data.count(b"\n") == data.count(b"\r\n"):
+                    data = data.replace(b"\r\n", b"\n")
+                return len(data) == spec["size"] and hashlib.sha256(data).hexdigest() == spec["sha256"]
+            if item not in self.digests:
+                self.digests[item] = item.signed(self.check).sha256
+            return self.digests[item] == spec["sha256"]
+        except (OSError, ValueError):
+            return False
+
+    def room(self, tid):
+        if not self.matches(store.pack_path(tid), store.catalog()[tid]):
+            raise ValueError("宿舍尚未完整安装或安装内容已变更")
+
+    def operator(self, source, expected=None):
+        if source.getinfo("manifest.json").file_size > roles._MANIFEST_LIMIT:
+            raise ValueError("干员清单过大")
+        manifest = json.loads(source.read("manifest.json"), object_pairs_hook=_unique_keys)
+        if not isinstance(manifest, dict) or set(manifest) != {"id", "format", "files"}:
+            raise ValueError("干员清单包含未知字段")
+        role = self.operators.get(f'{manifest["id"]}.zip')
+        if role is None or (expected and role != expected):
+            raise ValueError("未收录或不匹配的干员")
+        files, _ = roles._archive_files(source, role)
+        for name, spec in files.items():
+            self.check()
+            if set(spec) != {"size", "sha256"}:
+                raise ValueError("干员文件信息包含未知字段")
+            with source.open(name) as entry:
+                if _copy(entry, spec["size"], self.check) != spec["sha256"]:
+                    raise ValueError("干员源文件损坏")
+        # Do not rely on role_available alone. A basic model may work while
+        # the only copy of an outfit or a preview is still in the downloaded ZIP.
+        folder = roles.pack_directory()
+        key = roles.pack_id(role)
+        for root in (roles.ASSET_ROOT, roles._cached_pack(role), folder/".installed-v1"/key, folder/key):
+            if not root.is_dir() or _redirected(root.lstat()) or _redirected(root.parent.lstat()):
+                continue
+            if root != roles.ASSET_ROOT:
+                if not roles._pack_ready(root, role, files):
+                    continue
+                manifest_file = root/roles._MANIFEST
+                if _redirected(manifest_file.lstat()):
+                    continue
+                cached = roles._check_manifest(json.loads(manifest_file.read_bytes()), role)
+                if any(cached.get(name) != spec for name, spec in files.items()):
+                    continue
+            if all(self.matches(root/name, spec) for name, spec in files.items()):
+                return
+        raise ValueError(f"{role} 的已安装素材不完整或内容不一致")
+
+    def bundle(self, source):
+        files = [entry for entry in source.infolist() if not entry.is_dir()]
+        folders = {e.filename.rpartition("/")[0]+"/" for e in files}
+        if not files or any(e.is_dir() and e.filename not in folders for e in source.infolist()):
+            raise ValueError("未识别的压缩包内容")
+        first = files[0].filename.rpartition("/")[2]
+        allowed = self.operators if first in self.operators else self.rooms
+        for name, entry in _member_table(source, allowed).items():
+            self.check()
+            if not 0 < entry.file_size <= roles._LIMIT:
+                raise ValueError("小包大小超出限制")
+            with source.open(entry) as member:
+                if name in self.rooms:
+                    tid = self.rooms[name]
+                    spec = store.catalog()[tid]
+                    if _copy(member, spec["size"], self.check) != spec["sha256"]:
+                        raise ValueError("宿舍小包校验失败")
+                    self.room(tid)
+                else:
+                    with BytesIO() as buf:
+                        _copy(member, entry.file_size, self.check, buf)
+                        with ZipFile(buf) as inner:
+                            _plain_zip(inner, entry.file_size)
+                            if roles._MANIFEST not in inner.namelist():
+                                raise ValueError("干员小包缺少清单")
+                            self.operator(inner, self.operators[name])
+
+    def verify(self, path, previous=None):
+        self.check()
+        _manual_path(path)
+        item = Archive.inspect(path)
+        if previous and replace(previous, sha256="") != item:
+            raise ValueError("来源文件已被替换")
+        if not 0 < item.size <= (len(self.operators)+1)*roles._LIMIT:
+            raise ValueError("文件大小不符合已知资源包")
+        rooms = [tid for tid, row in store.catalog().items() if row["size"] == item.size]
+        signed = item.signed(self.check) if rooms else None
+        tid = next((tid for tid in rooms if store.catalog()[tid]["sha256"] == signed.sha256), None)
+        if tid:
+            self.room(tid)
+        else:
+            with ZipFile(path) as source:
+                _plain_zip(source, item.size)
+                if roles._MANIFEST in source.namelist():
+                    if item.size > roles._LIMIT:
+                        raise ValueError("干员包过大")
+                    self.operator(source)
+                else:
+                    self.bundle(source)
+        signed = signed or item.signed(self.check)
+        if previous and previous != signed:
+            raise ValueError("来源文件内容已变化")
+        signed.check()
+        return signed
+
+
+def find_installed_archives(directory=None, *, progress=None, cancelled=None):
+    """Return verified redundant downloads. Only the default scan includes remembered imports."""
+    result = BundleResult()
+    try:
+        installed = _Installed(cancelled)
+        installed.check()
+        root = _directory(directory)
+        paths = dict.fromkeys(_sources(root))
+        try:
+            for path, previous in _external_archives().items():
+                if path in paths or (directory is None and os.path.lexists(path)):
+                    paths[path] = previous
+        except _ERRORS as error:
+            result.failures.append(f"无法读取导入记录：{error}")
+        if progress:
+            progress(0, len(paths))
+        for n, (path, previous) in enumerate(paths.items(), 1):
+            try:
+                result.removable.append(installed.verify(path, previous))
+            except _ERRORS as error:
+                result.skipped += 1
+                if (previous or root == path or is_bundle(path) or path.name in installed.operators
+                        or path.name in installed.rooms):
+                    result.failures.append(f"{path.name}：{error}")
+            if progress:
+                progress(n, len(paths))
+        installed.check()
+    except _Cancelled:
+        result.cancelled = True
+        result.removable.clear()
+    except _ERRORS as error:
+        result.failures.append(str(error))
+    return result
+
+
+def delete_verified_archives(files, *, cancelled=None):
+    """After confirmation re-check both the ZIP identity and every installed counterpart."""
+    failures = []
+    try:
+        installed = _Installed(cancelled)
+        for item in dict.fromkeys(files):
+            try:
+                installed.verify(item.path, item)
+                installed.check()
+                _remove_original(item, installed.check)
+            except _ERRORS as error:
+                failures.append(f"{item.path.name}：{error}")
+    except _Cancelled:
+        failures.append("已取消清理，剩余压缩包已保留")
+    except _ERRORS as error:
+        failures.append(str(error))
     return failures
