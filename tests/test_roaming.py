@@ -114,7 +114,7 @@ class RoamingTest(unittest.TestCase):
     def test_tray_window_seating_switch_applies_to_arriving_guests(self):
         """验证托盘修改的窗沿开关也作用于随后到访的角色。"""
         groups = {a.text(): a for a in self.host.tray_menu.actions()}
-        expected = {"召回我的桌宠", "鼠标穿透", "设置", "退出桌宠"}
+        expected = {"召回我的桌宠", "鼠标穿透", "圆凳竞赛", "设置", "退出桌宠"}
         if sys.platform == "win32":
             expected.add("动捕直播间…")
             with patch("deskpet.mocap.studio.Studio") as studio:

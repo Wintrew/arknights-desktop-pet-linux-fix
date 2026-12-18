@@ -1042,8 +1042,8 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertTrue(layout[group-1][2])
         self.assertLess(texts.index("单手招呼"), group)
         self.assertGreater(texts.index("一起坐安洁莉娜的魔法扫帚"), group)
-        first_setting = texts.index("基建宿舍…")
-        self.assertEqual(texts[first_setting+1], "设置")
+        first_setting = texts.index("圆凳竞赛")
+        self.assertEqual(texts[first_setting+1:first_setting+3], ["基建宿舍…", "设置"])
         if sys.platform == "win32":
             first_setting -= 1
             self.assertEqual(texts[first_setting], "动捕直播间…")

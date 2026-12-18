@@ -61,6 +61,7 @@ class RoamingDesktop(QObject):
         super().__init__()
         self.home = home
         self.stool_race = False
+        self.cup = None
         self.settings = home.settings
         self.show_in_fullscreen = self.settings.value("showInFullscreen", True, type=bool)
         self.fullscreen_displays = ()
@@ -126,6 +127,7 @@ class RoamingDesktop(QObject):
         self.tray_passthrough.setCheckable(True)
         self.tray_passthrough.setChecked(home.mouse_passthrough)
         self.tray_passthrough.triggered.connect(lambda checked: self.home.set_mouse_passthrough(checked))
+        self.cup_action = self.tray_menu.addAction("圆凳竞赛", self.toggle_cup)
         self.studio = None
         if sys.platform == "win32":
             self.tray_menu.addAction("动捕直播间…", self.show_studio)
@@ -157,6 +159,22 @@ class RoamingDesktop(QObject):
             except (ValueError, RuntimeError) as error:
                 print(f"无法恢复常驻干员 {name}：{error}", file=sys.stderr)
 
+    def toggle_cup(self):
+        """Use a race-only track and riders. Never change stored gravity or the roster."""
+        from deskpet.desktop.stool_cup import StoolCup
+
+        if self.cup is not None:
+            self.cup.close()
+            return
+        self.cup = StoolCup(self)
+        try:
+            self.cup.start()
+        except (RuntimeError, OSError, ValueError) as error:
+            self.cup.close()
+            QToolTip.showText(QCursor.pos(), str(error))
+            return
+        self.cup_action.setText("退出圆凳竞赛")
+
     def show_studio(self):
         """Open a session independent of visitors, delivery and the saved home outfit."""
         if self.studio is None:
@@ -185,6 +203,8 @@ class RoamingDesktop(QObject):
         self.hidden_screens = () if self.show_in_fullscreen else covered
         if previous or self.hidden_screens:
             for pet in (self.home, *self.visitor_pets, *self.leaving):
+                if self.cup and pet in self.cup.suspended:
+                    continue
                 pet.sync_fullscreen()
         if previous != self.hidden_screens:
             self.files.position()
@@ -233,6 +253,8 @@ class RoamingDesktop(QObject):
 
     def recall_home(self):
         """中断正在进行的社交动作或串门，将本机桌宠带回桌面。"""
+        if self.cup:
+            self.cup.close()
         self.interrupt_actions(self.home)
         if self.net.active:
             self.net.recall()
@@ -354,6 +376,8 @@ class RoamingDesktop(QObject):
 
     def _commit_residents(self, members, created, *, remember=True):
         previous = (self.home, *self.residents)
+        if self.cup and tuple(members) != previous:
+            self.cup.close()
         removed = [pet for pet in previous if pet not in members]
         for pet in members:
             if self.local_guests.pop(pet, None) is not None:
@@ -513,7 +537,7 @@ class RoamingDesktop(QObject):
 
     def local_visit_tick(self):
         """在桌面容量与角色状态允许时生成一个单机来访角色。"""
-        if not self.local_visit_timer.isActive():
+        if self.cup is not None or not self.local_visit_timer.isActive():
             return
         now = time.monotonic()
         for guest, deadline in tuple(self.local_guests.items()):
@@ -1153,6 +1177,8 @@ class RoamingDesktop(QObject):
 
     def close(self):
         """停止局域网服务和本机定时器，并销毁访客与辅助界面。"""
+        if self.cup is not None:
+            self.cup.close()
         self.fullscreen_timer.stop()
         self.social.close()
         if self.studio is not None:

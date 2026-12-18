@@ -2042,7 +2042,7 @@ class Amiya(QWidget):
         unpin = menu.addAction("解除固定") if self.mode == "pinned" else None
         for action in (rest, flip):
             action.setEnabled(not seated and self.surface == DOWN and self.mode in ("walk", "hover"))
-        chair = sheep = race = reverse = None
+        chair = sheep = race = reverse = cup = None
         if stool_race.can_lead(self):
             race = menu.addAction("结束圆凳滑行" if self.desktop.stool_race else "全员圆凳滑行")
             if self.desktop.stool_race:
@@ -2129,6 +2129,9 @@ class Amiya(QWidget):
         else:
             if self.desktop and sys.platform == "win32":
                 menu.addAction("动捕直播间…", self.desktop.show_studio)
+            if self.desktop and self is self.desktop.home:
+                # The transient context menu must not take ownership of the tray action.
+                cup = menu.addAction("圆凳竞赛")
             menu.addAction("基建宿舍…", self.show_room_picker)
             menu.addAction("设置", self.show_settings)
             if self.desktop:
@@ -2152,6 +2155,8 @@ class Amiya(QWidget):
             self.start_rest()
         elif selected == flip:
             self.start_flip()
+        elif cup is not None and selected == cup:
+            self.desktop.toggle_cup()
         elif race is not None and selected == race:
             QToolTip.showText(event.globalPos(), stool_race.toggle(self), self)
         elif reverse is not None and selected == reverse:
