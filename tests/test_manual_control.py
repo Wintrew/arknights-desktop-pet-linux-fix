@@ -107,8 +107,8 @@ class ManualControlTest(unittest.TestCase):
             self.assertTrue(self.control.start())
             name, far, span = scene.VIEWS[index]
             render.assert_called_once()
-            self.assertEqual(render.call_args.kwargs, dict(far_scale=far, span=span))
-            self.assertEqual(self.control.room.camera.projection, render.call_args.kwargs)
+            self.assertEqual(render.call_args.kwargs, dict(frame=False, far_scale=far, span=span))
+            self.assertEqual(self.control.room.camera.projection, dict(far_scale=far, span=span))
             self.assertEqual(self.control.hint.room_view, name)
             self.control.stop()
 

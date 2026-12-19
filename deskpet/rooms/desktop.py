@@ -169,7 +169,8 @@ class DesktopEditor(QWidget):
         if draft != self.view.layout:
             # Bound the interactive raster cost, then redraw at full density on commit.
             frame = (self.original.frame if draft == self.original.layout else
-                     scene.render(draft, min(1280, self.original.frame.image.width()), **self.view.camera.projection))
+                     scene.render(draft, min(1280, self.original.frame.image.width()), frame=False,
+                                  **self.view.camera.projection))
             self._display(draft, frame)
 
     def _display(self, layout, frame):
@@ -225,7 +226,7 @@ class DesktopEditor(QWidget):
                     width = self.original.frame.image.width()
                     frame = self.view.frame
                     if frame.image.width() != width:
-                        frame = scene.render(layout, width, **self.view.camera.projection)
+                        frame = scene.render(layout, width, frame=False, **self.view.camera.projection)
                     store.select(layout)
                     self.original.layout, self.original.frame = layout, frame
                 self.finished.emit(True)

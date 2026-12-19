@@ -98,7 +98,8 @@ class FurnitureControl:
         room = self.control.room
         _, far, span = scene.VIEWS[index]
         z = self.position[1] if self.camera.u is not None else self.rows
-        room.frame = scene.render(room.layout, room.frame.image.width(), far_scale=far, span=span)
+        room.frame = scene.render(room.layout, room.frame.image.width(), far_scale=far, span=span,
+                                  frame=False)
         self.camera.set_projection(far, span)
         self.set_z(z)
         room.view_index = index

@@ -125,6 +125,26 @@ class DesktopRoomTest(unittest.TestCase):
         self.assertFalse(c.active)
         self.assertIsNone(c.edit_button)
 
+    def test_direct_arrange_keeps_the_draft_until_finished(self):
+        """直接布置先按草稿显示，取消不落盘，完成才写入选中的宿舍。"""
+        from deskpet.rooms import store
+        draft = self.layout
+        self.control.stop()
+        store.select(None)
+        self.assertTrue(self.control.start(layout=draft))
+        self.assertIsNone(store.selected())
+        self.control.edit_room()
+        self.app.processEvents()
+        QTest.keyClick(self.control.editor, Qt.Key_Escape)
+        self.app.processEvents()
+        self.assertIsNone(store.selected())
+        self.assertTrue(self.control.start(layout=draft))
+        self.control.edit_room()
+        self.app.processEvents()
+        self.control.editor.action("done")
+        self.app.processEvents()
+        self.assertEqual(store.selected(), draft)
+
     def test_xwayland_editor_is_an_unmanaged_focused_overlay(self):
         """布置层与桌宠同为非托管窗口，压在桌宠上方并保留键盘焦点。"""
         with patch("deskpet.rooms.desktop.x11_bypasses_window_manager", return_value=True):
