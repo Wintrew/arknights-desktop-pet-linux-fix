@@ -116,6 +116,21 @@ def visible_region(image, logical_size=None, bounds=None):
     return QRegion(QBitmap.fromImage(alpha, Qt.ThresholdDither))
 
 
+def region_area(region):
+    """累计区域覆盖的逻辑像素数，用于比较两个遮罩的大小。"""
+    return sum(rect.width()*rect.height() for rect in region)
+
+
+def visible_occlusion(hidden, body):
+    """家具几乎遮住整个人时取消遮挡，避免干员彻底消失后找不回来。"""
+    if hidden.isEmpty() or body.isEmpty():
+        return hidden
+    # 只剩下不到 5% 的轮廓时，看起来已经和完全消失无异；此时把干员画在家具上方。
+    if region_area(hidden.intersected(body)) * 20 >= region_area(body) * 19:
+        return QRegion()
+    return hidden
+
+
 def set_visible_shape(widget, pixels):
     """将窗体命中范围限制到可见像素，空画面时将命中区域移出窗体。"""
     # An empty mask resets a QWidget to its full rectangle. Park the mask
@@ -1095,17 +1110,24 @@ class Amiya(QWidget):
             body_bounds = front.intersected(drag_clip)
         else:
             self.descent.paint(painter, self, corner)
+        hidden = QRegion()
         if self.control.room and self.control.depth > 0:
             # Clear the same pixels in the input and display frame. Name badges
             # are painted later so the player can still find a hidden operator.
             contact = self.control.furniture
             depth = contact.visible_depth if contact else self.control.depth/self.control.span
             hidden = self.control.room.occluded(self.geometry(), depth)
-            if not hidden.isEmpty():
-                painter.setClipRegion(hidden)
-                painter.setCompositionMode(QPainter.CompositionMode_Clear)
-                painter.fillRect(self.rect(), Qt.transparent)
         painter.end()
+        if not hidden.isEmpty():
+            # 家具几乎盖住整个人时改为画在家具上方，保证还能看到并点回干员。
+            body = visible_region(self.frame, self.size(), body_bounds)
+            hidden = visible_occlusion(hidden, body)
+            if not hidden.isEmpty():
+                cutter = QPainter(self.frame)
+                cutter.setClipRegion(hidden)
+                cutter.setCompositionMode(QPainter.CompositionMode_Clear)
+                cutter.fillRect(self.rect(), Qt.transparent)
+                cutter.end()
         self._body_bounds = body_bounds
         self._logical_hit_image = None
         self._body_region = None

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QRect, QRectF
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QRegion
 from PySide6.QtWidgets import QApplication
 
 from deskpet import ROOT
@@ -273,3 +273,17 @@ class PublishedRoomsTest(unittest.TestCase):
         self.assertEqual(scene.default_layout(first), layout)
         store.select(None)
         self.assertIsNone(open_selected(QRect(), 1.))
+
+
+class HiddenOperatorTest(unittest.TestCase):
+    """家具可以挡住干员的一部分，但不能让整个人从桌面上消失。"""
+
+    def test_furniture_may_not_swallow_the_whole_operator(self):
+        from pet import visible_occlusion
+
+        body = QRegion(10, 10, 40, 100)
+        self.assertTrue(visible_occlusion(body, body).isEmpty())
+        self.assertTrue(visible_occlusion(QRegion(10, 10, 40, 96), body).isEmpty())
+        half = QRegion(10, 10, 40, 50)
+        self.assertEqual(visible_occlusion(half, body), half)
+        self.assertTrue(visible_occlusion(QRegion(), body).isEmpty())
