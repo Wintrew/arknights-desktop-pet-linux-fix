@@ -24,6 +24,17 @@ class ControlHintTest(unittest.TestCase):
         self.hint = ControlHint()
         self.addCleanup(self.hint.close)
 
+    def test_xwayland_hint_is_unmanaged_and_above_the_room(self):
+        with patch("deskpet.desktop.control_hint.x11_bypasses_window_manager", return_value=True), \
+                patch.object(QApplication, "platformName", return_value="xcb"):
+            hint = ControlHint()
+        self.addCleanup(hint.close)
+        flags = hint.windowFlags()
+        self.assertTrue(flags & Qt.X11BypassWindowManagerHint)
+        self.assertTrue(flags & Qt.WindowStaysOnTopHint)
+        self.assertFalse(flags & Qt.WindowTransparentForInput)
+        self.assertFalse(flags & Qt.WindowDoesNotAcceptFocus)
+
     def test_click_through_and_position_on_different_work_areas(self):
         hint = self.hint
         for area in (QRect(0, 30, 1280, 740), QRect(0, 0, 800, 600), QRect(-800, -100, 800, 400)):

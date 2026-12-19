@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
 from deskpet.animation.rig import load_library
+from deskpet.desktop.window_edges import x11_bypasses_window_manager
 
 
 _KEY = 26
@@ -38,7 +39,10 @@ class ControlHint(QWidget):
     def __init__(self):
         # Qt's transparent-input flag also blocks key events on X11 and
         # prevents Cocoa panels becoming key. Ignore only the pointer there.
-        flags = Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint
+        # XWayland 下房间浮层是非托管窗口，提示也要非托管并压在房间上方。
+        flags = (Qt.Window | Qt.X11BypassWindowManagerHint
+                 if x11_bypasses_window_manager() else Qt.Tool) \
+            | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint
         native_passthrough = QApplication.platformName() in ("cocoa", "xcb")
         if not native_passthrough:
             flags |= Qt.WindowTransparentForInput
