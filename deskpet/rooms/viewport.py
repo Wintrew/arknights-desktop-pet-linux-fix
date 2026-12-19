@@ -122,8 +122,8 @@ class Room:
         return QRegion(cached[1])
 
 
-def open_selected(area, density, *, view_name="", layout=None):
-    layout = layout if layout is not None else store.selected()
+def open_selected(area, density, *, view_name=""):
+    layout = store.selected()
     if layout is not None:
         return Room(layout, area, density, view_name=view_name)
     return None

@@ -105,7 +105,7 @@ class ManualControl(QObject):
                 x = (partner.root.x()+x)/2
             self.guide.set_shadow(x, width, self.jump.progress, self.platform_height)
 
-    def start(self, layout=None):
+    def start(self):
         pet = self.parent()
         if (self.active or pet.owner or pet.local_guest or (pet.desktop and pet.desktop.home is not pet)
                 or pet.isHidden() or pet.menu_open or pet.passes_mouse_input or pet.pointer_locked()
@@ -131,11 +131,9 @@ class ManualControl(QObject):
         height = surface_floor(self.area, DOWN)-(pet.root.y()-pet.ground_offset())
         from deskpet.rooms import store, viewport
         problem = ""
-        self.drafting = layout is not None
         try:
             self.room = viewport.open_selected(self.area, pet.devicePixelRatioF(),
-                                               view_name=pet.settings.value("room/view", ""),
-                                               layout=layout)
+                                               view_name=pet.settings.value("room/view", ""))
             if self.room:
                 from deskpet.rooms.interaction import FurnitureControl
                 self.furniture = FurnitureControl(self)
@@ -242,16 +240,6 @@ class ManualControl(QObject):
             x = self.room.camera.follow(pet.root.x(), 0., editor.fraction, 0.)
             pet.root = QPointF(x, self.floor+pet.ground_offset())
             return
-        if applied:
-            from deskpet.rooms import store
-            try:
-                store.select(self.room.layout)
-            except store.RoomError as error:
-                self.hint.set_status(str(error))
-            self.drafting = False
-        elif self.drafting:
-            self._revert_draft()
-            return
         self.furniture.fit()
         if applied:
             self.furniture.refresh()
@@ -263,36 +251,6 @@ class ManualControl(QObject):
         self.hint.setFocus(Qt.OtherFocusReason)
         self._sync_target()
         self.order.sync(self.parent())
-
-    def _revert_draft(self):
-        """取消直接布置时回到进入布置前选中的宿舍。"""
-        from deskpet.rooms import store, viewport
-        from deskpet.rooms.interaction import FurnitureControl
-        self.drafting = False
-        layout = store.selected()
-        if layout is None:
-            self.stop()
-            return
-        pet = self.parent()
-        self.room = viewport.open_selected(self.area, pet.devicePixelRatioF(),
-                                           view_name=pet.settings.value("room/view", ""),
-                                           layout=layout)
-        self.guide.room = self.room
-        if self.room:
-            self.room.camera.resize(self.area)
-            self.furniture = FurnitureControl(self)
-        else:
-            self.furniture = None
-        height = surface_floor(self.area, DOWN)-(pet.root.y()-pet.ground_offset())
-        self.depth = min(height, self.span) if height > 10 else 0.
-        self._move(0.)
-        self.guide.update()
-        self._show_hint()
-        self.hint.set_status("已取消桌面修改")
-        self.hint.activateWindow()
-        self.hint.setFocus(Qt.OtherFocusReason)
-        self._sync_target()
-        self.order.sync(pet)
 
     def _set_target(self, target, op=None, *, out_of_range=False):
         """提示和头顶箭头共用一个对象，只在对象改变时重绘干员。"""

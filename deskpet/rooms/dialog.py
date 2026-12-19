@@ -243,7 +243,7 @@ class RoomDialog(QDialog):
         self.offline = imports()
         self.saved = store.layouts()
         self.active = store.selected()
-        self.edit_on_desktop = False
+        self.show_on_desktop = False
         self.installed = {key for key in self.catalog if store.installed(key)}
         self.theme = self.name = self.task = self.requested = None
         self.draft = self.initial = self.drag_preview = None
@@ -780,18 +780,19 @@ class RoomDialog(QDialog):
             return
         try:
             scene.validate_placement(self.draft)
+            store.select(self.draft)
         except store.RoomError as error:
             self.message.setText(str(error))
             return
-        # 直接进入桌面布置，等「完成」时再写入选中的宿舍。
-        self.edit_on_desktop = True
+        # 立即应用并铺到桌面，不再进入需要「完成」的布置层。
+        self.show_on_desktop = True
         self.accept()
 
     def disable_room(self):
         if self.leave_draft():
             self.select(None)
 
-    def select(self, draft, *, edit=False):
+    def select(self, draft):
         try:
             if draft is not None:
                 scene.validate_placement(draft)
@@ -799,7 +800,6 @@ class RoomDialog(QDialog):
         except store.RoomError as error:
             self.message.setText(str(error))
             return
-        self.edit_on_desktop = edit
         self.accept()
 
     def open_pack_directory(self):

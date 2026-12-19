@@ -2249,18 +2249,17 @@ class Amiya(QWidget):
             QMessageBox.warning(self, "基建宿舍", str(error))
             return
         if dialog.exec() == QDialog.Accepted:
-            if dialog.edit_on_desktop:
-                draft = dialog.draft
-                # Let the context menu release the pet before activating keyboard control.
-                QTimer.singleShot(0, lambda: self.enter_room_editor(draft))
+            if dialog.show_on_desktop:
+                # 让右键菜单先释放桌宠，再直接把房间铺到桌面。
+                QTimer.singleShot(0, self.enter_room)
             else:
                 message = "已应用宿舍，双击主控干员进入" if store.selected() else "已关闭宿舍"
                 QToolTip.showText(QCursor.pos(), message, self)
         dialog.deleteLater()
 
-    def enter_room_editor(self, layout=None):
-        if self.control.start(layout=layout) and self.control.room:
-            self.control.edit_room()
+    def enter_room(self):
+        if self.control.start():
+            self.control.hint.set_status("宿舍已铺到桌面 · 按 E 布置家具")
         else:
             QToolTip.showText(QCursor.pos(), "宿舍已应用，双击主控后按 E 布置家具", self)
 
