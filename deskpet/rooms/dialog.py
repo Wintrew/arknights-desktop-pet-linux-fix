@@ -297,7 +297,7 @@ class RoomDialog(QDialog):
         bottom.addWidget(self.cancel)
         self.save_button = _button("保存方案…", self.save)
         bottom.addWidget(self.save_button)
-        self.desktop_button = _button("直接布置", self.apply_and_edit, "accept")
+        self.desktop_button = _button("应用并布置", self.apply_and_edit, "accept")
         self.desktop_button.setToolTip("应用此布置，直接在桌面上拖动家具")
         bottom.addWidget(self.desktop_button)
         self.apply_button = _button("应用宿舍", self.apply)
