@@ -124,6 +124,17 @@ class DesktopRoomTest(unittest.TestCase):
         self.assertFalse(c.active)
         self.assertIsNone(c.edit_button)
 
+    def test_x11_editing_lets_the_pointer_through_the_pet(self):
+        """布置时桌宠不再抢占鼠标，家具在干员身下也能拖动。"""
+        with patch.object(QApplication, "platformName", return_value="xcb"), \
+                patch("deskpet.desktop.window_edges.ignore_x11_pointer") as ignore, \
+                patch("deskpet.desktop.window_edges.restore_x11_pointer") as restore:
+            ed = self.enter()
+            ignore.assert_any_call(int(self.pet.winId()))
+            QTest.keyClick(ed, Qt.Key_Escape)
+            self.app.processEvents()
+            restore.assert_called_once_with(int(self.pet.winId()))
+
     def test_blocked_step_and_drag_do_not_change_history_or_selection(self):
         ed = self.enter()
         ed.bar.added.emit(THEME, "seat")
