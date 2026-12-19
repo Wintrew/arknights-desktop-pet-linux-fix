@@ -17,6 +17,13 @@ class WindowEdge(NamedTuple):
     seatable: bool = True
 
 
+def x11_bypasses_window_manager():
+    """XWayland 下需要精确位置和层级的浮层改为非托管窗口。"""
+    return (sys.platform.startswith("linux") and QGuiApplication.platformName() == "xcb"
+            and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET")
+                 or os.environ.get("XDG_SESSION_TYPE") == "wayland"))
+
+
 class _MacWindow(ct.Structure):
     _fields_ = [("id", ct.c_uint32), ("x", ct.c_int), ("y", ct.c_int),
                 ("width", ct.c_int), ("height", ct.c_int), ("seatable", ct.c_int)]
@@ -302,20 +309,6 @@ def ignore_x11_pointer(wid):
         if display.has_extension("SHAPE"):
             window = display.create_resource_object("window", wid)
             window.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
-            display.flush()
-    except (error.DisplayError, error.ConnectionClosedError, OSError):
-        _layer_display.cache_clear()
-
-
-def restore_x11_pointer(wid):
-    """恢复窗口默认输入区域，让桌宠在结束布置后重新接收鼠标。"""
-    from Xlib import error
-    from Xlib.ext import shape
-    try:
-        display = _layer_display()
-        if display.has_extension("SHAPE"):
-            window = display.create_resource_object("window", wid)
-            window.shape_mask(shape.SO.Set, shape.SK.Input, 0, 0, 0)
             display.flush()
     except (error.DisplayError, error.ConnectionClosedError, OSError):
         _layer_display.cache_clear()

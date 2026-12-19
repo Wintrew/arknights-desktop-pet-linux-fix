@@ -5,6 +5,8 @@ from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QRegion
 from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
+from deskpet.desktop.window_edges import x11_bypasses_window_manager
+
 from . import scene, store
 from .toolbar import EditBar
 
@@ -48,7 +50,12 @@ class DesktopEditor(QWidget):
     finished = Signal(bool)
 
     def __init__(self, room, fraction):
-        super().__init__(None, _TOOL)
+        # XWayland 下桌宠是非托管窗口，编辑层也必须非托管并压在桌宠之上，
+        # 才能像 Windows 的分层窗口一样既透出干员又接收家具上的点击。
+        flags = (Qt.Window | Qt.X11BypassWindowManagerHint
+                 if x11_bypasses_window_manager() else Qt.Tool) \
+            | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint
+        super().__init__(None, flags)
         self.setWindowTitle("桌面布置")
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setMouseTracking(True)

@@ -1,28 +1,23 @@
 """Two mouse-transparent perspective lines on the desktop floor."""
 import math
-import os
 import sys
 
 from PySide6.QtCore import QLineF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QGradient, QLinearGradient, QPainter, QPen, QRadialGradient, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
+from deskpet.desktop.window_edges import x11_bypasses_window_manager
+
 
 FAR_SCALE = .60
-
-
-def _x11_unmanaged():
-    """XWayland 下让房间浮层像 Windows 分层窗口一样由程序自己摆放。"""
-    return (sys.platform.startswith("linux") and QApplication.platformName() == "xcb"
-            and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET")
-                 or os.environ.get("XDG_SESSION_TYPE") == "wayland"))
 
 
 class DepthGuide(QWidget):
     """仅为脚下可走动的区域分配窗口，蓝点标出当前深度。"""
 
     def __init__(self):
-        flags = (Qt.Window | Qt.X11BypassWindowManagerHint if _x11_unmanaged() else Qt.Tool) \
+        flags = (Qt.Window | Qt.X11BypassWindowManagerHint
+                 if x11_bypasses_window_manager() else Qt.Tool) \
             | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowTransparentForInput \
             | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint
         super().__init__(None, flags)

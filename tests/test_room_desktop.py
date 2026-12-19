@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog
 
 from deskpet.rooms import scene, store
+from deskpet.rooms.desktop import DesktopEditor
 from pet import Amiya
 
 
@@ -124,16 +125,15 @@ class DesktopRoomTest(unittest.TestCase):
         self.assertFalse(c.active)
         self.assertIsNone(c.edit_button)
 
-    def test_x11_editing_lets_the_pointer_through_the_pet(self):
-        """布置时桌宠不再抢占鼠标，家具在干员身下也能拖动。"""
-        with patch.object(QApplication, "platformName", return_value="xcb"), \
-                patch("deskpet.desktop.window_edges.ignore_x11_pointer") as ignore, \
-                patch("deskpet.desktop.window_edges.restore_x11_pointer") as restore:
-            ed = self.enter()
-            ignore.assert_any_call(int(self.pet.winId()))
-            QTest.keyClick(ed, Qt.Key_Escape)
-            self.app.processEvents()
-            restore.assert_called_once_with(int(self.pet.winId()))
+    def test_xwayland_editor_is_an_unmanaged_focused_overlay(self):
+        """布置层与桌宠同为非托管窗口，压在桌宠上方并保留键盘焦点。"""
+        with patch("deskpet.rooms.desktop.x11_bypasses_window_manager", return_value=True):
+            editor = DesktopEditor(self.control.room, .5)
+        self.addCleanup(editor.deleteLater)
+        flags = editor.windowFlags()
+        self.assertTrue(flags & Qt.X11BypassWindowManagerHint)
+        self.assertTrue(flags & Qt.WindowStaysOnTopHint)
+        self.assertFalse(flags & Qt.WindowDoesNotAcceptFocus)
 
     def test_blocked_step_and_drag_do_not_change_history_or_selection(self):
         ed = self.enter()

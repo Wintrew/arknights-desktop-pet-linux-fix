@@ -207,18 +207,9 @@ class ManualControl(QObject):
         self.editor.finished.connect(self._finish_edit)
         self.editor.arrange(self.area, surface_floor(self.area, DOWN))
         self.editor.show()
-        self._editor_pointer(True)
         self.order.sync(pet)
         self.editor.activateWindow()
         self.editor.setFocus(Qt.OtherFocusReason)
-
-    def _editor_pointer(self, editing):
-        """X11 下布置家具时让鼠标穿过桌宠，落到房间编辑层上。"""
-        if QApplication.platformName() != "xcb":
-            return
-        from deskpet.desktop.window_edges import ignore_x11_pointer, restore_x11_pointer
-        wid = int(self.parent().winId())
-        (ignore_x11_pointer if editing else restore_x11_pointer)(wid)
 
     def _preview_room(self):
         if not self.active or not self.editor:
@@ -238,7 +229,6 @@ class ManualControl(QObject):
         editor.hide()
         editor.deleteLater()
         self.editor = None
-        self._editor_pointer(False)
         pet = self.parent()
         self.area = pet.display.availableGeometry()
         self.room = self.guide.room = editor.original
