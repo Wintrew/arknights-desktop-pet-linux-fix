@@ -7,6 +7,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from deskpet.desktop.depth_guide import DepthGuide
@@ -108,6 +109,28 @@ class DepthGuideTest(unittest.TestCase):
         self.assertAlmostEqual(guide.marks[0].y()+guide.y(), 693.)
         guide.set_shadow(-600., 90., .5)
         self.assertAlmostEqual(guide._shadow_rect().center().y()+guide.y(), 693.)
+
+    def test_room_overlay_is_clipped_to_its_visible_pixels(self):
+        """房间四周的透明边距不能进入窗口遮罩，否则 Linux 上会显示成黑边。"""
+        image = QImage(400, 240, QImage.Format_RGBA8888)
+        image.fill(Qt.transparent)
+        painter = QPainter(image)
+        painter.fillRect(40, 24, 320, 192, QColor("#202020"))
+        painter.end()
+        guide = self.guide
+        guide.room = SimpleNamespace(camera=SimpleNamespace(far_scale=.68),
+                                     rect=QRectF(-1200, 200, 400, 240),
+                                     position=lambda base: None,
+                                     paint=lambda painter, pos: None,
+                                     frame=SimpleNamespace(image=image))
+        guide.present(self.area, 593., 793., 693.)
+        mask = guide.mask()
+        self.assertFalse(mask.isEmpty())
+        self.assertFalse(mask.contains(QPoint(0, 0)))
+        self.assertFalse(mask.contains(QPoint(10, 10)))
+        self.assertTrue(mask.contains(QPoint(200, 120)))
+        self.assertLess(mask.boundingRect().width(), guide.width())
+        self.assertLess(mask.boundingRect().height(), guide.height())
 
     def test_only_old_and_new_shadow_areas_are_updated_and_hiding_clears_it(self):
         guide = self.guide

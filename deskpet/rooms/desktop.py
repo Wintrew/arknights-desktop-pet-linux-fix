@@ -62,6 +62,8 @@ class DesktopEditor(QWidget):
         self.index = -1
         self.drag = self.pan = None
         self.target = QRectF()
+        self._mask_key = None
+        self._mask_shape = QRegion()
         self.name = next((n for n, saved in store.layouts().items() if saved == room.layout), "")
         self.bar = EditBar(self, room.layout)
         self.bar.picked.connect(self.pick)
@@ -94,6 +96,18 @@ class DesktopEditor(QWidget):
         self._place(self.minimum, area.left())
         self.message()
 
+    def _room_mask(self):
+        """房间图片的可见像素，避免透明边距在 Linux 上发黑。"""
+        rect = self.view.rect.translated(-self.pos()).toAlignedRect()
+        image = self.view.frame.image
+        if rect.isEmpty() or image.isNull():
+            return QRegion()
+        key = (id(image), rect.width(), rect.height())
+        if key != self._mask_key:
+            self._mask_shape = scene.opaque_region(image, rect.size())
+            self._mask_key = key
+        return self._mask_shape.translated(rect.topLeft())
+
     def _place(self, width, left):
         cam = self.view.camera
         cam.zoom = width / cam.rest_width
@@ -112,7 +126,7 @@ class DesktopEditor(QWidget):
         self.target = self.view.rect.translated(-self.pos())
         # Nonzero alpha is needed for hit testing on layered Windows windows.
         # Keep the rest of the desktop, including the side gutters, accessible.
-        region = QRegion(room.translated(-self.pos())) | self.bar.geometry() | self.hint.geometry()
+        region = self._room_mask() | self.bar.geometry() | self.hint.geometry()
         if self.mask() != region:
             self.setMask(region)
         self.changed.emit()

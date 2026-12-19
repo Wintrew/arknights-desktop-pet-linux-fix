@@ -7,8 +7,8 @@ import math
 import struct
 from zipfile import BadZipFile, ZipFile
 
-from PySide6.QtCore import QRect, QRectF
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtGui import QBitmap, QColor, QImage, QPainter, QRegion
 
 from . import placement, store, raster
 from .placement import CEILING, HEIGHT, WALL, footprint as _footprint
@@ -360,6 +360,22 @@ def render(layout, width=1200, *, far_scale=FAR_SCALE, span=SPAN, foreground=-1,
         return _render(layout, int(width), far_scale, span, foreground, drag)
     except _ERRORS as error:
         raise store.RoomError(f"无法绘制当前房间：{error}") from error
+
+
+def opaque_region(image, size):
+    """把一帧房间的非透明像素换算成逻辑坐标下的遮罩区域。
+
+    房间外沿留有透明边距，叠在桌面上的浮层若整块参与合成，缺少
+    合成器时这些边距会显示成黑色，并挡住下面的窗口和干员。
+    """
+    if image is None or image.isNull() or size.isEmpty():
+        return QRegion()
+    mask = image.createAlphaMask(Qt.ThresholdDither)
+    if mask.size() != size:
+        mask = mask.scaled(size, Qt.IgnoreAspectRatio, Qt.FastTransformation)
+    # 黑像素表示保留，白像素表示透明。
+    mask.setColorTable([0xffffffff, 0xff000000])
+    return QRegion(QBitmap.fromImage(mask))
 
 
 class Drag:

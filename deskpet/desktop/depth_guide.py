@@ -1,22 +1,31 @@
 """Two mouse-transparent perspective lines on the desktop floor."""
 import math
+import os
 import sys
 
 from PySide6.QtCore import QLineF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QGradient, QLinearGradient, QPainter, QPen, QRadialGradient, QRegion
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 
 FAR_SCALE = .60
+
+
+def _x11_unmanaged():
+    """XWayland 下让房间浮层像 Windows 分层窗口一样由程序自己摆放。"""
+    return (sys.platform.startswith("linux") and QApplication.platformName() == "xcb"
+            and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET")
+                 or os.environ.get("XDG_SESSION_TYPE") == "wayland"))
 
 
 class DepthGuide(QWidget):
     """仅为脚下可走动的区域分配窗口，蓝点标出当前深度。"""
 
     def __init__(self):
-        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-                         | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
-                         | Qt.NoDropShadowWindowHint)
+        flags = (Qt.Window | Qt.X11BypassWindowManagerHint if _x11_unmanaged() else Qt.Tool) \
+            | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowTransparentForInput \
+            | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint
+        super().__init__(None, flags)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -26,6 +35,43 @@ class DepthGuide(QWidget):
         self._shadow = None
         self.room = None
         self._room_rect = QRectF()
+        self._mask_key = None
+        self._mask_shape = QRegion()
+        self._mask_region = QRegion()
+
+    def _room_mask(self):
+        """房间帧的可见像素，按当前窗口本地坐标返回。"""
+        frame = getattr(self.room, "frame", None) if self.room else None
+        if frame is None or frame.image.isNull():
+            return QRegion()
+        rect = self.room.rect.translated(-self.pos()).toAlignedRect()
+        if rect.isEmpty():
+            return QRegion()
+        key = (id(frame.image), rect.width(), rect.height())
+        if key != self._mask_key:
+            from deskpet.rooms import scene
+            self._mask_shape = scene.opaque_region(frame.image, rect.size())
+            self._mask_key = key
+        return self._mask_shape.translated(rect.topLeft())
+
+    def _apply_room_mask(self):
+        """把浮层裁到房间实体，透明边距不再被合成器画成黑块。"""
+        region = self._room_mask() if self.room else QRegion()
+        if region == self._mask_region:
+            return
+        self._mask_region = region
+        if region.isEmpty():
+            self.clearMask()
+        else:
+            self.setMask(region)
+        self._ignore_pointer()
+
+    def _ignore_pointer(self):
+        """X11 下强制空输入区域，保证房间上方的干员仍可点击。"""
+        if QApplication.platformName() != "xcb":
+            return
+        from deskpet.desktop.window_edges import ignore_x11_pointer
+        ignore_x11_pointer(int(self.winId()))
 
     def present(self, area: QRect, top_y: float, bottom_y: float, foot_y: float):
         """所有参数均为桌面逻辑坐标，移动时只重绘新旧标记附近。"""
@@ -64,8 +110,10 @@ class DepthGuide(QWidget):
             self.marks = marks
             dirty |= self._shadow_rect().toAlignedRect()
             self.update(dirty)
+        self._apply_room_mask()
         if not self.isVisible():
             self.show()
+            self._ignore_pointer()
 
     def set_shadow(self, x: float | None, width: float = 0., progress: float = 0., elevation: float = 0.):
         """按地面或家具表面的屏幕高度投影，落地后传 None 清除。"""
