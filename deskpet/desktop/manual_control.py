@@ -95,7 +95,11 @@ class ManualControl(QObject):
 
     def _show_guide(self, partner=None):
         base = surface_floor(self.area, DOWN)
+        was = self.guide.isVisible()
         self.guide.present(self.area, base-self.span, base, base-self.depth)
+        if not was:
+            # show() raises the room above the pet; restore the room/pet order.
+            self.order.sync(self.parent(), force=True)
         if self.jump:
             pet = self.parent()
             x = pet.root.x()
@@ -169,7 +173,10 @@ class ManualControl(QObject):
             self.furniture.update_hint()
         pet = self.parent()
         self.hint.race = (pet.desktop.stool_race if stool_race.can_lead(pet) else None)
+        was = self.hint.isVisible()
         self.hint.present(self.area, tuple(label for label, _ in SOLO), tuple(label for label, _ in PAIRED))
+        if not was:
+            self.order.sync(pet, force=True)
         if self.room:
             if self.edit_button is None:
                 from deskpet.rooms.desktop import EditButton

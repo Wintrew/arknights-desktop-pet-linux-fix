@@ -84,7 +84,7 @@ class DepthOrder:
     def clear(self):
         self._order = ()
 
-    def sync(self, pet):
+    def sync(self, pet, *, force=False):
         pair = pet.desktop.pair_contact if pet.desktop else None
         if QApplication.activePopupWidget() or QApplication.activeModalWidget():
             self.clear()
@@ -107,7 +107,7 @@ class DepthOrder:
         # Cache native IDs only. The same Qt object may recreate its surface,
         # and a departed visitor must not stay alive through this cache.
         order = tuple(int(w.winId()) for w in visible)
-        if order == self._order:
+        if not force and order == self._order:
             return
         self._order = order
         if QApplication.platformName() == "windows":
