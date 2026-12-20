@@ -1,5 +1,6 @@
 import math
 import os
+import time
 import unittest
 from types import SimpleNamespace
 from threading import Event
@@ -333,3 +334,42 @@ class MusicTest(unittest.TestCase):
             for i in range(90):
                 pet.dance_tick(.02, now+(i+1)*.02, floor)
             self.assertEqual(pet.mode,"walk")
+
+    def test_resting_pet_gets_up_and_dances_when_music_starts(self):
+        """验证长凳休息时音乐响起会先起身，随后进入舞步。"""
+        app = QApplication.instance() or QApplication([])
+        pet = Amiya("阿米娅", size=100, outfit="")
+        self.addCleanup(pet.close)
+        self.addCleanup(pet.rig.close)
+        pet.timer.stop()
+        pet.last_time = time.monotonic()
+        pet.start_rest(automatic=True)
+        self.assertEqual(pet.mode, "rest")
+        pet.music = SimpleNamespace(stop_event=Event(), error="")
+        for _ in range(150):
+            pet.music.state = Rhythm(time.monotonic(), pet.last_time, .5, True, .77)
+            pet.tick()
+            if pet.mode == "dance" and pet.dance_blend > .5:
+                break
+        self.assertEqual(pet.mode, "dance")
+        self.assertGreater(pet.dance_blend, .5)
+
+    def test_dancer_keeps_dancing_with_the_cursor_over_the_body(self):
+        """验证指针停在角色身上时舞步继续，不会退回行走姿态。"""
+        app = QApplication.instance() or QApplication([])
+        pet = Amiya("阿米娅", size=100, outfit="")
+        self.addCleanup(pet.close)
+        self.addCleanup(pet.rig.close)
+        pet.timer.stop()
+        pet.last_time = time.monotonic()
+        pet.music = SimpleNamespace(stop_event=Event(), error="")
+        pet.music.state = Rhythm(time.monotonic(), pet.last_time, .5, True, .77)
+        with patch.object(pet, "input_contains", return_value=True):
+            pet.tick()
+            self.assertEqual(pet.mode, "dance")
+            pet.dance_blend = 1.
+            for _ in range(20):
+                pet.music.state = Rhythm(time.monotonic(), pet.last_time, .5, True, .77)
+                pet.tick()
+        self.assertEqual(pet.mode, "dance")
+        self.assertEqual(pet.dance_blend, 1.)

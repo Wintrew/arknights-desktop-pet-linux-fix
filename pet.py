@@ -359,6 +359,8 @@ class Amiya(QWidget):
         self.file_drag_over = False
         self.setAcceptDrops(not self.mouse_passthrough)
         self.music = None
+        self.music_heard = False
+        self.dance_over = False
         self.dance_blend = self.dance_steps = self.dance_accent = 0.
         self.dance_phrase = None
         self.dance_target = 0.
@@ -2493,7 +2495,8 @@ class Amiya(QWidget):
             state = self.music.state if self.music and not self.music.stop_event.is_set() else Rhythm()
         playing = now-state.audible < .85
         if self.mode != "dance":
-            if self.mode != "walk" or not playing or self.menu_open:
+            # 鼠标还停在角色身上时也可以直接起跳，不必先把指针移开。
+            if self.mode not in ("walk", "hover") or not playing or self.menu_open:
                 return False
             if not external:
                 self.interactionStarted.emit()
@@ -3691,6 +3694,15 @@ class Amiya(QWidget):
             return
         if self.mode == "rest" and self.rest_until is not None and now >= self.rest_until:
             self.start_rise()
+        # 正在长凳休息时音乐响起，先起身再进入舞步；同一段音乐里主动坐下则保持坐姿。
+        listening = bool(self.music and not self.music.stop_event.is_set()
+                         and now-self.music.state.audible < .85)
+        if listening and not self.music_heard:
+            self.music_heard = True
+            if self.mode == "rest":
+                self.start_rise()
+        elif not listening:
+            self.music_heard = False
         if self.mode in ("rest", "rise"):
             self.advance_rest(dt, self.rest_area(), redraw=False)
             self.timer.render(self.rig.draw, self.redraw)
@@ -3716,8 +3728,11 @@ class Amiya(QWidget):
         on_floor = self.surface == DOWN
         if on_floor and self.mode == "walk" and self.desktop and self.desktop.files.recover_packet(self, dt, area):
             return
-        if not self.mouse_passthrough and self.mode == "dance" and self.input_contains(self.mapFromGlobal(cursor.toPoint())):
+        # 指针在音乐开始时就停在角色身上时保持起舞；从外面移进来才停下，方便互动。
+        over_body = not self.mouse_passthrough and self.input_contains(self.mapFromGlobal(cursor.toPoint()))
+        if self.mode == "dance" and over_body and not self.dance_over:
             self.mode = "walk"
+        self.dance_over = over_body
         tickle = self.tickle_phase(now) if self.mode in ("walk", "hover") else None
         tickling = tickle is not None
         self.update_hover(cursor, dt, tickling=tickling)
