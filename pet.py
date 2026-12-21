@@ -51,7 +51,7 @@ from deskpet.animation.wheelchair import RUNNING_PUSHERS, UOFFICIAL, has_fixed_s
 from deskpet.desktop.sprint import Sprint
 from deskpet.desktop import stool_race
 from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
-from deskpet.desktop.window_edges import HostLayer, raise_overlay, reveal_windows_overlay, visible_windows, window_exists
+from deskpet.desktop.window_edges import HostLayer, linux_session, raise_overlay, reveal_windows_overlay, visible_windows, window_exists
 from deskpet.desktop.window_hang import WindowHang
 from deskpet.desktop.window_highlight import WindowHighlight
 from deskpet.desktop.window_descent import WindowDescent
@@ -73,9 +73,16 @@ def clamp(value, low, high):
 
 
 def configure_linux_display(env, check_assets=False):
-    """根据会话环境选择 Qt 的显示后端，资源检查可在无屏幕时运行。"""
+    """启动时识别 X11/Wayland 会话，选择能自由定位桌宠的 Qt 后端。
+
+    原生 Wayland 由合成器决定窗口坐标，桌宠无法行走或坐上窗口；
+    Wayland 会话因此通过 XWayland 的 xcb 后端运行，X11 会话直接使用 X11。
+    """
     if env.get("QT_QPA_PLATFORM"):
         return
+    session = linux_session(env)
+    if session == "x11" and not env.get("DISPLAY"):
+        raise SystemExit("检测到 X11 会话，但没有找到 DISPLAY。请确认 X 服务器正在运行。")
     if env.get("DISPLAY"):
         env["QT_QPA_PLATFORM"] = "xcb"
     elif check_assets:
@@ -3884,9 +3891,9 @@ def run_desktop(app, role=None):
 
 
 if __name__ == "__main__":
-    wayland_message = ("原生 Wayland 桌面由合成器决定窗口位置，桌宠无法沿屏幕行走或跨屏。"
-                       "请启用 XWayland 后重启桌宠，或登录 X11 桌面。"
-                       "如果已启用 XWayland 并手动选择了 Qt 平台，请使用 QT_QPA_PLATFORM=xcb。")
+    wayland_message = ("原生 Wayland 由合成器决定窗口位置，桌宠会停在固定位置，无法行走、跨屏或坐上窗口。"
+                       "默认启动会自动使用 XWayland；如果手动设置了 QT_QPA_PLATFORM=wayland，"
+                       "请改为 xcb 或取消该变量。")
     if sys.platform.startswith("linux"):
         from deskpet.desktop.autostart import APP_ID, install_menu_launcher
 

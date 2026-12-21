@@ -15,6 +15,7 @@ from deskpet.desktop.frame_rate import FRAME_RATES
 from deskpet.desktop.residents import MAX_RESIDENTS
 from deskpet.desktop.screen_edges import EDGE_LABELS
 from deskpet.desktop.updates import REPOSITORY_URL, ReleaseChecker
+from deskpet.desktop.window_edges import linux_session
 from deskpet.network.file_widgets import DIALOG_STYLE, TrustPanel, label
 
 
@@ -94,6 +95,15 @@ def section(layout, title):
     heading = label(title, layout.parentWidget(), 14, True)
     heading.setObjectName("section")
     layout.addWidget(heading)
+
+
+def display_backend(backend):
+    """说明 Linux 桌宠当前使用的显示后端和会话类型。"""
+    if backend == "xcb":
+        return "XWayland（Wayland 会话）" if linux_session() == "wayland" else "X11"
+    if backend == "wayland":
+        return "原生 Wayland（窗口位置由合成器决定）"
+    return backend
 
 
 class ChoiceBox(QComboBox):
@@ -382,6 +392,9 @@ class SettingsDialog(QDialog):
         self.update_status = label("", self, 12)
         self.update_status.setWordWrap(True)
         row(layout, f"当前版本 {self.updates.version or '未知'}", self.check_update, self.update_status)
+        backend = QApplication.platformName()
+        if backend in ("xcb", "wayland"):
+            row(layout, "显示后端", label(display_backend(backend), self, 12))
         self.open_release = QPushButton()
         self.open_release.clicked.connect(self.updates.open_release)
         row(layout, "GitHub 发布页", self.open_release)

@@ -12,6 +12,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya, configure_linux_display, pet_window_flags, visible_region
+from deskpet.desktop.window_edges import linux_session
 from deskpet.network.roaming_ui import RoamingDesktop
 
 
@@ -31,6 +32,9 @@ class LinuxDesktopTest(unittest.TestCase):
             ({"QT_QPA_PLATFORM": "offscreen"}, "offscreen"),
             ({"WAYLAND_DISPLAY": "wayland-1"}, "wayland"),
             ({"WAYLAND_SOCKET": "5"}, "wayland"),
+            ({"XDG_SESSION_TYPE": "x11", "DISPLAY": ":1", "WAYLAND_DISPLAY": "wayland-0"}, "xcb"),
+            ({"XDG_SESSION_TYPE": "wayland", "DISPLAY": ":1"}, "xcb"),
+            ({"XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0"}, "wayland"),
         ):
             with self.subTest(original=original):
                 env = original.copy()
@@ -41,6 +45,22 @@ class LinuxDesktopTest(unittest.TestCase):
         self.assertEqual(env["QT_QPA_PLATFORM"], "offscreen")
         with self.assertRaisesRegex(SystemExit, "图形桌面"):
             configure_linux_display({})
+        with self.assertRaisesRegex(SystemExit, "DISPLAY"):
+            configure_linux_display({"XDG_SESSION_TYPE": "x11", "WAYLAND_DISPLAY": "wayland-0"})
+
+    def test_linux_session_detection_prefers_the_session_type(self):
+        """验证会话类型优先于残留的 Wayland 环境变量。"""
+        cases = (
+            ({"XDG_SESSION_TYPE": "x11", "WAYLAND_DISPLAY": "wayland-0"}, "x11"),
+            ({"XDG_SESSION_TYPE": "wayland", "DISPLAY": ":0"}, "wayland"),
+            ({"WAYLAND_DISPLAY": "wayland-0"}, "wayland"),
+            ({"WAYLAND_SOCKET": "5"}, "wayland"),
+            ({"DISPLAY": ":0"}, "x11"),
+            ({}, ""),
+        )
+        for env, expected in cases:
+            with self.subTest(env=env):
+                self.assertEqual(linux_session(env), expected)
 
     def test_mask_keeps_antialiasing_and_passes_through_clear_pixels(self):
         """验证窗体遮罩保留半透明边缘并使空白区域可以穿透。"""

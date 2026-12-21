@@ -17,11 +17,23 @@ class WindowEdge(NamedTuple):
     seatable: bool = True
 
 
+def linux_session(env=None):
+    """返回当前 Linux 图形会话类型：x11、wayland 或空字符串。"""
+    env = os.environ if env is None else env
+    kind = (env.get("XDG_SESSION_TYPE") or "").lower()
+    if kind in ("x11", "wayland"):
+        return kind
+    if env.get("WAYLAND_DISPLAY") or env.get("WAYLAND_SOCKET"):
+        return "wayland"
+    if env.get("DISPLAY"):
+        return "x11"
+    return ""
+
+
 def x11_bypasses_window_manager():
     """XWayland 下需要精确位置和层级的浮层改为非托管窗口。"""
     return (sys.platform.startswith("linux") and QGuiApplication.platformName() == "xcb"
-            and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET")
-                 or os.environ.get("XDG_SESSION_TYPE") == "wayland"))
+            and linux_session() == "wayland")
 
 
 class _MacWindow(ct.Structure):
