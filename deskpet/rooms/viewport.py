@@ -1,4 +1,5 @@
 """A fixed room grid with a moving crop on a narrow work area."""
+import json
 import math
 
 from PySide6.QtCore import QRect, QRectF, Qt
@@ -7,6 +8,9 @@ from . import raster, scene, store
 
 
 MIN_WIDTH = 1200.
+# The last rendered room is immutable, so re-entering it should not rasterize
+# the whole scene again. Only the camera crop follows the current work area.
+_ROOM_CACHE = {}
 
 
 class Camera:
@@ -27,6 +31,16 @@ class Camera:
         self.rest_width = min(max(area.width(), MIN_WIDTH), area.height()*scene.REFERENCE/912.)
         self.travel_width = max(min(area.width(), self.rest_width), self.rest_width*.84)
         self.zoom = max(self.zoom, self.travel_width/self.rest_width)
+
+    def reset(self, area=None):
+        """回到未跟随的初始取景，复用缓存的房间时沿用全新房间的行为。"""
+        if area is not None:
+            self.resize(area)
+        self.zoom = 1.
+        self.u = None
+        self._entry_offset = 0.
+        self.pause = 0.
+        self.travel = 0.
 
     @property
     def width(self):
@@ -124,6 +138,21 @@ class Room:
 
 def open_selected(area, density, *, view_name=""):
     layout = store.selected()
-    if layout is not None:
-        return Room(layout, area, density, view_name=view_name)
-    return None
+    if layout is None:
+        return None
+    key = (json.dumps(layout, sort_keys=True, ensure_ascii=False), area.size().toTuple(),
+           round(density, 3), view_name, scene.render)
+    cached = _ROOM_CACHE.get(key)
+    if cached is not None:
+        # Reuse the rasterized colour and depth buffers, but restore the view
+        # the caller asked for: editing or cycling views mutates the instance.
+        cached.view_index = next((i for i, view in enumerate(scene.VIEWS) if view[0] == view_name), 0)
+        _, far_scale, span = scene.VIEWS[cached.view_index]
+        cached.camera.reset(area)
+        cached.camera.set_projection(far_scale, span)
+        cached.rect = QRectF()
+        return cached
+    room = Room(layout, area, density, view_name=view_name)
+    _ROOM_CACHE.clear()
+    _ROOM_CACHE[key] = room
+    return room

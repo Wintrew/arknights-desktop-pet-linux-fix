@@ -1,18 +1,12 @@
 """Catalog, installation and discovery of optional operator asset packs."""
 
 import hashlib
-from http.client import HTTPException
 import json
 from pathlib import Path
-import ssl
 import stat
 import sys
 import tempfile
 from time import monotonic, sleep
-from urllib.error import HTTPError, URLError
-from urllib.parse import quote
-from urllib.request import Request, urlopen
-from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 from zlib import error as InvalidCompressedData
 
 from deskpet import ROOT
@@ -43,6 +37,13 @@ _WHALE_PARTS = ("head", "back", "hair", "tail", "dress", "dress_back", "upper_ar
 
 class PackError(RuntimeError):
     """资源包无效、不可读取或下载失败。"""
+
+
+def urlopen(request, *, timeout=None, context=None):
+    """惰性导入 urllib，避免启动阶段加载 HTTP 与 TLS 栈。"""
+    from urllib.request import urlopen as open_url
+
+    return open_url(request, timeout=timeout, context=context)
 
 
 def pack_id(role):
@@ -275,6 +276,8 @@ def _publish_pack(role, staged, cached, files, cancelled):
 
 def install_role_pack(role, archive, *, cancelled=None, only_missing=False):
     """校验并安装 ZIP，只在完整解包后发布目录。"""
+    from zipfile import BadZipFile, ZipFile
+
     archive = Path(archive)
     cached = _cached_pack(role)
     _check_cancelled(cancelled)
@@ -299,6 +302,8 @@ def install_role_pack(role, archive, *, cancelled=None, only_missing=False):
 
 
 def _tls_context():
+    import ssl
+
     context = ssl.create_default_context()
     if sys.platform == "darwin":
         # The Python.org interpreter in a frozen app may not have its optional
@@ -312,6 +317,8 @@ def _tls_context():
 
 
 def _download(url, target, context, limit, progress, cancelled):
+    from urllib.request import Request
+
     _check_cancelled(cancelled)
     request = Request(url, headers={"User-Agent": "ArknightsDesktopPet/AssetPacks-v1"})
     with urlopen(request, timeout=15, context=context) as response:
@@ -338,6 +345,9 @@ def _download(url, target, context, limit, progress, cancelled):
 
 
 def _download_release_assets(role, work, context, progress, cancelled):
+    from urllib.error import HTTPError
+    from urllib.parse import quote
+
     assets = work / "assets"
     required = set(required_role_files(role))
     received = 0
@@ -360,6 +370,9 @@ def _download_release_assets(role, work, context, progress, cancelled):
 
 def download_role_pack(role, progress=None, cancelled=None):
     """优先从 GitHub 下载 ZIP，缺包时从官方固定提交取回文件后安装。"""
+    from http.client import HTTPException
+    from urllib.error import HTTPError, URLError
+
     directory = pack_directory()
     url = download_url(role)
     _check_cancelled(cancelled)
@@ -387,6 +400,8 @@ def download_role_pack(role, progress=None, cancelled=None):
 
 def build_role_pack(role, output, *, assets=ASSET_ROOT):
     """以确定的文件顺序和 ZIP 元数据打包一个角色。"""
+    from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
     assets, output = Path(assets), Path(output)
     missing = [name for name in required_role_files(role) if not (assets / name).is_file()]
     if missing:

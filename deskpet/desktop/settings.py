@@ -19,6 +19,9 @@ from deskpet.desktop.window_edges import linux_session
 from deskpet.network.file_widgets import DIALOG_STYLE, TrustPanel, label
 
 
+RENDER_QUALITY_OPTIONS = (("标准（2 倍超采样）", "high"), ("性能优先（按屏幕像素）", "performance"))
+
+
 STYLE = DIALOG_STYLE + """
 QDialog, QTabWidget::pane, QScrollArea, QWidget#page {background: #19262d; border: none;}
 QTabWidget::tab-bar {alignment: left;}
@@ -248,6 +251,11 @@ class SettingsDialog(QDialog):
         self.actual_fps = label("本机实时帧率采样中…", self, 12)
         self.actual_fps.setToolTip("每秒更新本机角色的实际绘制帧率。帧率上限也适用于所有访客。")
         row(layout, "最高渲染帧率", self.fps, self.actual_fps)
+        self.quality = choice(RENDER_QUALITY_OPTIONS,
+                              home.settings.value("renderQuality", "high", type=str), self.change_quality)
+        detail = label("性能优先按屏幕物理像素渲染，多人同屏时更省 CPU；标准保留超采样，移动更细腻。", self, 12)
+        detail.setWordWrap(True)
+        row(layout, "渲染质量", self.quality, detail)
         if QApplication.platformName() == "windows":
             from deskpet.desktop.windows_performance import GPU_SETTING, render_adapters
 
@@ -296,6 +304,17 @@ class SettingsDialog(QDialog):
         self.home.set_frame_rate(rate)
         self._fps_sample = (perf_counter(), self.home.rendered_frame_count)
         self.actual_fps.setText("本机实时帧率采样中…")
+
+    def change_quality(self, quality):
+        """切换渲染质量；没有桌面管理器时只更新本机角色。"""
+        if self.desk is not None:
+            self.desk.set_render_quality(quality)
+        else:
+            from deskpet.animation.rig import set_render_quality
+
+            if set_render_quality(quality):
+                self.home.settings.setValue("renderQuality", quality)
+                self.home.redraw()
 
     def refresh_frame_rate(self):
         now, count = perf_counter(), self.home.rendered_frame_count
@@ -437,7 +456,8 @@ class SettingsDialog(QDialog):
             self._fps_sample = (perf_counter(), self.home.rendered_frame_count)
             for box, value in ((self.faces, self.home.face_override), (self.moves, self.home.dance_choice),
                                (self.sizes, self.home.size_percent), (self.opacity, self.home.opacity_percent),
-                               (self.gravity, self.home.gravity_direction), (self.fps, self.home.frame_rate)):
+                               (self.gravity, self.home.gravity_direction), (self.fps, self.home.frame_rate),
+                               (self.quality, self.home.settings.value("renderQuality", "high", type=str))):
                 with QSignalBlocker(box):
                     box.setCurrentIndex(box.findData(value))
             self.head_labels.setChecked(self.home.show_head_labels)

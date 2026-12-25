@@ -6,7 +6,6 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import QWidget
 
 from deskpet.animation.contacts import Attachment, world_anchor
-from deskpet.network.file_widgets import overlay_flags, prepare_overlay
 
 
 PACKET_ANGLE = -7.
@@ -63,6 +62,8 @@ class FallenPacket(QWidget):
     """The visual file bundle, independent of the character and file contents."""
     def __init__(self, pet, clipboard=False):
         """将角色手中的文件包或剪贴板初始化为独立下落的窗体。"""
+        from deskpet.network.file_widgets import overlay_flags, prepare_overlay
+
         super().__init__(None, overlay_flags() | Qt.WindowTransparentForInput | Qt.NoDropShadowWindowHint)
         prepare_overlay(self)
         self.display = pet.display

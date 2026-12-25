@@ -26,7 +26,6 @@ from deskpet.desktop import head_badge
 from deskpet.desktop.macos_pointer import cocoa_pointer_router
 from deskpet.desktop.manual_control import ManualControl
 from deskpet.network.file_portal import FilePortal
-from deskpet.network.file_hand import draw_packet, packet_rect
 from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
 from deskpet.desktop.pinned_pose import PinnedPose
 from deskpet.desktop.pointer_buttons import left_button_pressed
@@ -38,7 +37,8 @@ from deskpet.desktop.screen_edges import (
 )
 from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
 from deskpet.animation.rig import (
-    CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_coverage, native_alpha_region, native_alpha_top,
+    CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_coverage, native_alpha_region,
+    native_alpha_top, render_quality, set_render_quality,
 )
 from deskpet.animation.outfits import (
     default_outfit, outfit_available, outfit_choices, saved_outfit, set_default_outfit, valid_outfit,
@@ -50,7 +50,12 @@ from deskpet.animation.roster import ROSTER
 from deskpet.animation.wheelchair import RUNNING_PUSHERS, UOFFICIAL, has_fixed_seat, pair_allowed, uses_seat, wheelchair_layers
 from deskpet.desktop.sprint import Sprint
 from deskpet.desktop import stool_race
-from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
+# The Qt Quick composer only activates on Windows; importing it pulls in the
+# whole QtQuick stack, so other platforms create plain widget frames instead.
+if sys.platform == "win32":
+    from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
+else:
+    PetFrameDisplay = enable_gpu_display = None
 from deskpet.desktop.window_edges import HostLayer, linux_session, raise_overlay, reveal_windows_overlay, visible_windows, window_exists
 from deskpet.desktop.window_hang import WindowHang
 from deskpet.desktop.window_highlight import WindowHighlight
@@ -70,6 +75,14 @@ def bench_image():
 def clamp(value, low, high):
     """将给定值限制在上下界之间。"""
     return min(high, max(low, value))
+
+
+@lru_cache(maxsize=1)
+def _file_hand():
+    """手持文件时才加载传递面板模块，避免启动阶段拉起整套文件界面。"""
+    from deskpet.network.file_hand import draw_packet, packet_rect
+
+    return draw_packet, packet_rect
 
 
 def configure_linux_display(env, check_assets=False):
@@ -96,6 +109,7 @@ def configure_linux_display(env, check_assets=False):
 # QBitmap treats black as covered and white as transparent.
 ALPHA_MASK_COLORS = [0xffffffff] + [0xff000000] * 255
 COVERAGE_COLORS = [0xff000000] + [0xffffffff] * 255
+COARSE_MASK_CELLS = 2
 
 
 def visible_region(image, logical_size=None, bounds=None):
@@ -121,6 +135,27 @@ def visible_region(image, logical_size=None, bounds=None):
         alpha.reinterpretAsFormat(QImage.Format_Indexed8)
     alpha.setColorTable(ALPHA_MASK_COLORS)
     return QRegion(QBitmap.fromImage(alpha, Qt.ThresholdDither))
+
+
+def coarse_visible_region(image, logical_size, bounds=None):
+    """性能模式下按 2x2 单元提取窗口形状，保留全部可见像素并减少矩形数。
+
+    X11 的窗口形状按矩形列表传输，轮廓越碎提交越慢；按单元膨胀一格不会
+    裁掉任何半透明边缘，只让轮廓外约一个逻辑像素也参与命中。
+    """
+    if logical_size.isEmpty():
+        return QRegion()
+    alpha = image.convertToFormat(QImage.Format_Alpha8)
+    alpha.setDevicePixelRatio(1.)
+    width = max(1, round(logical_size.width()/COARSE_MASK_CELLS))
+    height = max(1, round(logical_size.height()/COARSE_MASK_CELLS))
+    alpha = alpha.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    alpha.setColorTable(ALPHA_MASK_COLORS)
+    region = QRegion(QBitmap.fromImage(alpha, Qt.ThresholdDither))
+    region = QTransform(COARSE_MASK_CELLS, 0, 0, COARSE_MASK_CELLS, 0, 0).map(region)
+    if bounds is not None:
+        region = region.intersected(QRegion(bounds))
+    return region
 
 
 def region_area(region):
@@ -305,7 +340,7 @@ class EdgeView(QWidget):
         self.frame = QImage()
         self.background_layer = None
         self.background_bounds = QRect()
-        self.gpu_display = PetFrameDisplay.create(self, pet.opacity_percent/100.)
+        self.gpu_display = PetFrameDisplay.create(self, pet.opacity_percent/100.) if PetFrameDisplay else None
 
     def hideEvent(self, event):
         if self.background_layer is not None:
@@ -334,6 +369,9 @@ class Amiya(QWidget):
         """
         super().__init__(None, pet_window_flags())
         self.settings = QSettings("ArknightsDesktopPet", "ArknightsDesktopPet")
+        quality = self.settings.value("renderQuality", "high", type=str)
+        if quality in ("high", "performance"):
+            set_render_quality(quality)
         gravity = self.settings.value("gravityDirection", DOWN, type=int)
         self.gravity_direction = gravity if gravity in WALK_DIRECTION else DOWN
         self.orbit_enabled = self.settings.value("orbitEnabled", False, type=bool)
@@ -467,7 +505,7 @@ class Amiya(QWidget):
         self._last_rendered_frame = None
         self.background_layer = None
         self.background_bounds = QRect()
-        self.gpu_display = PetFrameDisplay.create(self, self.opacity_percent/100.)
+        self.gpu_display = PetFrameDisplay.create(self, self.opacity_percent/100.) if PetFrameDisplay else None
         self.cocoa_pointer = cocoa_pointer_router() if QApplication.platformName() == "cocoa" else None
         if self.gpu_display is not None:
             self.gpu_display.framePresented.connect(self.record_rendered_frame)
@@ -1181,7 +1219,9 @@ class Amiya(QWidget):
             if self.cocoa_pointer is not None:
                 dirty |= set_cocoa_paint_bounds(self, self._painted_bounds.united(media_region.boundingRect()))
             else:
-                set_visible_shape(self, visible_region(self.frame, self.size(), self._painted_bounds) | media_region)
+                shape = (coarse_visible_region if render_quality() == "performance" else visible_region)(
+                    self.frame, self.size(), self._painted_bounds)
+                set_visible_shape(self, shape | media_region)
             self.update(dirty)
         elif self.gpu_display is not None and self.gpu_display.available:
             self.gpu_display.update_input(dirty, corner, QCursor.pos(), immediate=refresh_hover_area)
@@ -1221,7 +1261,7 @@ class Amiya(QWidget):
                 sprite = sprite.united(gesture.paint_item(painter))
         bounds = painter.worldTransform().mapRect(sprite).toAlignedRect().adjusted(-1, -1, 1, 1)
         if self.rig.carrying:
-            draw_packet(painter, self)
+            _file_hand()[0](painter, self)
             bounds = self.rect()
         painter.restore()
         self.paint_pair_contact(painter, self.origin)
@@ -1626,7 +1666,7 @@ class Amiya(QWidget):
 
     def over_packet(self, position):
         """判断指定局部坐标是否命中角色当前手持的文件包。"""
-        hit = self.basis().mapRect(packet_rect(self).adjusted(-6, -6, 6, 6)).translated(self.origin)
+        hit = self.basis().mapRect(_file_hand()[1](self).adjusted(-6, -6, 6, 6)).translated(self.origin)
         return hit.contains(position)
 
     def mouseDoubleClickEvent(self, event):
@@ -3414,7 +3454,7 @@ class Amiya(QWidget):
         painter.setTransform(basis, True)
         self.rig.paint(painter)
         if self.rig.carrying:
-            draw_packet(painter, self)
+            _file_hand()[0](painter, self)
         painter.restore()
         if paired:
             self.paint_pair_contact(painter, origin)

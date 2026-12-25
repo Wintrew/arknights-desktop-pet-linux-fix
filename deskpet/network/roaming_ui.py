@@ -476,6 +476,16 @@ class RoamingDesktop(QObject):
             pet.timer.set_frame_rate(fps)
         self.settings.setValue("frameRate", fps)
 
+    def set_render_quality(self, quality):
+        """切换渲染质量并立即重绘所有角色，保存本机选择。"""
+        from deskpet.animation.rig import set_render_quality
+
+        if not set_render_quality(quality):
+            return
+        self.settings.setValue("renderQuality", quality)
+        for pet in (self.home, *self.visitor_pets, *self.leaving):
+            pet.redraw()
+
     def set_character_size(self, percent):
         """立即缩放此桌面的本机、访客和正在离场的角色。"""
         from pet import SIZE_OPTIONS

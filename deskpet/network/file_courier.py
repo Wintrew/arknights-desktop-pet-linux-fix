@@ -11,12 +11,10 @@ from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QToolTip
 
 from deskpet.animation.actions.pickup import Pickup
-from deskpet.network.file_hand import FallenPacket
 from deskpet.network.file_transfer import FileTransfer, MAX_FILES, MAX_FILE_SIZE, publish_file
 from deskpet.network.device_pairing import DevicePairing
 from deskpet.network.file_trust import TrustedDevices
 from deskpet.desktop.window_edges import HostLayer
-from deskpet.network.file_widgets import DevicePicker, FileShelf, PairInvitation
 
 
 def _present(pet):
@@ -28,7 +26,7 @@ def _present(pet):
 class Parcel:
     pet: object
     paths: tuple
-    shelf: FileShelf
+    shelf: "FileShelf"
     state: str = "draft"
     job: str = ""
     peer: str = ""
@@ -112,6 +110,8 @@ class FileCourier(QObject):
 
     def new_parcel(self, pet, paths=()):
         """创建一项文件批次和对应浮条，绑定点击、拖出、取消与保存操作。"""
+        from deskpet.network.file_widgets import FileShelf
+
         item = Parcel(pet, tuple(paths), FileShelf())
         self.parcels.append(item)
         item.shelf.clicked.connect(lambda: self.activate(item))
@@ -164,6 +164,8 @@ class FileCourier(QObject):
         clipboard = self.parcel_in_hand(pet) is None
         if clipboard and pet.rig.clipboard_image.isNull():
             return
+        from deskpet.network.file_hand import FallenPacket
+
         packet = self.fallen_packets[pet] = FallenPacket(pet, clipboard=clipboard)
         pet.rig.clipboard_dropped = not pet.rig.clipboard_image.isNull()
         packet.advance(0.)
@@ -380,6 +382,8 @@ class FileCourier(QObject):
         if item not in self.parcels or item.state != "draft" or item.saving or item.local_only:
             return
         if item.picker is None:
+            from deskpet.network.file_widgets import DevicePicker
+
             devices = self.devices()
             dialog = DevicePicker(devices)
             item.picker = dialog
@@ -458,6 +462,8 @@ class FileCourier(QObject):
 
     def show_invitation(self, request):
         """展示来自在线设备的互信申请，并将用户决定交给配对后端。"""
+        from deskpet.network.file_widgets import PairInvitation
+
         dialog = PairInvitation(self.net.name, self.net.identity, request)
         self.invitation = dialog
         dialog.finished.connect(lambda result: self.pairing.answer(request, bool(result)))

@@ -21,6 +21,26 @@ from deskpet.animation.wheelchair import (
 )
 
 DENSITY = 2
+# "high" keeps the 2x supersampled source used for subpixel movement;
+# "performance" renders at the window's device pixel ratio to cut raster work.
+RENDER_QUALITY = "high"
+
+
+def set_render_quality(quality):
+    """切换软件光栅化的采样密度，返回是否发生了变化。"""
+    global RENDER_QUALITY
+    if quality not in ("high", "performance"):
+        raise ValueError(f"不支持的渲染质量：{quality}")
+    changed = RENDER_QUALITY != quality
+    RENDER_QUALITY = quality
+    return changed
+
+
+def render_quality():
+    """返回当前渲染质量；通过函数读取，切换后其他模块能立即看到。"""
+    return RENDER_QUALITY
+
+
 DESKTOP_BASE_SCALE = .5
 FRAME_RADIUS = 416
 FRAME_HEADROOM = 576
@@ -349,6 +369,10 @@ class Rig:
             # At 150% zoom the extra half-sample smooths fine hair and outlines.
             # Above that, taper the oversampling cost for multiple animated pets.
             density = max(DENSITY, min(2.5, 1.5*device_ratio), 1.25*device_ratio)
+        if RENDER_QUALITY == "performance" and not self.paints_mesh():
+            # Rasterize exactly the physical pixels the window shows. Moving
+            # characters then need a quarter of the software raster work.
+            density = max(1., device_ratio)
         pixels = round(self.size * density / DENSITY)
         if self.frame.width() == pixels and getattr(self, "device_ratio", None) == device_ratio:
             return False
