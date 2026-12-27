@@ -142,7 +142,7 @@ class SocialDirector:
             return candidates
         pool = local_pets if local_pets is not None else (d.home, *d.visitor_pets)
         for pet in pool:
-            if (pet.mode != "walk" or pet.control.active or pet.exit_direction is not None
+            if (pet.mode != "walk" or pet.control.active or pet.exit_direction is not None or pet in d.eggs.actors
                     or (local_pets is None and pet.rig.name not in self.cards) or not d.contact_available(pet)
                     or pet.grab_start is not None or pet.descent is not None or pet.tickle_started is not None
                     or (pet is d.home and (d.net.pending or d.net.active or d.outbound_delivery))

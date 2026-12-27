@@ -965,6 +965,8 @@ class Amiya(QWidget):
                 replacement.close()
             log_render_error(self, "rebuild", failure)
             return False
+        if self.desktop:
+            self.desktop.eggs.interrupt(self)
         self.rig = replacement
         previous.close()
         return True
@@ -1171,6 +1173,8 @@ class Amiya(QWidget):
     def redraw_background(self, view, origin, basis, clip):
         """Keep scenery out of the sprite used for pointer hits and overlay masking."""
         broom = self.rig.broom_sprite(view.devicePixelRatioF()) if self.descent is None else None
+        if view is self and not broom and self.descent is None and self.sprint:
+            broom = self.sprint.trail(self)
         if view is self and self.bench:
             self.timer.compose(self.bench.redraw)
         elif broom:
@@ -1328,6 +1332,8 @@ class Amiya(QWidget):
         return width, height
 
     def walking_badge_tip(self):
+        if (tip := getattr(self, "tenzin_tip", None)) is not None:
+            return self.origin.y() + tip - self.root.y()
         # SilverAsh's bird flies independently above his head. model_layout
         # already measures the full wing clearance once across the walk cycle.
         if (self.rig.name == "凛御银灰" and self.mode in ("walk", "enter", "cross", "exit")
@@ -1869,6 +1875,8 @@ class Amiya(QWidget):
                              walk_broom=self.mode == "walk" and not self.rig.carrying)
             self.effects.clear(self)
             self.effects = OperatorEffects(name)
+            if self.desktop:
+                self.desktop.eggs.interrupt(self)
             self.sprint = Sprint() if name == "水灯心" else None
             previous, self.rig = self.rig, replacement
             self._next_render_log = self._next_rig_rebuild = self._basic_until = 0.
@@ -2657,6 +2665,8 @@ class Amiya(QWidget):
 
     def hideEvent(self, event):
         """隐藏桌宠时清理角色特效和拖动中的窗沿高亮。"""
+        if self.desktop:
+            self.desktop.eggs.interrupt(self)
         self.control.stop()
         if self.cocoa_pointer is not None:
             self.cocoa_pointer.hide(self)
@@ -3634,6 +3644,8 @@ class Amiya(QWidget):
         # and screen crossings so network and file delivery stay responsive.
         if (self.fullscreen_hidden and not self.portal and self.exit_direction is None
                 and self.mode not in ("enter", "exit", "cross", "perch", "unperch")):
+            return
+        if self.desktop and self.desktop.eggs.advance(self, dt):
             return
         if self.desktop and self.desktop.stool_race and not self.rig.stool:
             stool_race.join(self)

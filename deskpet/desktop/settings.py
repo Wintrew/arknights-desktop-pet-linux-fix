@@ -14,6 +14,7 @@ from deskpet.desktop import autostart
 from deskpet.desktop.frame_rate import FRAME_RATES
 from deskpet.desktop.residents import MAX_RESIDENTS
 from deskpet.desktop.screen_edges import EDGE_LABELS
+from deskpet.desktop.sprint import SOUND_SETTING
 from deskpet.desktop.updates import REPOSITORY_URL, ReleaseChecker
 from deskpet.network.file_widgets import DIALOG_STYLE, TrustPanel, label
 
@@ -208,6 +209,9 @@ class SettingsDialog(QDialog):
         self.moves = choice(((name, name) for name in moves), home.dance_choice,
                             lambda value: setattr(self.home, "dance_choice", value))
         row(layout, "舞步", self.moves)
+        self.sprint_sound = Switch(home.settings.value(SOUND_SETTING, True, type=bool),
+                                   lambda enabled: self.home.settings.setValue(SOUND_SETTING, enabled))
+        row(layout, "水灯心冲刺音效", self.sprint_sound, label("关闭后仍显示残影和音爆波纹", self, 12))
         if self.desk:
             from deskpet.desktop.local_social import TITLES, TRIALS
 

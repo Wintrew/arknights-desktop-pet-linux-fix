@@ -99,6 +99,76 @@ class StoolRaceTest(unittest.TestCase):
         self.assertTrue(all(not p.rig.stool for p in self.pets))
         self.assertFalse(stool_race.can_lead(self.leader))
 
+    def test_sustained_speed_skids_tips_and_recovers_only_logos(self):
+        p = self.leader
+        p.facing = 1
+        p.root.setX(p.display.availableGeometry().left()+105.)
+        stool_race.toggle(p)
+        ride = p.rig.stool
+        leans = []
+        with patch.object(p.timer, "frame_delta", return_value=.025):
+            for _ in range(240):
+                p.tick()
+                if ride.skid:
+                    leans.append(ride.lean*ride.skid_side)
+                    if abs(ride.lean) > 90.:
+                        self.assertLess(ride.traction, .01)
+                        self.assertGreater(ride.lift, 0.)
+                        self.assertGreater(p.body_region.boundingRect().width(), p.body_region.boundingRect().height())
+                elif leans:
+                    break
+        self.assertLess(min(leans), -15.)
+        self.assertGreater(max(leans), 90.)
+        self.assertEqual((ride.skid, ride.lean, ride.traction), (0., 0., 1.))
+        self.assertGreater(ride.cooldown, 0.)
+        self.assertTrue(self.desk.stool_race)
+        for _ in range(200):
+            self.second.rig.stool.stride(self.second, .025)
+        self.assertEqual(self.second.rig.stool.skid, 0.)
+
+    def test_fast_manual_reversal_can_skid_and_interrupt_cleanly(self):
+        p = self.leader
+        self.assertTrue(p.control.start())
+        stool_race.toggle(p)
+        ride = p.rig.stool
+        p.root.setX(p.display.availableGeometry().left()+100.)
+        p.control.keys.add(Qt.Key_D)
+        for _ in range(34):
+            p.control.advance(.025)
+        self.assertFalse(ride.skid)
+        stool_race.reverse(p)
+        for _ in range(13):
+            p.control.advance(.025)
+        self.assertGreater(ride.skid, 0.)
+        self.assertLess(ride.traction, 1.)
+        self.assertGreater(ride.drift, 0.)
+        self.assertTrue(p.control.active)
+        stool_race.toggle(p)
+        self.assertIsNone(p.rig.stool)
+        self.assertEqual(p.angle, 0.)
+
+    def test_direction_keys_also_skid_after_a_fast_run(self):
+        p = self.leader
+        self.assertTrue(p.control.start())
+        hint = p.control.hint
+        for start, back in ((Qt.Key_A, Qt.Key_D), (Qt.Key_Right, Qt.Key_Left)):
+            with self.subTest(start=start):
+                p.root.setX(p.display.availableGeometry().center().x())
+                QTest.keyClick(hint, Qt.Key_G)
+                ride = p.rig.stool
+                QTest.keyPress(hint, start)
+                for _ in range(35):
+                    p.control.advance(.025)
+                QTest.keyRelease(hint, start)
+                self.assertFalse(ride.skid)
+                QTest.keyPress(hint, back)
+                for _ in range(10):
+                    p.control.advance(.025)
+                QTest.keyRelease(hint, back)
+                self.assertGreater(ride.drift, 0.)
+                self.assertNotEqual(ride.lean, 0.)
+                QTest.keyClick(hint, Qt.Key_G)
+
     def test_high_five_faces_partner_on_the_stool(self):
         leader = self.leader
         self.third.hide()
