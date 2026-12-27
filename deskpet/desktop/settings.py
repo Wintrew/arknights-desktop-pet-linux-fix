@@ -403,8 +403,9 @@ class SettingsDialog(QDialog):
 
         layout.addSpacing(8)
         section(layout, "版本更新")
-        self.auto_update = Switch(self.updates.automatic, self.updates.set_automatic)
-        row(layout, "自动检查更新", self.auto_update, label("启动后查询正式版，运行期间每天复查", self, 12))
+        if not self.updates.managed:
+            self.auto_update = Switch(self.updates.automatic, self.updates.set_automatic)
+            row(layout, "自动检查更新", self.auto_update, label("启动后查询正式版，运行期间每天复查", self, 12))
         self.check_update = QPushButton("检查更新")
         self.check_update.clicked.connect(lambda: self.updates.check())
         self.update_status = label("", self, 12)

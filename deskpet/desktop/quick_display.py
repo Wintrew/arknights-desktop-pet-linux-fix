@@ -19,7 +19,8 @@ _INPUT_MARGIN = 96
 
 def enable_gpu_display(app, gpu_key=""):
     """在 Windows 桌面启用 Qt Quick 帧合成，保持 Python 场景图回调在 GUI 线程。"""
-    if app.platformName() != "windows":
+    # Compatibility launches should use the QWidget path from the first frame.
+    if app.platformName() != "windows" or os.environ.get("QT_QUICK_BACKEND") == "software":
         return
     if gpu_key:
         from deskpet.desktop.windows_performance import render_adapters

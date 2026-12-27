@@ -1,6 +1,9 @@
 """Check the GitHub release metadata and open release notes on request."""
 import json
+import os
+from pathlib import Path
 import re
+import sys
 
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
@@ -15,6 +18,21 @@ RELEASES_URL = f"{REPOSITORY_URL}/releases"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{PROJECT}/releases/latest"
 CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
 _VERSION = re.compile(r"v?([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?")
+
+
+def launcher_managed():
+    """Windows launcher installs already check the signed catalog on startup."""
+    if sys.platform != "win32":
+        return False
+    if os.environ.get("DESKPET_LAUNCHER") == "1":
+        return True
+    if not getattr(sys, "frozen", False):
+        return False
+    # Launcher 1.0.1 and Windows login shortcuts don't pass the marker.
+    folder = Path(sys.executable).parent
+    release = folder.parent
+    return (folder.name == "ArknightsDesktopPet" and release.name.startswith("pet-")
+            and release.parent.name == "apps" and (release.parent.parent / ".deskpet-library").is_file())
 
 
 def version_key(tag):
@@ -38,18 +56,19 @@ class ReleaseChecker(QObject):
             self.version = ""
         self._installed = version_key(self.version)
         self.release_tag = None
-        self.status = "尚未检查更新"
+        self.managed = launcher_managed()
+        self.status = "由启动器自动检查更新" if self.managed else "尚未检查更新"
         self._running = False
         self._reply = None
         self._notify = False
-        self._network = QNetworkAccessManager(self)
+        self._network = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(lambda: self.check(notify=True))
 
     @property
     def automatic(self):
-        return self.settings.value("updates/automatic", True, type=bool)
+        return not self.managed and self.settings.value("updates/automatic", True, type=bool)
 
     @property
     def checking(self):
@@ -71,6 +90,8 @@ class ReleaseChecker(QObject):
             reply.deleteLater()
 
     def set_automatic(self, enabled):
+        if self.managed:
+            return
         self.settings.setValue("updates/automatic", enabled)
         if enabled and self._running and self._installed is not None:
             self._timer.start(1000)
@@ -93,6 +114,8 @@ class ReleaseChecker(QObject):
                              QNetworkRequest.RedirectPolicy.SameOriginRedirectPolicy)
         request.setTransferTimeout(8000)
         self._notify = notify
+        if self._network is None:
+            self._network = QNetworkAccessManager(self)
         self._reply = self._network.get(request)
         self._reply.finished.connect(self._finished)
         self.status = "正在检查 GitHub…"
