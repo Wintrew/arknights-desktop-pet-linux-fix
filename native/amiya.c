@@ -588,14 +588,11 @@ void model_blink(Model *m, float closure, int opening) {
         if (m->blinkBones[i] && m->s->bones[i]->active) spBone_updateWorldTransform(m->s->bones[i]);
 }
 
-Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength,
-                  const char *const *bindings, const float *gait, int keepAuthoredPose, int raiseDanceArm) {
+static Model *read_model(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength) {
     Model *m = calloc(1, sizeof(Model));
     if (!m) return NULL;
     m->clipper = spSkeletonClipping_create();
     if (!m->clipper) goto failed;
-    m->keepAuthoredPose = keepAuthoredPose;
-    m->raiseDanceArm = raiseDanceArm;
     m->atlas = spAtlas_create(atlas, atlasLength, "", NULL);
     if (!m->atlas) goto failed;
     // Texas's Epoque outfit uses Spine 3.8 JSON in place of binary data.
@@ -635,6 +632,39 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
         if (!m->clipSource) goto failed;
     }
     m->vertices = calloc(capacity, sizeof(float));
+    if (!m->vertices) goto failed;
+    m->slotPart = calloc(m->s->slotsCount, sizeof(*m->slotPart));
+    if (!m->slotPart) goto failed;
+    return m;
+failed:
+    model_close(m);
+    return NULL;
+}
+
+// Summons use authored tracks without an operator's gait or arm constraints.
+Model *model_open_token(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength) {
+    Model *m = read_model(atlas, atlasLength, skel, skelLength);
+    if (m) {
+        for (int i = 0; i < m->s->slotsCount; ++i) m->slotPart[i] = PART_BODY;
+    }
+    return m;
+}
+
+float model_sample_token(Model *m, const char *name, float time, int loop) {
+    spAnimation *animation = spSkeletonData_findAnimation(m->data, name);
+    if (!animation) return -1.f;
+    spSkeleton_setToSetupPose(m->s);
+    spAnimation_apply(animation, m->s, -1.f, time, loop, NULL, NULL, 1.f, SP_MIX_BLEND_SETUP, SP_MIX_DIRECTION_IN);
+    spSkeleton_updateWorldTransform(m->s);
+    return animation->duration;
+}
+
+Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength,
+                  const char *const *bindings, const float *gait, int keepAuthoredPose, int raiseDanceArm) {
+    Model *m = read_model(atlas, atlasLength, skel, skelLength);
+    if (!m) return NULL;
+    m->keepAuthoredPose = keepAuthoredPose;
+    m->raiseDanceArm = raiseDanceArm;
     if (bindings) {
         if (!bind_variant(m, bindings)) goto failed;
     } else {
@@ -838,8 +868,6 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
     bind_arm_reflections(m, m->sit);
     bind_greeting_sides(m);
     bind_mouth_rest(m);
-    m->slotPart = calloc(m->s->slotsCount, sizeof(*m->slotPart));
-    if (!m->slotPart) goto failed;
     bind_slot_parts(m);
     spAnimationState_setAnimation(m->state, 0, m->walk, 1)->timeScale = m->walkRate;
     return m;
@@ -3340,7 +3368,7 @@ static void draw_tile(Model *m, unsigned char *dst, int width, int height, int s
     // The base rig draws the face over the hands. Bring the raised glove and
     // sleeve forward gradually so the contact stays visible as the arm lifts.
     // The unmirrored model faces +X. Qt mirrors the final composite as a unit.
-    int farSide = m->armCount == 1 || m->arm[1]->worldX > m->arm[0]->worldX ? 1 : 0;
+    int farSide = m->armCount <= 1 || m->arm[1]->worldX > m->arm[0]->worldX ? 1 : 0;
     spSlot **order = m->s->drawOrder;
     // Talulah's only shoulder is on the forward side of the three-quarter
     // figure. Keep that arm and its ribbon on the same layer as it rises.

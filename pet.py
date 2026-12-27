@@ -49,7 +49,7 @@ from deskpet.animation.role_assets import BUILTIN_ROLES, installed_roles, role_a
 from deskpet.animation.roster import ROSTER
 from deskpet.animation.wheelchair import RUNNING_PUSHERS, UOFFICIAL, has_fixed_seat, pair_allowed, uses_seat, wheelchair_layers
 from deskpet.desktop.sprint import Sprint
-from deskpet.desktop import stool_race
+from deskpet.desktop import mostima, stool_race
 from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
 from deskpet.desktop.window_edges import HostLayer, raise_overlay, reveal_windows_overlay, visible_windows, window_exists
 from deskpet.desktop.window_hang import WindowHang
@@ -338,6 +338,7 @@ class Amiya(QWidget):
         self.control = ManualControl(self)
         self.effects = OperatorEffects(role)
         self.sprint = Sprint() if role == "水灯心" else None
+        self.mostima_walker = None
         self.desktop = None
         self.social_walk = None
         self._hand_overlay = None
@@ -1802,6 +1803,8 @@ class Amiya(QWidget):
                 self.start_perch(seat)
                 return
             self.begin_fall()
+            if self.desktop:
+                self.desktop.eggs.released(self)
 
     def set_wheelchair(self, enabled):
         """落地时切换通用轮椅，立即用轮底或脚底重新贴地。"""
@@ -3129,6 +3132,8 @@ class Amiya(QWidget):
             self.mode = "walk"
             self.angle = self.spin = 0.
             self.rig.walk(True)
+            if self.desktop and self.rig.name == "维什戴尔":
+                self.desktop.eggs.flipped(self)
 
     def reaction(self, dt):
         """依据抓取、坠落和着地状态计算表情与冲击权重。"""
@@ -3742,6 +3747,7 @@ class Amiya(QWidget):
         floor = surface_floor(area, self.surface)
         if free and self.dance_tick(dt, now, floor):
             return
+        walk_dt = mostima.walk_delta(self, dt) if self.desktop and free and on_floor and self.mode == "walk" else dt
         basis = self.surface_basis()
         local_basis = basis.inverted()[0]
         held = self.mode == "held"
@@ -3771,7 +3777,7 @@ class Amiya(QWidget):
         batch_draw = self.mode in ("walk", "hover")
         blink = blink_phase(self.land_time) if self.mode == "land" and self.face_override is None else None
         sitting = uses_seat(self.rig)
-        self.rig.step(dt, self.side, 0. if sitting else self.weight, self.angle*self.facing,
+        self.rig.step(walk_dt, self.side, 0. if sitting else self.weight, self.angle*self.facing,
                       0. if sitting else self.air, self.leg_lag, 0. if sitting else impact, face, flip=pose,
                       hands=reach*(1.-self.weight), grip=self.grip,
                       walk_broom=self.mode in ("walk", "hover"), blink=blink,
@@ -3817,7 +3823,7 @@ class Amiya(QWidget):
             self.align_to_surface(area, self.ground_offset())
         else:
             self.align_to_surface(area, self.ground_offset())
-            stride = self.rig.walk_speed * dt
+            stride = self.rig.walk_speed * walk_dt
             if self.exit_direction is not None:
                 # Landing can switch back to walking in reaction() mid-frame.
                 self.mode = "exit"

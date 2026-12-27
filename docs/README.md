@@ -25,7 +25,7 @@ hide:
 
 ## 常用操作
 
-[安装离线资源](manual/guide.html#packs) · [清理已安装压缩包](manual/guide.html#cleanup) · [常驻与键盘控制](manual/guide.html#control) · [进入宿舍](manual/guide.html#room) · [布置与存档](manual/guide.html#edit)
+[安装离线资源](manual/guide.html#packs) · [清理已安装压缩包](manual/guide.html#cleanup) · [常驻与键盘控制](manual/guide.html#control) · [干员彩蛋](干员彩蛋.md) · [进入宿舍](manual/guide.html#room) · [布置与存档](manual/guide.html#edit)
 
 ## 开发
 

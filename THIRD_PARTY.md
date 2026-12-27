@@ -8,6 +8,8 @@
 
 凛御银灰和圣聆初雪使用本地提供的 Ark-Models 基建模型 [1045_svash2](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/1045_svash2) 和 [1046_sbell2](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models/1046_sbell2)。背面素材与头像来自本地提供的 [ArknightsResource](https://github.com/fexli/ArknightsResource/tree/97d32049b27929a9d5f4a18018a396d69b5e99d2)。
 
+缪尔赛思的[流形](https://github.com/fexli/ArknightsResource/tree/97d32049b27929a9d5f4a18018a396d69b5e99d2/spine/token_10030_mlyss_wtrman)和维什戴尔的[魂灵之影](https://github.com/fexli/ArknightsResource/tree/97d32049b27929a9d5f4a18018a396d69b5e99d2/spine/token_10035_wisdel_wward)使用本地提供的 ArknightsResource 中各两款时装的 Front 骨骼、图集和贴图。素材位于 `assets/effects/flowing_shape` 和 `assets/effects/soul_shadow`。原美术与动画权利归相应权利人。
+
 逻各斯圆凳滑行使用「罗德岛工作间」中的[白色圆凳](https://wiki.biligame.com/arknights/白色圆凳)。[渲染脚本](packaging/render_stool.py)使用本地主题包 `furni_set_elite.zip` 中的 `furni_elite_stool_01` 模型和贴图生成[透明图层](assets/logos_stool.png)。游戏美术及其衍生画面的权利归原权利人所有。
 
 ## 服装、预览与轮椅

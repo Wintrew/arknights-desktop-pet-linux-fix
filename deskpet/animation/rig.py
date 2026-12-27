@@ -110,6 +110,8 @@ def load_library():
     ptr, f, i = ct.c_void_p, ct.c_float, ct.c_int
     for name, result, args in [
         ("model_open", ptr, [ct.c_char_p, i, ct.c_char_p, i, ct.POINTER(ct.c_char_p), ct.POINTER(f), i, i]),
+        ("model_open_token", ptr, [ct.c_char_p, i, ct.c_char_p, i]),
+        ("model_sample_token", f, [ptr, ct.c_char_p, f, i]),
         ("model_prepare_atlas", None, [ptr, i]),
         ("model_alpha_mask", None, [ptr, i, ptr, i, i, i, i, i]),
         ("model_alpha_top", i, [ptr, i, i, i]),

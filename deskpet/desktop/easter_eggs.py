@@ -9,8 +9,11 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QCursor
 
 from deskpet.animation.wheelchair import uses_seat
+from deskpet.animation.role_assets import SOUL_SHADOWS
 from deskpet.desktop.cameos import Livestream, NightSign, Stare, Whirlwind
-from deskpet.desktop.screen_edges import DOWN
+from deskpet.desktop.flowing_shape import FlowingShape
+from deskpet.desktop.screen_edges import DOWN, surface_floor
+from deskpet.desktop.soul_shadow import SoulShadow
 from deskpet.desktop.tenzin import Tenzin
 from deskpet.desktop.water_clone import WaterClone
 
@@ -35,6 +38,7 @@ class EasterEggs:
         self.actors = ()
         self.ready = {}
         self.held = {}
+        self.splash = None
         self.pause_until = 0.
         self.last_night = None
         self.cursor = QCursor.pos()
@@ -43,9 +47,9 @@ class EasterEggs:
         self.timer.timeout.connect(self.scan)
         self.timer.start(400)
 
-    def available(self, pet):
+    def available(self, pet, *, modes=("walk",)):
         desk = self.desktop
-        return (desk.available_for_duet(pet, modes=("walk",))
+        return (desk.available_for_duet(pet, modes=modes)
                 and pet.gravity_direction == DOWN and not pet.fullscreen_hidden
                 and not (pet.control.active or pet.control.depth or pet.control.jump or pet.control.pending
                          or pet.portal or pet.descent or pet.window_seat or pet.rig.stool
@@ -85,7 +89,7 @@ class EasterEggs:
                     self.start(doctor, Stare(doctor, pet))
                     return
 
-        if self.current is not None or now < self.pause_until or held:
+        if self.current is not None or self.splash or now < self.pause_until or held:
             return
         local = datetime.now()
         night = (local - timedelta(hours=5)).date()
@@ -120,6 +124,46 @@ class EasterEggs:
             self.start(pet, scene(pet, others))
             return
 
+    def released(self, pet):
+        """Only an intentional mouse drop, never gravity changes or a fall from a window."""
+        if (pet.rig.name != "缪尔赛思" or pet.surface != DOWN or uses_seat(pet.rig)
+                or pet.rig.carrying or self.current or self.desktop.cup or self.desktop.stool_race
+                or self.desktop.home.control.active):
+            return
+        ground = surface_floor(pet.display.availableGeometry(), DOWN)+pet.ground_offset()
+        height = (ground-pet.root.y()) / pet.rig.standing_height
+        if height >= 1.:
+            self.splash = (pet, pet.rig, pet.display, "B" if height >= 2. else "A")
+
+    def _landed(self, pet):
+        _, rig, display, form = self.splash
+        self.splash = None
+        desk = self.desktop
+        if (pet.rig is not rig or pet.display != display or self.current or not self.available(pet)
+                or desk.cup or desk.stool_race or desk.home.control.active or uses_seat(rig)):
+            return
+        try:
+            scene = FlowingShape(pet, form, (desk.home, *desk.visitor_pets))
+        except (ValueError, OSError) as error:
+            from deskpet.desktop.frame_rate import log_render_error
+            log_render_error(pet, "flowing_shape", error)
+            return
+        self.start(pet, scene)
+
+    def flipped(self, pet):
+        desk = self.desktop
+        stem = SOUL_SHADOWS.get(pet.rig.outfit)
+        if (not stem or self.current or self.splash or desk.cup or desk.stool_race
+                or desk.home.control.active or not self.available(pet)):
+            return
+        try:
+            effect = SoulShadow(pet, stem)
+        except (ValueError, OSError) as error:
+            from deskpet.desktop.frame_rate import log_render_error
+            log_render_error(pet, "soul_shadow", error)
+            return
+        self.start(pet, effect)
+
     def start(self, owner, effect):
         self.owner, self.current = owner, effect
         self.screen = owner.display
@@ -131,10 +175,15 @@ class EasterEggs:
 
     def advance(self, pet, dt):
         """One clock drives the scene. Return whether it supplied this pet's frame."""
+        if self.splash and self.splash[0] is pet and pet.mode not in ("fall", "land"):
+            self._landed(pet)
         if self.current is None or pet not in self.members:
             return False
+        # Camouflage is positional. Hovering can pause Wis'adel next to
+        # the deployed shadow without stopping the effect or taking control.
+        modes = ("walk", "hover") if isinstance(self.current, SoulShadow) else ("walk",)
         if (self.desktop.cup or self.desktop.stool_race or self.desktop.home.control.active
-                or any((p.rig, p.size_percent) != original or not self.available(p)
+                or any((p.rig, p.size_percent) != original or not self.available(p, modes=modes)
                        or p.display != self.screen or p.display.availableGeometry() != self.area
                        for p, original in self.members.items())):
             self.finish()
@@ -145,6 +194,8 @@ class EasterEggs:
         return pet in self.actors
 
     def interrupt(self, pet):
+        if self.splash and self.splash[0] is pet:
+            self.splash = None
         if self.current is not None and pet in self.members:
             self.finish()
 
@@ -159,5 +210,6 @@ class EasterEggs:
 
     def close(self):
         self.timer.stop()
+        self.splash = None
         self.held.clear()
         self.finish()

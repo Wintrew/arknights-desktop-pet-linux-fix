@@ -24,7 +24,17 @@ from deskpet.desktop.single_instance import acquire_instance
 BUILTIN_ROLES = ("阿米娅", "新约能天使")
 PORTRAIT_PREVIEWS = "portrait-previews"
 WHEELCHAIR_FILES = ("wheelchair/back.png", "wheelchair/front.png")
+FLOWING_SHAPES = {
+    "build_char_249_mlyss_boc#8": "effects/flowing_shape/token_10030_mlyss_wtrman_boc_8",
+    "build_char_249_mlyss_ambiencesynesthesia#6": "effects/flowing_shape/token_10030_mlyss_wtrman_ambienceSynesthesia_6",
+}
+SOUL_SHADOWS = {
+    "build_char_1035_wisdel_game#9": "effects/soul_shadow/token_10035_wisdel_wward_game_9",
+    "build_char_1035_wisdel_sale#14": "effects/soul_shadow/token_10035_wisdel_wward_sale_14",
+}
 SHARED_FILES = ("rest_bench.png", "logos_stool.png", "effects/sprint_boom.wav", "hang/frames.json", *WHEELCHAIR_FILES,
+                *(f"{stem}.{ext}" for stem in (*FLOWING_SHAPES.values(), *SOUL_SHADOWS.values())
+                  for ext in ("atlas", "skel", "png")),
                 *(f"{PORTRAIT_PREVIEWS}/{profile.asset}.svg" for profile in ROSTER.values()),
                 *(f"portraits/{key}.png" for role in ROSTER for key, _ in outfit_choices(role, studio=True) if key))
 ASSET_ROOT = ROOT / "assets"

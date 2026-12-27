@@ -7,12 +7,15 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QPointF, QSettings, Qt
+from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from deskpet.desktop.cameos import Livestream, NightSign, Stare, Whirlwind
 from deskpet.desktop.easter_eggs import HOLD_SECONDS
+from deskpet.desktop.flowing_shape import FlowingShape
+from deskpet.desktop.soul_shadow import SoulShadow
+from deskpet.desktop.sprint import TRIP_CLICKS
 from deskpet.desktop.tenzin import Tenzin
 from deskpet.desktop.water_clone import WaterClone
 from deskpet.network.roaming_ui import RoamingDesktop
@@ -59,6 +62,64 @@ class EasterEggTest(unittest.TestCase):
         image = window.grab().toImage()
         self.assertTrue(any(bytes(image.constBits())[3::4]))
 
+    def drop(self, owner, heights):
+        owner._window_seating_enabled = False
+        owner.root.setX(360.)
+        owner.align_to_surface(owner.display.availableGeometry(), owner.ground_offset())
+        owner.redraw()
+        hit = (owner.origin+owner.basis().map(owner.rig.head_bounds().center())).toPoint()
+        QTest.mousePress(owner, Qt.LeftButton, pos=hit)
+        self.assertEqual(owner.mode, "held")
+        release = hit-QPoint(0, round(heights*owner.rig.standing_height))
+        QTest.mouseRelease(owner, Qt.LeftButton, pos=release)
+        self.assertEqual(owner.mode, "fall")
+        with patch.object(owner.timer, "frame_delta", return_value=.04):
+            for _ in range(110):
+                owner.tick()
+                if self.eggs.current or (owner.mode == "walk" and not self.eggs.splash):
+                    break
+        return self.eggs.current
+
+    def test_high_drop_plays_complete_authored_summon_without_a_partner(self):
+        owner, = self.roster("缪尔赛思")
+        self.assertIsNone(self.drop(owner, .35))
+        for outfit, heights, form in (("", 1.35, "A"), ("build_char_249_mlyss_boc#8", 2.32, "B"),
+                                      ("build_char_249_mlyss_ambiencesynesthesia#6", 1.35, "A")):
+            with self.subTest(outfit=outfit):
+                owner.switch_role("缪尔赛思", outfit)
+                scene = self.drop(owner, heights)
+                self.assertIsInstance(scene, FlowingShape)
+                self.assertEqual(scene.track, "Start")
+                for start, track in scene.timeline:
+                    self.assertTrue(self.eggs.advance(owner, start+.28-scene.elapsed))
+                    self.assertEqual(scene.track, track)
+                    self.assertTrue(owner.display.availableGeometry().contains(scene.geometry()))
+                    self.assert_visible(scene)
+                self.assertIn("Change_"+form, [name for _, name in scene.timeline])
+                self.assertFalse(self.eggs.advance(owner, scene.duration))
+                self.assertFalse(scene.token.close.alive)
+                self.assertTrue(scene.isHidden())
+                self.assertTrue(owner.rig._moving)
+
+    def test_cancel_pending_or_active_summon_and_do_not_trip_the_caster(self):
+        owner, runner = self.roster("缪尔赛思", "水灯心")
+        owner.root.setY(100.)
+        self.eggs.released(owner)
+        self.assertIsNotNone(self.eggs.splash)
+        owner.interactionStarted.emit()
+        self.assertIsNone(self.eggs.splash)
+        scene = self.drop(owner, 1.3)
+        self.assertIsInstance(scene, FlowingShape)
+        self.assertNotIn(owner, self.desk.social.actors())
+        runner.sprint.clicks = TRIP_CLICKS
+        runner.root.setX(owner.root.x()+80.)
+        with patch("deskpet.desktop.sprint.random.random", return_value=0.):
+            runner.sprint.pass_by(runner, owner.root.x()-80.)
+        self.assertEqual(owner.mode, "walk")
+        owner.hide()
+        self.assertFalse(scene.token.close.alive)
+        self.assertIsNone(self.eggs.current)
+
     def test_activity_required_once_per_local_night_including_midnight(self):
         pet, = self.roster("阿米娅")
         self.assertIsNone(self.scan())
@@ -80,6 +141,72 @@ class EasterEggTest(unittest.TestCase):
         self.assertIsNone(self.scan())
         self.clock.now.return_value = datetime(2026, 1, 3, 23)
         self.assertIsInstance(self.scan(), NightSign)
+
+    def test_backflip_deploys_matching_shadow_and_only_caster_camouflages(self):
+        owner, guest = self.roster("维什戴尔", "旅骨")
+        owner.set_character_opacity(80)
+        for key in ("", "build_char_1035_wisdel_game#9", "build_char_1035_wisdel_sale#14"):
+            owner.switch_role("维什戴尔", key)
+            owner.root.setX(380.)
+            owner.facing = 1
+            owner.start_flip()
+            for _ in range(120):
+                owner.advance_flip(.025, owner.display.availableGeometry())
+                if owner.mode == "walk":
+                    break
+            self.assertEqual(owner.mode, "walk")
+            if not key:
+                self.assertIsNone(self.eggs.current)
+                continue
+            shadow = self.eggs.current
+            self.assertIsInstance(shadow, SoulShadow)
+            self.assertFalse(self.eggs.advance(owner, .75))
+            self.assert_visible(shadow)
+            self.assertLess(owner.windowOpacity(), .5)
+            self.assertAlmostEqual(guest.windowOpacity(), .8, delta=.01)
+            self.assertEqual(owner.opacity_percent, 80)
+            owner.root.setX(shadow.origin.x()-owner.rig.standing_height*2.)
+            self.eggs.advance(owner, .1)
+            self.assertAlmostEqual(owner.windowOpacity(), .8, delta=.01)
+            owner.root.setX(shadow.origin.x())
+            self.eggs.advance(owner, .4)
+            self.assertLess(owner.windowOpacity(), .5)
+            owner.set_character_opacity(66)
+            self.eggs.advance(owner, .1)
+            self.assertLess(owner.windowOpacity(), .4)
+            owner.interactionStarted.emit()
+            self.assertIsNone(self.eggs.current)
+            self.assertTrue(shadow.isHidden())
+            self.assertFalse(shadow.token.close.alive)
+            self.assertAlmostEqual(owner.windowOpacity(), .66, delta=.01)
+            owner.set_character_opacity(80)
+
+    def test_hover_after_backflip_keeps_the_shadow_until_pickup(self):
+        owner, = self.roster("维什戴尔")
+        owner.switch_role("维什戴尔", "build_char_1035_wisdel_sale#14")
+        owner._window_seating_enabled = False
+        owner.root.setX(375.)
+        owner.start_flip()
+        with patch.object(owner.timer, "frame_delta", return_value=.04):
+            for _ in range(80):
+                owner.tick()
+                if self.eggs.current:
+                    break
+            shadow = self.eggs.current
+            self.assertIsInstance(shadow, SoulShadow)
+            hit = (owner.origin+owner.basis().map(owner.rig.head_bounds().center())).toPoint()
+            with patch("pet.QCursor.pos", return_value=owner.mapToGlobal(hit)):
+                for _ in range(15):
+                    owner.tick()
+            self.assertEqual(owner.mode, "hover")
+            self.assertIs(self.eggs.current, shadow)
+            self.assertLess(owner.windowOpacity(), .5)
+            QTest.mousePress(owner, Qt.LeftButton, pos=hit)
+            self.assertEqual(owner.mode, "held")
+            self.assertIsNone(self.eggs.current)
+            self.assertTrue(shadow.isHidden())
+            self.assertEqual(owner.windowOpacity(), 1.)
+            QTest.mouseRelease(owner, Qt.LeftButton, pos=hit)
 
     def test_long_lift_calls_kaltsit_once_and_does_not_release_the_target(self):
         target, doctor = self.roster("阿米娅", "凯尔希")
