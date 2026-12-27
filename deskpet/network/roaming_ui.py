@@ -802,7 +802,7 @@ class RoamingDesktop(QObject):
 
     def policy_controls(self, pet):
         """判断指定角色是否被正在运行的策略占用。"""
-        return self.policy_runner is not None and pet in self.policy_runner.participants
+        return pet.social_walk is not None or (self.policy_runner is not None and pet in self.policy_runner.participants)
 
     def run_policy(self, program, actor, partner=None):
         """校验并启动策略，返回是否成功接受。
@@ -879,6 +879,7 @@ class RoamingDesktop(QObject):
             self.policy_status = runner.status
             self.policy_runner = None
             self.policy_timer.stop()
+            self.social.local.policy_finished(runner)
 
     @staticmethod
     def available_for_duet(pet, modes=("walk", "dance"), *, allow_departing=False):

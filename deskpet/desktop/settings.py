@@ -5,7 +5,7 @@ from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLineEdit,
-    QMessageBox, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from deskpet import SUPPORT_GROUP
@@ -209,12 +209,32 @@ class SettingsDialog(QDialog):
                             lambda value: setattr(self.home, "dance_choice", value))
         row(layout, "舞步", self.moves)
         if self.desk:
+            from deskpet.desktop.local_social import TITLES, TRIALS
+
             director = self.desk.social
+            section(layout, "干员自主互动")
+            self.local_social = Switch(director.local_enabled, director.set_local_enabled)
+            self.local_social.clicked.connect(self.refresh)
+            detail = label("离线运行，不用密钥。熟悉后更常结伴，关系保留到本次退出。", self, 12)
+            detail.setWordWrap(True)
+            row(layout, "本地互动", self.local_social, detail)
+            self.try_social = QPushButton("试演互动")
+            self.try_social.setMinimumWidth(176)
+            self.try_social.setAutoDefault(False)
+            menu = QMenu(self.try_social)
+            for op in TRIALS:
+                menu.addAction(TITLES[op], lambda checked=False, op=op: self.try_encounter(op))
+            self.try_social.setMenu(menu)
+            self.local_status = label("", self, 12)
+            self.local_status.setWordWrap(True)
+            row(layout, "互动动态", self.try_social, self.local_status)
+            self.try_social.setAccessibleName("试演互动")
             self.social = Switch(director.enabled, director.set_enabled)
+            self.social.clicked.connect(self.refresh)
             self.social_status = label(director.status, self, 12)
             self.social_status.setWordWrap(True)
-            row(layout, "干员自主互动（千问）", self.social, self.social_status)
-            detail = label("开启后会向阿里云发送相遇干员的角色卡、相对站位和可选动作，使用本机的 API 额度。", self, 12)
+            row(layout, "千问互动", self.social, self.social_status)
+            detail = label("两种模式只能选一种。开启千问会向阿里云发送相遇干员的角色卡、相对站位和可选动作，使用本机的 API 额度。", self, 12)
             detail.setWordWrap(True)
             detail.setObjectName("muted")
             layout.addWidget(detail)
@@ -273,6 +293,10 @@ class SettingsDialog(QDialog):
             self.startup.setToolTip(str(error))
         row(layout, "开机启动" if self.startup.isEnabled() else "开机启动（无法读取）", self.startup)
         layout.addStretch()
+
+    def try_encounter(self, op):
+        self.desk.social.local.request_trial(op)
+        self.refresh()
 
     def change_size(self, value):
         """在同一帧应用本机和所有桌面访客的体型。"""
@@ -442,7 +466,12 @@ class SettingsDialog(QDialog):
             self.gpu_status.setText(status)
         if self.tabs.currentIndex() == 0:
             if self.desk:
-                self.social_status.setText(self.desk.social.status)
+                director = self.desk.social
+                self.social.setChecked(director.enabled)
+                self.social_status.setText(director.status)
+                self.local_social.setChecked(director.local_enabled)
+                self.try_social.setEnabled(director.local_enabled)
+                self.local_status.setText(director.local.status)
                 residents = self.desk.resident_roles
                 self.residents.setText(f"常驻干员 {len(residents)}/{MAX_RESIDENTS}")
                 self.residents.setAccessibleName(self.residents.text())

@@ -339,6 +339,8 @@ class Amiya(QWidget):
         self.effects = OperatorEffects(role)
         self.sprint = Sprint() if role == "水灯心" else None
         self.desktop = None
+        self.social_walk = None
+        self._hand_overlay = None
         self.fullscreen_hidden = False
         self.file_press = None
         self.file_drag_over = False
@@ -1035,6 +1037,7 @@ class Amiya(QWidget):
         area = self.display.availableGeometry()
         width, height = self.viewport_size(area)
         pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
+        self._hand_overlay = None
         if pair is not None and pair.action in ("drag", "carry"):
             corner = self.frame_corner(area, width, height)
             geometry = self.transport_viewport(QRect(corner.x(), corner.y(), width, height), self.root)
@@ -1056,7 +1059,10 @@ class Amiya(QWidget):
                             and self.control.room is None
                             and not self.bench and not self.portal and self.descent is None
                             and self.pin_hold.progress is None
-                            and self.mode != "gesture" and (self.mode != "pair" or isinstance(pair, BroomRide))
+                            and (self.mode != "gesture" or (self.desktop and self.desktop.gesture_action
+                                 and self.desktop.gesture_action.action in ("wave", "nod")))
+                            and (self.mode != "pair" or isinstance(pair, BroomRide)
+                                 or (pair and pair.action == "high_five"))
                             and not self.rig.carrying
                             and (self.rig.name != TALULAH or time.monotonic() < self.effects.ready_at))
         mesh_changed = self.rig.mesh_enabled != mesh_enabled
@@ -1143,7 +1149,8 @@ class Amiya(QWidget):
         if self.gpu_display is not None and self.gpu_display.available:
             pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y()) if mesh else None
             badge = self.mesh_badge(area) if mesh and not wall_progress else self.badge_rect
-            self.gpu_display.present(self.frame, self.buttons, mesh=mesh, pose=pose, badge=badge)
+            self.gpu_display.present(self.frame, self.buttons, mesh=mesh, pose=pose, badge=badge,
+                                     contact=self._hand_overlay)
         # Windows layered windows already pass through zero-alpha pixels.
         # Cocoa and X11 need an explicit shape for native pointer routing.
         if self.native_shape:
@@ -1207,14 +1214,19 @@ class Amiya(QWidget):
         from deskpet.animation.contact_layers import paint_contact
         painter.save()
         painter.translate(origin-self.root)
-        paint_contact(painter, pair, painter.device().devicePixelRatioF())
+        gpu_hands = pair.action == "high_five" and self.rig.mesh_frame is not None
+        ratio = self.devicePixelRatioF() if gpu_hands else painter.device().devicePixelRatioF()
+        patch = paint_contact(painter, pair, ratio)
+        if gpu_hands and patch:
+            point, tile = patch
+            self._hand_overlay = (point + origin - self.root, tile)
         painter.restore()
 
     def carry_files(self, carrying):
         """切换角色的持文件姿态，并中止与持物冲突的舞蹈或社交动作。"""
         if self.rig.carrying == carrying:
             return
-        if carrying and self.mode in ("pair", "gesture"):
+        if carrying and (self.mode in ("pair", "gesture") or self.social_walk):
             self.desktop.interrupt_actions(self)
         self.rig.carrying = carrying
         if carrying:
@@ -3703,6 +3715,8 @@ class Amiya(QWidget):
             self.mode = "exit"
             self.face_exit(self.exit_direction)
             self.advance_crossing(dt)
+            return
+        if self.social_walk and self.social_walk.advance(self, dt):
             return
         policy_active = self.desktop and self.desktop.policy_controls(self)
         sprinting = self.sprint and self.sprint.active(now) and not uses_seat(self.rig) and not self.rig.carrying

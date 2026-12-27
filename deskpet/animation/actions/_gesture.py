@@ -93,6 +93,11 @@ class GestureAction(PolicyAction):
         self._step_base(dt)
         if self.elapsed < self.duration:
             self.pose()
+            # Finish the last frame synchronously before release restores walking.
+            timer = getattr(self.actor, "timer", None)
+            if self.action in ("wave", "nod") and timer is not None:
+                timer.render(self.rig.draw, self.actor.redraw)
+                return True
         self.rig.draw()
         self.actor.redraw()
         return self.elapsed < self.duration

@@ -101,6 +101,7 @@ class PetFrameDisplay(QObject):
         self._awaiting_swap = None
         self._last_submission = 0.
         self._controls = ()
+        self._contact = None
         self._target_screen = None
         self._sync_timer = QTimer(self)
         self._sync_timer.setSingleShot(True)
@@ -166,12 +167,14 @@ class PetFrameDisplay(QObject):
                 and not self._input_near(self._input_dirty.united(bounds), corner, pointer))
 
     def update_input(self, dirty, corner, pointer, *, immediate=False):
-        """Throttle only the invisible input surface of distant walkers and sitters."""
+        """Throttle distant input masks, never visible frames or nearby pointer updates."""
         self._input_dirty = self._input_dirty.united(dirty)
         now = perf_counter()
-        walking = self.draws_mesh and self.widget.mode == "walk"
+        moving = self.draws_mesh and (self.widget.mode in ("walk", "gesture")
+                    or (self.widget.mode == "pair" and self.widget.desktop.pair_contact
+                        and self.widget.desktop.pair_contact.action == "high_five"))
         seated = self.widget.mode == "rest" and self.widget.rest_progress == 1. and self.widget.bench is not None
-        if (walking or seated) and not self.widget.menu_open and not immediate:
+        if (moving or seated) and not self.widget.menu_open and not immediate:
             nearby = self._input_near(self._input_dirty, corner, pointer)
             if not nearby and now < self._input_deadline:
                 return
@@ -197,7 +200,7 @@ class PetFrameDisplay(QObject):
             self._sync_timer.start(0)
         return False
 
-    def present(self, frame, controls=(), *, mesh=None, pose=None, badge=None, corner=None):
+    def present(self, frame, controls=(), *, mesh=None, pose=None, badge=None, corner=None, contact=None):
         if not self.available:
             return
         self._frame = frame
@@ -205,6 +208,7 @@ class PetFrameDisplay(QObject):
         self._corner = corner
         self._badge = badge
         self._controls = controls
+        self._contact = contact
         self._sync_timer.stop()
         self._sync()
 
@@ -281,6 +285,15 @@ class PetFrameDisplay(QObject):
         offset = QPoint()
         size = geometry.size()
         if mesh:
+            if self._contact is not None:
+                # High-fives have no media buttons. Both bodies stay on the GPU,
+                # and only the intersection of their sprites needs a texture.
+                point, tile = self._contact
+                self.item.setPosition(point)
+                self.item.setSize(tile.deviceIndependentSize())
+                self.item.submit(tile)
+                self.item.setVisible(True)
+                return
             if not buttons:
                 self.item.setVisible(False)
                 return

@@ -145,6 +145,22 @@ class FaceToFaceAction(PairAction):
             self.approach(dt)
         else:
             self.gesture(min(dt, elapsed), elapsed)
+        if (self.action == "high_five" and elapsed < self.end_time
+                and all(getattr(pet, "timer", None) is not None for pet in self.pets)):
+            # The front hand uses both sprites. One timer can be recovering
+            # on the GUI thread while the other still has a queued draw.
+            remaining = len(self.pets)
+
+            def drawn():
+                nonlocal remaining
+                remaining -= 1
+                if not remaining:
+                    for member in self.pets:
+                        member.timer.compose(member.redraw)
+
+            for pet in self.pets:
+                pet.timer.render(pet.rig.draw, drawn)
+            return True
         for pet in self.pets:
             pet.rig.draw()
         for pet in self.pets:

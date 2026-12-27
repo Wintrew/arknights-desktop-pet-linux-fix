@@ -123,4 +123,7 @@ def paint_contact(painter, pair, ratio):
         paint_layers(p, back, front, layers)
     finally:
         p.end()
-    painter.drawImage(QPointF(area.topLeft()), tile)
+    origin = QPointF(area.topLeft())
+    painter.drawImage(origin, tile)
+    # Reuse exactly the same clipped hands on the GPU mesh and input surfaces.
+    return origin, tile
