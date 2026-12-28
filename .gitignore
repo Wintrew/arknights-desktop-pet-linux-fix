@@ -3,5 +3,7 @@ build/
 __pycache__/
 .DS_Store
 dist/
+deskpet-signaling.json
+/signaling/*.pem
 /output/video/
 /output/community/

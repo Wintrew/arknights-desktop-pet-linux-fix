@@ -1,0 +1,27 @@
+[Unit]
+Description=Desktop Pet HTTPS rendezvous
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+WorkingDirectory=/opt/deskpet-signaling
+ExecStart=/usr/bin/python3 -I -B /opt/deskpet-signaling/server.py --bind 0.0.0.0 --port 45940 --cert /opt/deskpet-signaling/cert.pem --key %d/tls.key
+LoadCredential=tls.key:/opt/deskpet-signaling/key.pem
+Restart=always
+RestartSec=5s
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+MemoryMax=96M
+CPUQuota=20%
+TasksMax=8
+LimitNOFILE=512
+SocketBindDeny=any
+SocketBindAllow=ipv4:tcp:45940
+
+[Install]
+WantedBy=multi-user.target

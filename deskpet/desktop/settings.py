@@ -379,6 +379,10 @@ class SettingsDialog(QDialog):
 
     def network_page(self):
         layout = self.page("局域网与互信")
+        self.direct = QPushButton("打开直连")
+        self.direct.setAutoDefault(False)
+        self.direct.clicked.connect(self.show_direct)
+        row(layout, "IPv6 直连（实验）", self.direct, label("跨网络发送消息和文件，无需开启局域网穿屏", self, 12))
         self.network = Switch(bool(self.desk.net.identity), self.toggle_network)
         self.discovered = label("", self, 12)
         row(layout, "开启局域网穿屏", self.network, self.discovered)
@@ -394,6 +398,21 @@ class SettingsDialog(QDialog):
         self.trust.changed.connect(files.check_authorizations)
         layout.addWidget(self.trust)
         layout.addStretch()
+
+    def show_direct(self):
+        """直连会话归桌面所有，关闭或重开设置不影响传输。"""
+        from deskpet.network.direct_ui import DirectDialog
+
+        desk = self.desk
+        dialog = getattr(desk, "direct_dialog", None)
+        if dialog is None:
+            desk.direct_dialog = dialog = DirectDialog()
+            dialog.setAttribute(Qt.WA_DeleteOnClose)
+            dialog.finished.connect(lambda: setattr(desk, "direct_dialog", None))
+            self.home.destroyed.connect(dialog.close)
+        dialog.showNormal()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def support_page(self):
         layout = self.page("帮助与支持")

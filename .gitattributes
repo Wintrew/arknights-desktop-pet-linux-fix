@@ -1,2 +1,4 @@
 # Preserve the exact atlas bytes used in the downloadable role packs.
 *.atlas text eol=lf
+signaling/*.service text eol=lf
+signaling/*.sh text eol=lf
