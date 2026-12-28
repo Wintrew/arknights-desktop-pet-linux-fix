@@ -203,6 +203,8 @@ class ManualControl(QObject):
             self.hint.set_status(str(error))
             return
         pet.destroyed.connect(self.editor.deleteLater)
+        if pet.rig.stool:
+            pet.rig.stool.face_target(pet.facing)
         self.keys.clear()
         self.taps.clear()
         self.pending = None
@@ -729,7 +731,8 @@ class ManualControl(QObject):
             pet.facing = 1 if dx > 0 else -1
         moving = bool(dx or dz) and self.jump is None
         if rig.stool:
-            rig.stool.turn(pet.facing, dt, moving)
+            # The rider stays tipped over for a moment at zero velocity.
+            rig.stool.turn(pet.facing, dt, moving or bool(rig.stool.skid))
         rig.walk(moving)
         face = pet.reaction(dt)[1]
         pose = self.jump.pose(rig) if self.jump else None
@@ -758,6 +761,9 @@ class ManualControl(QObject):
             if self.jump:
                 offset = self.jump.offset(pet)
         pet.root = QPointF(min(right, max(left, x)), self.floor+offset-self.lift)
+        if rig.stool:
+            moved = dz or (self.room.camera.travel if self.room else pet.root.x()-start)
+            rig.stool.balance(pet, dt, math.hypot(rig.stool.vx, rig.stool.vz) if moved else 0.)
         if running and dx:
             sprint.pass_by(pet, start)
         self._show_guide()

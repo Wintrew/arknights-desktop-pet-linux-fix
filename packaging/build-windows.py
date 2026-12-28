@@ -54,6 +54,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=dist) as staging:
         archive = shutil.make_archive(str(Path(staging) / f"Arknights-Desktop-Pet-{VERSION}-Windows-x64"),
                                       "zip", dist, folder)
+        from check_package_size import check_size
+        check_size(archive)
         with tempfile.TemporaryDirectory(prefix="桌宠测试 ") as unpack:
             with zipfile.ZipFile(archive) as package:
                 package.extractall(unpack)

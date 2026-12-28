@@ -1,4 +1,4 @@
-"""Turn a chance meeting on a screen into a bounded, asynchronous Qwen decision."""
+"""One low-frequency clock for local encounters or opt-in Qwen decisions."""
 from concurrent.futures import Future
 from dataclasses import dataclass
 from itertools import combinations
@@ -10,6 +10,7 @@ from PySide6.QtCore import QTimer
 
 from deskpet.animation.policy import validate_policy
 from deskpet.animation.wheelchair import pair_allowed, uses_wheelchair
+from deskpet.desktop.local_social import LocalEncounters
 from deskpet.social.cards import load_roster_cards
 from deskpet.social.planner import (
     ACTION_LABELS, MAX_DISTANCE, OP_NAMES, SYSTEM_PROMPT, ActorView, accept_choice,
@@ -19,6 +20,7 @@ from deskpet.social.qwen import QwenError, chat_json
 
 
 SETTING = "social/qwenEnabled"
+LOCAL_SETTING = "social/localEnabled"
 REQUEST_INTERVAL = 45.
 PAIR_INTERVAL = 150.
 MAX_REPLY_AGE = 9.
@@ -65,10 +67,39 @@ class SocialDirector:
         self.failures = 0
         self.enabled = False
         self.status = "已关闭"
+        self.local = LocalEncounters(self)
         if desktop.settings.value(SETTING, False, type=bool):
             self.set_enabled(True)
+        elif desktop.settings.value(LOCAL_SETTING, False, type=bool):
+            self.set_local_enabled(True)
+
+    @property
+    def local_enabled(self):
+        return self.local.enabled
+
+    def set_local_enabled(self, enabled):
+        if bool(enabled) == self.local.enabled:
+            return
+        if enabled:
+            if self.enabled:
+                self.set_enabled(False)
+            self.pending = None
+            try:
+                cards = load_roster_cards()
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                cards = {}  # Unlisted and third-party roles can still socialize.
+            self.local.start(cards)
+            self.timer.start(SCAN_MS)
+        else:
+            self.timer.stop()
+            self.local.stop()
+        self.desktop.settings.setValue(LOCAL_SETTING, bool(enabled))
 
     def set_enabled(self, enabled):
+        if enabled and self.local.enabled:
+            self.set_local_enabled(False)
+        if not enabled and self.local.enabled:
+            return
         self.enabled = bool(enabled)
         self.desktop.settings.setValue(SETTING, self.enabled)
         self.timer.stop()
@@ -93,22 +124,26 @@ class SocialDirector:
 
     def close(self):
         self.timer.stop()
+        self.local.stop()
         self.enabled = False
         self.pending = None
         self.recent.clear()
 
     def interrupt(self, pet):
+        if self.local.enabled:
+            self.local.interrupt(pet)
         if self.pending and pet in self.pending.pets:
             self.pending.interrupted = True
 
-    def actors(self):
+    def actors(self, *, local_pets=None):
         d = self.desktop
         candidates = []
         if d.policy_runner is not None or d.gesture_action is not None or d.pair_contact is not None:
             return candidates
-        for pet in (d.home, *d.visitor_pets):
-            if (pet.mode != "walk" or pet.control.active or pet.exit_direction is not None
-                    or pet.rig.name not in self.cards or not d.contact_available(pet)
+        pool = local_pets if local_pets is not None else (d.home, *d.visitor_pets)
+        for pet in pool:
+            if (pet.mode != "walk" or pet.control.active or pet.exit_direction is not None or pet in d.eggs.actors
+                    or (local_pets is None and pet.rig.name not in self.cards) or not d.contact_available(pet)
                     or pet.grab_start is not None or pet.descent is not None or pet.tickle_started is not None
                     or (pet is d.home and (d.net.pending or d.net.active or d.outbound_delivery))
                     or pet is d.duet_traveller or (d.duet and pet in (d.home, d.duet.guest))
@@ -123,7 +158,7 @@ class SocialDirector:
                          pet.rig.standing_height, pet.facing, pet.mode,
                          wheelchair=uses_wheelchair(pet.rig))
 
-    def scene(self, pets):
+    def scene(self, pets, operations=OP_NAMES):
         a, b = pets
         if a.display != b.display:
             return None
@@ -133,7 +168,7 @@ class SocialDirector:
         def available():
             for alias, actor, target in (("A", a, b), ("B", b, a)):
                 roles = {"self": actor, "partner": target, "home": self.desktop.home}
-                for op in OP_NAMES:
+                for op in operations:
                     if not pair_allowed(op, actor, target):
                         continue
                     node = validate_policy({"op": op, "target": "partner"})
@@ -143,6 +178,10 @@ class SocialDirector:
         return build_encounter(*views, area, available())
 
     def tick(self):
+        if self.local.enabled:
+            if self.timer.isActive():
+                self.local.tick(monotonic())
+            return
         if not self.enabled or not self.timer.isActive():
             return
         now = monotonic()

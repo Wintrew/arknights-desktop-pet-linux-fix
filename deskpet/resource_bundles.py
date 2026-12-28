@@ -115,10 +115,15 @@ def is_bundle(path):
     return bool(_OPERATORS.fullmatch(path.name) or _ROOMS.fullmatch(path.name))
 
 
+def _operator_packs():
+    # Performance ZIPs sit beside the regular wardrobe in the offline bundle.
+    return {roles.pack_filename(r): r for r in (*roles.ROSTER, *roles.PERFORMANCES)}
+
+
 def has_bundles(directory=None):
     """Fast check for a background import. Do not open any ZIPs on the GUI thread."""
     try:
-        operators = {roles.pack_filename(r) for r in roles.ROSTER}
+        operators = _operator_packs()
         sizes = {row["size"] for row in store.catalog().values()}
         return any(is_bundle(a.path) or a.path.name in operators
                    or a.path.stem in store.catalog() or a.size in sizes
@@ -189,6 +194,8 @@ def _space(path, needed):
 def _ready(role, theme):
     if theme is not None:
         return store.installed(theme)
+    if role in roles.PERFORMANCES:
+        return roles.role_available(role)
     return all(roles.role_asset_root(role, key) is not None
                for key, _ in roles.outfit_choices(role, studio=True))
 
@@ -297,7 +304,7 @@ def install_bundles(directory=None, *, progress=None, cancelled=None):
         root = _directory(directory)
         single = root.is_file()
         destination = _directory(None) if single else root
-        operators = {roles.pack_filename(r): r for r in roles.ROSTER}
+        operators = _operator_packs()
         rooms = {key+".zip": key for key in store.catalog()}
         sizes = {row["size"] for row in store.catalog().values()}
         archives = (Archive.inspect(root),) if single else inbox_archives(root)
@@ -503,7 +510,7 @@ class _Installed:
 
     def __init__(self, cancelled):
         self.cancelled = cancelled
-        self.operators = {roles.pack_filename(r): r for r in roles.ROSTER}
+        self.operators = _operator_packs()
         self.rooms = {tid+".zip": tid for tid in store.catalog()}
         self.digests = {}
 
@@ -548,12 +555,20 @@ class _Installed:
         if source.getinfo("manifest.json").file_size > roles._MANIFEST_LIMIT:
             raise ValueError("干员清单过大")
         manifest = json.loads(source.read("manifest.json"), object_pairs_hook=_unique_keys)
-        if not isinstance(manifest, dict) or set(manifest) != {"id", "format", "files"}:
-            raise ValueError("干员清单包含未知字段")
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("id"), str):
+            raise ValueError("干员清单无效")
         role = self.operators.get(f'{manifest["id"]}.zip')
         if role is None or (expected and role != expected):
             raise ValueError("未收录或不匹配的干员")
         files, _ = roles._archive_files(source, role)
+        fields = {"id", "format", "files"}
+        if role in roles.PERFORMANCES:
+            # _archive_files verifies these values against the action catalog.
+            fields.update(("clip", "slot", "source"))
+            if roles.IDLE_SHEET in files:
+                fields.add("idleClip")
+        if set(manifest) != fields:
+            raise ValueError("干员清单包含未知字段")
         for name, spec in files.items():
             self.check()
             if set(spec) != {"size", "sha256"}:

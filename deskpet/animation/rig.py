@@ -57,7 +57,9 @@ THIGH = (1 << 6, 1 << 9)
 SHIN = (1 << 7, 1 << 10)
 FOOT = (1 << 8, 1 << 11)
 HEAD, BODY = 1 << 12, 1 << 13
-ALL_PARTS = (1 << 14) - 1
+TENZIN_FEET = 1 << 14
+TENZIN = TENZIN_FEET | (1 << 15)
+ALL_PARTS = (1 << 16) - 1
 
 
 class MeshFrame:
@@ -128,6 +130,8 @@ def load_library():
     ptr, f, i = ct.c_void_p, ct.c_float, ct.c_int
     for name, result, args in [
         ("model_open", ptr, [ct.c_char_p, i, ct.c_char_p, i, ct.POINTER(ct.c_char_p), ct.POINTER(f), i, i]),
+        ("model_open_token", ptr, [ct.c_char_p, i, ct.c_char_p, i]),
+        ("model_sample_token", f, [ptr, ct.c_char_p, f, i]),
         ("model_prepare_atlas", None, [ptr, i]),
         ("model_alpha_mask", None, [ptr, i, ptr, i, i, i, i, i]),
         ("model_alpha_top", i, [ptr, i, i, i]),
@@ -142,6 +146,7 @@ def load_library():
         ("model_blink", None, [ptr, f, i]),
         ("model_set_broom", None, [ptr, f, f]),
         ("model_set_mount_visible", i, [ptr, i, f]),
+        ("model_set_tenzin_visible", None, [ptr, i]),
         ("model_separate_broom", None, [ptr]),
         ("model_broom_bounds", i, [ptr, ct.POINTER(f)]),
         ("model_broom_grip", i, [ptr, ct.POINTER(i), ct.POINTER(f)]),
@@ -553,6 +558,10 @@ class Rig:
         # A staged broom ride controls its own fade and shaft extension.
         self.walk_broom_mix = 0.
         self.api.model_set_broom(self.handle, visibility, extension)
+
+    def set_tenzin_visible(self, visible):
+        self.api.model_set_tenzin_visible(self.handle, visible)
+        self.draw()
 
     def broom_grip(self):
         """Find a forward, reachable grip on the visible shaft."""

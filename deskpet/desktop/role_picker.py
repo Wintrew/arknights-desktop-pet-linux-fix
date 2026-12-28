@@ -14,9 +14,11 @@ from PySide6.QtWidgets import (
 
 from deskpet import SUPPORT_GROUP
 from deskpet.animation.outfits import CATEGORIES, CATEGORY_BY_ROLE, outfit_available, outfit_choices
+from deskpet.animation.performances import PERFORMANCES
 from deskpet.animation.portraits import portrait, portrait_preview
 from deskpet.animation.role_assets import (
-    PackError, copied_archive, download_role_pack, pack_directory, prepare_role, role_available,
+    PackError, action_source, copied_archive, download_role_pack, pack_directory,
+    prepare_role, role_available, role_name,
 )
 from deskpet.animation.roster import ROSTER, matches_role
 from deskpet.desktop.role_cards import (
@@ -121,8 +123,12 @@ class RolePackTask(QObject):
             if self.cancelled.is_set():
                 return
             self.percent = -1
-            self.role_started.emit(number, role)
+            self.role_started.emit(number, role_name(role))
             try:
+                if role in PERFORMANCES:
+                    if not action_source(role):
+                        download_role_pack(role, progress=self.report, cancelled=self.cancelled.is_set)
+                    continue
                 if self.from_disk:
                     archive = copied_archive(role)
                     if archive:
@@ -144,7 +150,7 @@ class RolePackTask(QObject):
                     raise PackError("资源包中的服装不完整，请使用新版角色包")
             except (OSError, PackError) as error:
                 if not self.cancelled.is_set():
-                    self.finished.emit(role, str(error) or "无法安装资源包")
+                    self.finished.emit(role_name(role), str(error) or "无法安装资源包")
                 return
         if not self.cancelled.is_set():
             self.finished.emit("", "")
@@ -255,7 +261,7 @@ class RolePicker(QDialog):
         self.folder = button("资源文件夹", self.open_pack_directory, "目录")
         self.refresh = button("刷新资源", self.refresh_packs, "刷新")
         self.download_all = button("一键下载全部", lambda: self.start_task(), "下载")
-        self.download_all.setToolTip("下载缺少的干员和服装资源包")
+        self.download_all.setToolTip("下载缺少的干员、服装和动作资源")
         header.addWidget(title)
         header.addWidget(self.total)
         header.addSpacing(8)
@@ -693,6 +699,8 @@ class RolePicker(QDialog):
                          else portrait_preview(role))
             item.setData(Qt.StatusTipRole, status)
             self.describe_role(item, self.visit_blocks is not None and self.visit_blocks.is_blocked(role))
+        if any(not action_source(key) for key in PERFORMANCES):
+            missing = True
         self.download_all.setEnabled(missing and self.task is None)
         self.filter_roles()
         self.select_role()
@@ -746,12 +754,13 @@ class RolePicker(QDialog):
             return
         roles = (role,) if role is not None else tuple(
             name for name in ROSTER if not role_available(name) or not all_outfits_available(name, studio=self.studio)
-        )
+        ) + tuple(key for key in PERFORMANCES if not action_source(key))
         if not roles:
             self._update_pack_list()
             self.show_message("全部干员资源已安装。")
             return
-        self._run_task(RolePackTask(roles, selected=role, from_disk=from_disk, studio=self.studio,
+        selected = None if role in PERFORMANCES else role
+        self._run_task(RolePackTask(roles, selected=selected, from_disk=from_disk, studio=self.studio,
                                     outfit=self.selections.get(role, "")))
 
     def _run_task(self, task):
@@ -800,7 +809,7 @@ class RolePicker(QDialog):
                     self.offline.offer_cleanup(BundleResult(operators=1, removable=[task.source]))
             return
         if not error:
-            self.show_message("全部干员资源已安装。")
+            self.show_message("全部干员资源已安装。" if not self.download_all.isEnabled() else "资源已安装。")
         elif task.from_disk:
             self.show_message(f"{failed_role} 资源包导入失败。{error}。请重新导入或在线下载。")
             self.retry_role = failed_role

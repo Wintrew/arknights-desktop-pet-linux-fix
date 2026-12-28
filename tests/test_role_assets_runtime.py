@@ -56,6 +56,9 @@ class RoleAssetsRuntimeTest(unittest.TestCase):
             (source / name).write_bytes(name.encode())
         archive = role_assets.build_role_pack("万顷", self.packs, assets=source)
         original = archive.read_bytes()
+        action = "char_4182_oblvns"
+        action_zip = role_assets.ROOT / role_assets.PACK_REPOSITORY_PATH / role_assets.pack_filename(action)
+        shutil.copyfile(action_zip, self.packs / action_zip.name)
         self.enterContext(patch.object(role_assets, "urlopen", side_effect=AssertionError))
         picker = RolePicker("阿米娅", QRect(0, 0, 1024, 680))
         self.addCleanup(picker.close)
@@ -68,6 +71,10 @@ class RoleAssetsRuntimeTest(unittest.TestCase):
 
         finish_import()
         self.assertTrue(role_assets.role_available("万顷"))
+        self.assertTrue(role_assets.role_available(action))
+        self.assertFalse(role_assets.role_available("丰川祥子"))
+        self.assertEqual(role_assets.action_source(action).parent, self.packs / ".installed-v2" / action)
+        self.assertEqual((self.packs / action_zip.name).read_bytes(), action_zip.read_bytes())
         self.assertEqual(archive.read_bytes(), original)
         with patch.object(role_assets, "_unpack") as unpack:
             picker.refresh.click()

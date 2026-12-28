@@ -58,7 +58,7 @@ Qt 6 提供透明置顶窗口、鼠标事件与桌面坐标。画布按所在屏
 
 主程序随附预装干员、全员头像预览、宿舍预览和通用座具等共享资源。发行时在仓库根目录准备两类独立资源包。
 
-1. 运行 `python packaging/build-role-packs.py --output role-packs/v2`，为每个角色生成一个 ZIP。保留 `role-packs/v1/` 下的旧包，供 2.5 及更早版本下载。
+1. 运行 `python packaging/build-role-packs.py --output role-packs/v2`，为每个角色生成一个 ZIP，并校验同目录中的桌面乐队动作包。保留 `role-packs/v1/` 下的旧包，供 2.5 及更早版本下载。
 2. 按[主题包构建说明](room-packs/README.md)生成 `room-packs/v1/` 下的主题 ZIP、清单和预览图。两类独立 ZIP 都要按原名发布到仓库 `main` 分支的对应目录，供客户端按需下载。
 3. 运行 `python packaging/build-resource-bundles.py`，将 `build/bundles/` 下的干员和宿舍合集作为 Release 附件发布。版本号取自 `packaging/VERSION`。
 

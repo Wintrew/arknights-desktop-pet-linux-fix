@@ -40,6 +40,7 @@ ln -sfn /Applications "$image/Applications"
 for attempt in 1 2 3; do
     if hdiutil create -ov -format UDZO -fs APFS -volname "Arknights Desktop Pet" \
         -srcfolder "$image" "dist/Arknights-Desktop-Pet-$version-macOS-universal.dmg"; then
+        "$python" packaging/check_package_size.py "dist/Arknights-Desktop-Pet-$version-macOS-universal.dmg"
         exit 0
     fi
     if [ "$attempt" -lt 3 ]; then

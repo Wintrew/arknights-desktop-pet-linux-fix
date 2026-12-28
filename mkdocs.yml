@@ -39,6 +39,7 @@ theme:
 nav:
   - 首页: README.md
   - 使用手册: manual/guide.html
+  - 干员彩蛋: 干员彩蛋.md
   - 开发指南:
       - development/index.md
       - 动捕直播间: development/mocap.md

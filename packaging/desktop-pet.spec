@@ -1,5 +1,6 @@
 from pathlib import Path
 from importlib.metadata import distribution
+import os
 import ssl
 import sys
 import sysconfig
@@ -27,6 +28,16 @@ asset_data.append((str(assets / "rooms"), "assets/rooms"))
 rejected_cas = Path(ssl.__file__).with_name("codex-rejected-cas.pem")
 if rejected_cas.is_file():
     asset_data.append((str(rejected_cas), "."))
+
+# Opt-in offline previews use exactly the same verified packs as the role picker.
+# Standard releases continue to install optional role resources on demand.
+if os.environ.get("DESKPET_INCLUDE_PERFORMANCES") == "1":
+    from deskpet.animation.performances import PERFORMANCES
+    from deskpet.animation.role_assets import PACK_REPOSITORY_PATH, pack_filename, read_action_archive
+    for action in PERFORMANCES:
+        archive = root / PACK_REPOSITORY_PATH / pack_filename(action)
+        read_action_archive(archive, action)
+        asset_data.append((str(archive), str(PACK_REPOSITORY_PATH)))
 
 windows = sys.platform == "win32"
 macos = sys.platform == "darwin"

@@ -11,6 +11,21 @@ WALK_DIRECTION = {DOWN: RIGHT, RIGHT: UP, UP: LEFT, LEFT: DOWN}
 SURFACE_ANGLE = {DOWN: 0, RIGHT: -90, UP: 180, LEFT: 90}
 
 
+def nearest_space(area, occupied, preferred, radius, *, margin=None, gap=12.):
+    """Find the nearest free centre among half-open spans in desktop coordinates."""
+    margin = radius if margin is None else margin
+    left, right = area.left()+margin, area.right()+1-margin
+    choices = []
+    for start, stop in sorted(occupied):
+        end = min(right, start-gap-radius)
+        if left <= end:
+            choices.append(min(end, max(left, preferred)))
+        left = max(left, stop+gap+radius)
+    if left <= right:
+        choices.append(min(right, max(left, preferred)))
+    return min(choices, key=lambda x: abs(x-preferred), default=None)
+
+
 def project(point, direction):
     """Signed coordinate of a desktop point along a direction."""
     value = point.x() if abs(direction) == 1 else point.y()

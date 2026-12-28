@@ -21,6 +21,7 @@ from deskpet.animation.role_assets import installed_roles, role_available
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.depth_order import raise_on_fullscreen
 from deskpet.desktop.displays import display_distance, display_neighbor
+from deskpet.desktop.easter_eggs import EasterEggs
 from deskpet.desktop.fullscreen import fullscreen_screens
 from deskpet.desktop.residents import MAX_RESIDENTS, RESIDENTS_KEY, place_resident, saved_companions, validate_roster
 from deskpet.desktop.screen_edges import DOWN, WALK_DIRECTION, along, edge_distance
@@ -114,6 +115,7 @@ class RoamingDesktop(QObject):
             self.local_visit_timer.start()
         self.outbound_delivery = ""
         self.social = SocialDirector(self)
+        self.eggs = EasterEggs(self)
         self.courier_wait = QTimer(self)
         self.courier_wait.setSingleShot(True)
         self.courier_wait.setInterval(6000)
@@ -796,6 +798,7 @@ class RoamingDesktop(QObject):
 
     def interrupt_actions(self, pet, *, preserve_pose=False):
         """中断指定角色参与的接触、手势及策略，可保留它的当前姿态。"""
+        self.eggs.interrupt(pet)
         self.social.interrupt(pet)
         self.end_pair_contact(pet, preserve_pose=preserve_pose)
         self.end_gesture(pet, preserve_pose=preserve_pose)
@@ -812,7 +815,7 @@ class RoamingDesktop(QObject):
 
     def policy_controls(self, pet):
         """判断指定角色是否被正在运行的策略占用。"""
-        return self.policy_runner is not None and pet in self.policy_runner.participants
+        return pet.social_walk is not None or (self.policy_runner is not None and pet in self.policy_runner.participants)
 
     def run_policy(self, program, actor, partner=None):
         """校验并启动策略，返回是否成功接受。
@@ -889,6 +892,7 @@ class RoamingDesktop(QObject):
             self.policy_status = runner.status
             self.policy_runner = None
             self.policy_timer.stop()
+            self.social.local.policy_finished(runner)
 
     @staticmethod
     def available_for_duet(pet, modes=("walk", "dance"), *, allow_departing=False):
@@ -1187,6 +1191,7 @@ class RoamingDesktop(QObject):
 
     def close(self):
         """停止局域网服务和本机定时器，并销毁访客与辅助界面。"""
+        self.eggs.close()
         if self.cup is not None:
             self.cup.close()
         self.fullscreen_timer.stop()

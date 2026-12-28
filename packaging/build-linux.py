@@ -32,6 +32,8 @@ def build(machine):
     name = f"Arknights-Desktop-Pet-{VERSION}-Linux-{machine}"
     with tempfile.TemporaryDirectory(dir=dist) as scratch:
         result = Path(shutil.make_archive(str(Path(scratch) / name), "gztar", dist, FOLDER))
+        from check_package_size import check_size
+        check_size(result)
         result.replace(dist / result.name)
     print(dist / f"{name}.tar.gz", flush=True)
 

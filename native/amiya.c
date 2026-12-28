@@ -112,7 +112,7 @@ typedef struct {
     spSlot **danceProps;
     int weaponCount, propCount, freePropStart, freePropCount;
     float broom, broomExtension, broomRise;
-    int separateBroom;
+    int separateBroom, separateTenzin;
     int danceRightFoot, autoDanceFace, clipboardBehindHead, handsBehindHead;
     float seatBlend;
     float perchStartLegs[2][3], seatedLegs[2][3], perchTime, perchDuration;
@@ -401,14 +401,27 @@ static void bind_mouth_rest(Model *m);
 enum {
     PART_UPPER = 1, PART_FORE = 2, PART_PALM = 4,
     PART_THIGH = 1 << 6, PART_FOOT = 1 << 8,
-    PART_HEAD = 1 << 12, PART_BODY = 1 << 13
+    PART_HEAD = 1 << 12, PART_BODY = 1 << 13,
+    PART_TENZIN_FEET = 1 << 14, PART_TENZIN_BODY = 1 << 15,
+    PART_TENZIN = PART_TENZIN_BODY | PART_TENZIN_FEET
 };
+
+void model_set_tenzin_visible(Model *m, int visible) {
+    m->separateTenzin = !visible;
+}
+
+// Keep sampling SilverAsh's wing animation when Tenzin leaves. Omit him
+// from the normal draw pass and hit mask, but allow isolated bird layers.
+static int visible_parts(Model *m, int parts) {
+    return m->separateTenzin && (parts & ~PART_TENZIN) ? parts & ~PART_TENZIN : parts;
+}
 
 static int arm_parts(int side) {
     return (PART_UPPER | PART_FORE | PART_PALM) << (3*side);
 }
 
 static void bind_slot_parts(Model *m) {
+    int hasTenzin = spSkeleton_findSlot(m->s, "C_Bird_Body") != NULL;
     // Long hair, flags and tails can be parented to the head but painted
     // behind the shoulders. Only the face and its foreground layers should
     // occlude the other character's wrapping hand.
@@ -434,7 +447,9 @@ static void bind_slot_parts(Model *m) {
             feature = strstr(name, "Eye") || strstr(name, "Mouth");
         int hair = i >= face && !strncmp(name, "F_", 2) && (strstr(name, "Hair") || strstr(name, "Bang")) &&
                    !strstr(name, "Back_Hair") && !strstr(name, "Hair_Back");
-        if (layer == 1 || layer == 2) {
+        if (hasTenzin && !strncmp(name, "C_", 2) && strstr(name, "Bird") && strcmp(name, "C_BirdPerch")) {
+            m->slotPart[i] = strstr(name, "BirdLeg") ? PART_TENZIN_FEET : PART_TENZIN_BODY;
+        } else if (layer == 1 || layer == 2) {
             int side = layer-1;
             int part;
             if (slot == m->glove[side] || descends_from(slot->bone, m->hand[side]) ||
@@ -573,14 +588,11 @@ void model_blink(Model *m, float closure, int opening) {
         if (m->blinkBones[i] && m->s->bones[i]->active) spBone_updateWorldTransform(m->s->bones[i]);
 }
 
-Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength,
-                  const char *const *bindings, const float *gait, int keepAuthoredPose, int raiseDanceArm) {
+static Model *read_model(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength) {
     Model *m = calloc(1, sizeof(Model));
     if (!m) return NULL;
     m->clipper = spSkeletonClipping_create();
     if (!m->clipper) goto failed;
-    m->keepAuthoredPose = keepAuthoredPose;
-    m->raiseDanceArm = raiseDanceArm;
     m->atlas = spAtlas_create(atlas, atlasLength, "", NULL);
     if (!m->atlas) goto failed;
     // Texas's Epoque outfit uses Spine 3.8 JSON in place of binary data.
@@ -620,6 +632,39 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
         if (!m->clipSource) goto failed;
     }
     m->vertices = calloc(capacity, sizeof(float));
+    if (!m->vertices) goto failed;
+    m->slotPart = calloc(m->s->slotsCount, sizeof(*m->slotPart));
+    if (!m->slotPart) goto failed;
+    return m;
+failed:
+    model_close(m);
+    return NULL;
+}
+
+// Summons use authored tracks without an operator's gait or arm constraints.
+Model *model_open_token(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength) {
+    Model *m = read_model(atlas, atlasLength, skel, skelLength);
+    if (m) {
+        for (int i = 0; i < m->s->slotsCount; ++i) m->slotPart[i] = PART_BODY;
+    }
+    return m;
+}
+
+float model_sample_token(Model *m, const char *name, float time, int loop) {
+    spAnimation *animation = spSkeletonData_findAnimation(m->data, name);
+    if (!animation) return -1.f;
+    spSkeleton_setToSetupPose(m->s);
+    spAnimation_apply(animation, m->s, -1.f, time, loop, NULL, NULL, 1.f, SP_MIX_BLEND_SETUP, SP_MIX_DIRECTION_IN);
+    spSkeleton_updateWorldTransform(m->s);
+    return animation->duration;
+}
+
+Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength,
+                  const char *const *bindings, const float *gait, int keepAuthoredPose, int raiseDanceArm) {
+    Model *m = read_model(atlas, atlasLength, skel, skelLength);
+    if (!m) return NULL;
+    m->keepAuthoredPose = keepAuthoredPose;
+    m->raiseDanceArm = raiseDanceArm;
     if (bindings) {
         if (!bind_variant(m, bindings)) goto failed;
     } else {
@@ -823,8 +868,6 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
     bind_arm_reflections(m, m->sit);
     bind_greeting_sides(m);
     bind_mouth_rest(m);
-    m->slotPart = calloc(m->s->slotsCount, sizeof(*m->slotPart));
-    if (!m->slotPart) goto failed;
     bind_slot_parts(m);
     spAnimationState_setAnimation(m->state, 0, m->walk, 1)->timeScale = m->walkRate;
     return m;
@@ -3315,6 +3358,7 @@ static void draw_greeting_tile(Model *m, unsigned char *dst, int width, int heig
 static void draw_tile(Model *m, unsigned char *dst, int width, int height, int stride, const unsigned char *tex,
                       int tw, int th, float scale, float ox, float oy, int parts, MeshOutput *mesh) {
     // The caller clears the previous pose and supplies a transparent tile.
+    parts = visible_parts(m, parts);
     if ((m->streamMouth && (m->contactAimed[0] || m->contactAimed[1])) ||
         (m->greeting > .001f && m->greeting > m->lift && !m->handsBehindHead && !m->danceArmInFront)) {
         draw_greeting_tile(m, dst, width, height, stride, tex, tw, th, scale, ox, oy, parts, mesh);
@@ -3324,7 +3368,7 @@ static void draw_tile(Model *m, unsigned char *dst, int width, int height, int s
     // The base rig draws the face over the hands. Bring the raised glove and
     // sleeve forward gradually so the contact stays visible as the arm lifts.
     // The unmirrored model faces +X. Qt mirrors the final composite as a unit.
-    int farSide = m->armCount == 1 || m->arm[1]->worldX > m->arm[0]->worldX ? 1 : 0;
+    int farSide = m->armCount <= 1 || m->arm[1]->worldX > m->arm[0]->worldX ? 1 : 0;
     spSlot **order = m->s->drawOrder;
     // Talulah's only shoulder is on the forward side of the three-quarter
     // figure. Keep that arm and its ribbon on the same layer as it rises.
@@ -3453,6 +3497,7 @@ void model_costume_pose(Model *m, float *points) {
 }
 
 static int pose_bounds(Model *m, float *bounds, int parts, float margin, int broom) {
+    parts = visible_parts(m, parts);
     float left=FLT_MAX, bottom=FLT_MAX, right=-FLT_MAX, top=-FLT_MAX;
     for (int i=0; i<m->s->slotsCount; ++i) {
         spSlot *slot=m->s->slots[i];

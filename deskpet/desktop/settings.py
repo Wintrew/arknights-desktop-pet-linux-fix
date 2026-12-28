@@ -5,7 +5,7 @@ from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLineEdit,
-    QMessageBox, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from deskpet import SUPPORT_GROUP
@@ -14,6 +14,7 @@ from deskpet.desktop import autostart
 from deskpet.desktop.frame_rate import FRAME_RATES
 from deskpet.desktop.residents import MAX_RESIDENTS
 from deskpet.desktop.screen_edges import EDGE_LABELS
+from deskpet.desktop.sprint import SOUND_SETTING
 from deskpet.desktop.updates import REPOSITORY_URL, ReleaseChecker
 from deskpet.desktop.window_edges import linux_session
 from deskpet.network.file_widgets import DIALOG_STYLE, TrustPanel, label
@@ -156,6 +157,9 @@ class SettingsDialog(QDialog):
         self.general_page(sizes)
         if self.desk:
             self.network_page()
+            if getattr(self.desk, "rehearsal", None):
+                from .rehearsal import add_page
+                add_page(self)
         self.support_page()
         self.tabs.currentChanged.connect(self.refresh)
         self.refresh()
@@ -221,13 +225,36 @@ class SettingsDialog(QDialog):
         self.moves = choice(((name, name) for name in moves), home.dance_choice,
                             lambda value: setattr(self.home, "dance_choice", value))
         row(layout, "舞步", self.moves)
+        self.sprint_sound = Switch(home.settings.value(SOUND_SETTING, True, type=bool),
+                                   lambda enabled: self.home.settings.setValue(SOUND_SETTING, enabled))
+        row(layout, "水灯心冲刺音效", self.sprint_sound, label("关闭后仍显示残影和音爆波纹", self, 12))
         if self.desk:
+            from deskpet.desktop.local_social import TITLES, TRIALS
+
             director = self.desk.social
+            section(layout, "干员自主互动")
+            self.local_social = Switch(director.local_enabled, director.set_local_enabled)
+            self.local_social.clicked.connect(self.refresh)
+            detail = label("离线运行，不用密钥。熟悉后更常结伴，关系保留到本次退出。", self, 12)
+            detail.setWordWrap(True)
+            row(layout, "本地互动", self.local_social, detail)
+            self.try_social = QPushButton("试演互动")
+            self.try_social.setMinimumWidth(176)
+            self.try_social.setAutoDefault(False)
+            menu = QMenu(self.try_social)
+            for op in TRIALS:
+                menu.addAction(TITLES[op], lambda checked=False, op=op: self.try_encounter(op))
+            self.try_social.setMenu(menu)
+            self.local_status = label("", self, 12)
+            self.local_status.setWordWrap(True)
+            row(layout, "互动动态", self.try_social, self.local_status)
+            self.try_social.setAccessibleName("试演互动")
             self.social = Switch(director.enabled, director.set_enabled)
+            self.social.clicked.connect(self.refresh)
             self.social_status = label(director.status, self, 12)
             self.social_status.setWordWrap(True)
-            row(layout, "干员自主互动（千问）", self.social, self.social_status)
-            detail = label("开启后会向阿里云发送相遇干员的角色卡、相对站位和可选动作，使用本机的 API 额度。", self, 12)
+            row(layout, "千问互动", self.social, self.social_status)
+            detail = label("两种模式只能选一种。开启千问会向阿里云发送相遇干员的角色卡、相对站位和可选动作，使用本机的 API 额度。", self, 12)
             detail.setWordWrap(True)
             detail.setObjectName("muted")
             layout.addWidget(detail)
@@ -274,9 +301,9 @@ class SettingsDialog(QDialog):
         self.gravity = choice(EDGE_LABELS, home.gravity_direction, lambda value: self.home.set_gravity_direction(value))
         row(layout, "重力方向", self.gravity)
         self.orbit = Switch(home.orbit_enabled, lambda enabled: self.home.set_orbit_enabled(enabled))
-        detail = label("沿屏幕四边行走，抵达外侧边缘时可触发局域网串门", self, 12)
-        detail.setWordWrap(True)
-        row(layout, "环绕模式", self.orbit, detail)
+        self.orbit_detail = label("", self, 12)
+        self.orbit_detail.setWordWrap(True)
+        row(layout, "环绕模式", self.orbit, self.orbit_detail)
         if self.desk:
             self.pet_limit = choice(((f"{limit} 人", limit) for limit in self.desk.PET_LIMITS),
                                     self.desk.desktop_pet_limit, self.desk.set_desktop_pet_limit)
@@ -291,6 +318,10 @@ class SettingsDialog(QDialog):
             self.startup.setToolTip(str(error))
         row(layout, "开机启动" if self.startup.isEnabled() else "开机启动（无法读取）", self.startup)
         layout.addStretch()
+
+    def try_encounter(self, op):
+        self.desk.social.local.request_trial(op)
+        self.refresh()
 
     def change_size(self, value):
         """在同一帧应用本机和所有桌面访客的体型。"""
@@ -377,6 +408,10 @@ class SettingsDialog(QDialog):
 
     def network_page(self):
         layout = self.page("局域网与互信")
+        self.direct = QPushButton("打开直连")
+        self.direct.setAutoDefault(False)
+        self.direct.clicked.connect(self.show_direct)
+        row(layout, "IPv6 直连（实验）", self.direct, label("跨网络发送消息和文件，无需开启局域网穿屏", self, 12))
         self.network = Switch(bool(self.desk.net.identity), self.toggle_network)
         self.discovered = label("", self, 12)
         row(layout, "开启局域网穿屏", self.network, self.discovered)
@@ -393,6 +428,21 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.trust)
         layout.addStretch()
 
+    def show_direct(self):
+        """直连会话归桌面所有，关闭或重开设置不影响传输。"""
+        from deskpet.network.direct_ui import DirectDialog
+
+        desk = self.desk
+        dialog = getattr(desk, "direct_dialog", None)
+        if dialog is None:
+            desk.direct_dialog = dialog = DirectDialog()
+            dialog.setAttribute(Qt.WA_DeleteOnClose)
+            dialog.finished.connect(lambda: setattr(desk, "direct_dialog", None))
+            self.home.destroyed.connect(dialog.close)
+        dialog.showNormal()
+        dialog.raise_()
+        dialog.activateWindow()
+
     def support_page(self):
         layout = self.page("帮助与支持")
         self.copy_group = QPushButton("复制群号")
@@ -404,8 +454,9 @@ class SettingsDialog(QDialog):
 
         layout.addSpacing(8)
         section(layout, "版本更新")
-        self.auto_update = Switch(self.updates.automatic, self.updates.set_automatic)
-        row(layout, "自动检查更新", self.auto_update, label("启动后查询正式版，运行期间每天复查", self, 12))
+        if not self.updates.managed:
+            self.auto_update = Switch(self.updates.automatic, self.updates.set_automatic)
+            row(layout, "自动检查更新", self.auto_update, label("启动后查询正式版，运行期间每天复查", self, 12))
         self.check_update = QPushButton("检查更新")
         self.check_update.clicked.connect(lambda: self.updates.check())
         self.update_status = label("", self, 12)
@@ -474,8 +525,21 @@ class SettingsDialog(QDialog):
                 status = "更改后重启桌宠。"
             self.gpu_status.setText(status)
         if self.tabs.currentIndex() == 0:
+            locked = getattr(self.home, "band_grounded", False)
+            with QSignalBlocker(self.gravity):
+                self.gravity.setCurrentIndex(self.gravity.findData(self.home.gravity_direction))
+            self.orbit.setChecked(self.home.orbit_enabled)
+            self.gravity.setEnabled(not locked)
+            self.orbit.setEnabled(not locked)
+            self.orbit_detail.setText("桌面乐队演出时固定向下，暂时关闭环绕" if locked else
+                                      "沿屏幕四边行走，抵达外侧边缘时可触发局域网串门")
             if self.desk:
-                self.social_status.setText(self.desk.social.status)
+                director = self.desk.social
+                self.social.setChecked(director.enabled)
+                self.social_status.setText(director.status)
+                self.local_social.setChecked(director.local_enabled)
+                self.try_social.setEnabled(director.local_enabled)
+                self.local_status.setText(director.local.status)
                 residents = self.desk.resident_roles
                 self.residents.setText(f"常驻干员 {len(residents)}/{MAX_RESIDENTS}")
                 self.residents.setAccessibleName(self.residents.text())
@@ -489,3 +553,5 @@ class SettingsDialog(QDialog):
             self.network.setChecked(bool(net.identity))
             self.discovered.setText(f"已发现 {len(net.destinations())} 台电脑" if net.identity else "已关闭")
             self.trust.refresh()
+        elif hasattr(self, "band_tab") and self.tabs.currentIndex() == self.band_tab:
+            self.refresh_rehearsal()

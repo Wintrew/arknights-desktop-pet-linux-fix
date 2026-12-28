@@ -14,7 +14,7 @@ from PySide6.QtNetwork import QTcpSocket
 from PySide6.QtWidgets import QApplication
 
 from deskpet.desktop.frame_rate import FRAME_RATES, FrameClock
-from deskpet.desktop.quick_display import PetFrameDisplay
+from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
 from deskpet.network.roaming_ui import RoamingDesktop
 from pet import Amiya
 
@@ -36,6 +36,14 @@ class FrameRateTest(unittest.TestCase):
         self.addCleanup(pet.close)
         self.addCleanup(pet.timer.stop)
         return pet
+
+    def test_software_launch_skips_gpu_initialization_even_with_a_saved_adapter(self):
+        app = Mock()
+        app.platformName.return_value = "windows"
+        with patch.dict(os.environ, QT_QUICK_BACKEND="software"), patch("deskpet.desktop.quick_display.QQuickWindow") as quick:
+            enable_gpu_display(app, "saved-gpu")
+        app.setProperty.assert_not_called()
+        self.assertFalse(quick.mock_calls)
 
     def test_fractional_periods_do_not_drift_or_burst_after_a_stall(self):
         """模拟 Qt 按整数毫秒唤醒，验证长期误差与暂停后的间隔。"""

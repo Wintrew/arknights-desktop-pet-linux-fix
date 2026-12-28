@@ -115,6 +115,73 @@ class SprintTest(unittest.TestCase):
         self.assertAlmostEqual(distance, 1.4*(p.root.x()-start))
         self.assertEqual(p.angle, 0.)
 
+    def test_full_speed_records_real_poses_and_clears_the_prop_layer(self):
+        p = self.pet
+        with (patch("deskpet.desktop.sprint.time.monotonic", return_value=100.) as now,
+              patch.object(p.timer, "frame_delta", return_value=.025)):
+            self.click(TRIP_CLICKS-1)
+            p.tick()
+            self.assertIsNone(p.background_layer)
+            self.click()
+            p.tick()
+            layer = p.background_layer
+            self.assertTrue(layer.isVisible())
+            self.assertTrue(layer.windowFlags() & Qt.WindowTransparentForInput)
+            first = layer.source.copy()
+            for _ in range(12):
+                now.return_value += .025
+                p.tick()
+            self.assertNotEqual(first, layer.source)
+            ghosts = self.sprint.ghosts
+            self.assertGreaterEqual(len(ghosts), 3)
+            self.assertLess(ghosts[0][1].x(), ghosts[-1][1].x())
+            self.assertNotEqual(ghosts[0][3], ghosts[-1][3])
+            now.return_value = self.sprint.until
+            p.tick()
+            self.assertFalse(ghosts)
+            self.assertTrue(layer.isHidden())
+
+    def test_manual_trail_appears_only_in_motion(self):
+        p, c = self.pet, self.pet.control
+        self.assertTrue(c.start())
+        self.click(TRIP_CLICKS)
+        c.keys.add(Qt.Key_A)
+        c._move(.02)
+        self.assertTrue(p.background_layer.isVisible())
+        c.keys.clear()
+        c._move(.02)
+        self.assertTrue(p.background_layer.isHidden())
+        self.assertFalse(self.sprint.ghosts)
+
+    def test_boom_once_per_sprint_and_optional_mute_keeps_trail(self):
+        pet, control = self.pet, self.pet.control
+        self.assertTrue(control.start())
+        with patch("deskpet.desktop.sprint._play_boom") as boom:
+            self.click(TRIP_CLICKS)
+            control._move(.02)
+            boom.assert_not_called()
+            for key in (Qt.Key_A, Qt.Key_D):
+                control.keys.add(key)
+                control._move(.02)
+                control.keys.clear()
+                control._move(.02)
+            boom.assert_called_once()
+            self.sprint.until = 0.
+            self.click(TRIP_CLICKS)
+            control.keys.add(Qt.Key_A)
+            control._move(.02)
+            self.assertEqual(boom.call_count, 2)
+            self.sprint.until = 0.
+            settings = pet.show_settings()
+            settings.sprint_sound.click()
+            settings.close()
+            self.assertTrue(control.start())
+            self.click(TRIP_CLICKS)
+            control.keys.add(Qt.Key_A)
+            control._move(.02)
+            self.assertEqual(boom.call_count, 2)
+            self.assertTrue(pet.background_layer.isVisible())
+
     def test_fast_run_in_depth_still_stops_at_furniture(self):
         from PySide6.QtGui import QImage
         from deskpet.rooms import obstacles, scene
