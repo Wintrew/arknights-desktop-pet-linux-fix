@@ -5,7 +5,6 @@ import hmac
 import http.client
 import ipaddress
 import json
-from pathlib import Path
 import re
 import secrets
 import socket
@@ -17,7 +16,7 @@ import time
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QNetworkInterface
 
-from deskpet import ROOT
+from deskpet.network import signaling_endpoint
 from deskpet.network.direct_channel import DirectChannel
 from deskpet.network.file_identity import FileIdentity
 from deskpet.network.file_transfer import _recv, _send
@@ -25,7 +24,6 @@ from deskpet.network.file_transfer import _recv, _send
 
 PEER_PORT = 45941
 INVITE_SECONDS = 300
-PROFILE = "deskpet-signaling.json"
 UNICAST = ipaddress.IPv6Network("2000::/3")
 SPECIAL = tuple(map(ipaddress.IPv6Network, ("2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20")))
 
@@ -102,22 +100,14 @@ class Unreachable(ValueError):
 
 
 class Signaling:
-    """Use only the certificate supplied with this installation, with hostname checks enabled."""
+    """Trust the bundled public certificate only, with IP address verification enabled."""
 
-    def __init__(self, profile=None):
-        base = Path(sys.executable).parent if getattr(sys, "frozen", False) else ROOT / "build" / "ipv6-test"
-        path = profile or base / PROFILE
-        try:
-            config = json.loads(path.read_text(encoding="utf-8-sig"))
-            self.host = str(ipaddress.IPv4Address(config["host"]))
-            self.port = config["port"]
-            if type(self.port) is not int or not 1024 <= self.port <= 65535:
-                raise ValueError()
-            self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            self.context.minimum_version = ssl.TLSVersion.TLSv1_3
-            self.context.load_verify_locations(cadata=config["certificate"])
-        except (OSError, KeyError, TypeError, ValueError) as exc:
-            raise ValueError(f"缺少有效的协商配置。请检查 {path}。") from exc
+    def __init__(self):
+        self.host = signaling_endpoint.HOST
+        self.port = signaling_endpoint.PORT
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_3
+        self.context.load_verify_locations(cadata=signaling_endpoint.CERTIFICATE)
 
     def meet(self, local):
         connection = http.client.HTTPSConnection(self.host, self.port, timeout=6, context=self.context)
@@ -135,7 +125,7 @@ class Signaling:
                     return data["peer"]
             raise ValueError("协商服务返回了无效的连接信息。")
         except ssl.SSLCertVerificationError as exc:
-            raise ValueError("协商服务器证书校验失败。请检查本机时间和协商配置。") from exc
+            raise ValueError("协商服务器证书校验失败。请检查本机时间并更新桌宠。") from exc
         except (OSError, http.client.HTTPException) as exc:
             raise Unreachable(f"无法连接协商服务器，请检查网络和 TCP {self.port} 端口。") from exc
         finally:

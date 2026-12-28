@@ -1,13 +1,51 @@
 import concurrent.futures
+import hashlib
+from pathlib import Path
 import secrets
 import socket
+import ssl
+import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
 
 from deskpet.network import direct
+from deskpet.network import signaling_endpoint
 from deskpet.network.file_identity import FileIdentity
 from signaling.server import Directory
+
+
+class BuiltinSignalingTest(unittest.TestCase):
+    def test_source_and_portable_client_need_no_profile(self):
+        with tempfile.TemporaryDirectory() as root:
+            exe = Path(root) / "ArknightsDesktopPet.exe"
+            for frozen in (False, True):
+                with self.subTest(frozen=frozen), patch.object(sys, "frozen", frozen, create=True), \
+                        patch.object(sys, "executable", str(exe)), \
+                        patch.object(Path, "read_text", side_effect=AssertionError("unexpected profile read")):
+                    client = direct.Signaling()
+                    self.assertEqual((client.host, client.port), ("124.221.31.202", 45940))
+                    self.assertEqual(client.context.minimum_version, ssl.TLSVersion.TLSv1_3)
+                    self.assertEqual(client.context.verify_mode, ssl.CERT_REQUIRED)
+                    self.assertTrue(client.context.check_hostname)
+                    self.assertEqual(client.context.cert_store_stats()["x509"], 1)
+
+    def test_public_certificate_matches_deployment(self):
+        pem = signaling_endpoint.CERTIFICATE
+        self.assertNotIn("PRIVATE KEY", pem)
+        der = ssl.PEM_cert_to_DER_cert(pem)
+        self.assertEqual(hashlib.sha256(der).hexdigest(),
+                         "1413e722bfa19474d2f516367b123d564052855aa1fc17a36d488d73e15f6a8e")
+
+    def test_certificate_failure_never_retries_unverified(self):
+        client = direct.Signaling()
+        with patch.object(direct.http.client, "HTTPSConnection") as connect:
+            connect.return_value.request.side_effect = ssl.SSLCertVerificationError()
+            with self.assertRaisesRegex(ValueError, "证书校验失败"):
+                client.meet({})
+            connect.assert_called_once_with(client.host, client.port, timeout=6, context=client.context)
+            connect.return_value.close.assert_called_once()
 
 
 class InvitationTest(unittest.TestCase):

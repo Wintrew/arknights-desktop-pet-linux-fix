@@ -2,7 +2,7 @@
 
 右键桌宠，打开「设置 → 局域网与互信 → IPv6 直连（实验）→ 打开直连」。无需开启局域网穿屏，也不会给局域网设备增加互信授权。
 
-1. 两台电脑都运行带协商配置的测试版，连接各自的网络。双方需要能访问 IPv4 协商服务，并有可路由的公网 IPv6。
+1. 两台电脑都运行内置协商服务地址和公共证书的新版桌宠，无需准备配置文件或手动安装证书。双方需要能访问 IPv4 协商服务，并有可路由的公网 IPv6。
 2. 一端点击「创建邀请」，把 26 位邀请码通过可信渠道发给另一端。邀请码从创建起有效 5 分钟，只能匹配一位好友。持有码的人可以抢先加入，不要在公开群里发送。
 3. 另一端粘贴邀请码，点击「加入」。看到「已直连」后可以互发文字。选择「发送文件」后，接收方看到文件名、大小，选择保存目录才会开始接收。同名文件另存为带编号的副本。
 4. 点击「断开」或关闭直连窗口即结束本次会话。单独关闭桌宠设置不影响传输。中断后需要重新邀请并重新发送，当前每次限一个普通文件，最大 1 GB。
@@ -37,20 +37,11 @@ systemctl status deskpet-signaling.service
 
 服务随系统启动。进程退出后，[systemd](https://manpages.ubuntu.com/manpages/noble/man5/systemd.service.5.html) 等待 5 秒再启动它。管理员用 `systemctl stop` 主动停止时不会触发自动重启。更新代码后执行 `sudo systemctl restart deskpet-signaling.service`，可用 `openssl x509 -in /opt/deskpet-signaling/cert.pem -noout -dates -fingerprint -sha256` 检查证书有效期和指纹。
 
-## 客户端配置
+## 内置地址与证书维护
 
-客户端从 `deskpet-signaling.json` 读取服务器公网 IPv4、端口和 PEM 公共证书。使用 [Python TLS 客户端证书验证](https://docs.python.org/3/library/ssl.html#ssl.PROTOCOL_TLS_CLIENT)，证书不匹配时拒绝连接。换证后需要同时更新两端的配置。源码运行把配置放在仓库的 `build/ipv6-test/` 下，Windows 便携包放在 EXE 旁。配置文件与服务器地址不写入仓库。
+源码和各平台安装包共用[内置协商地址与公共证书](../deskpet/network/signaling_endpoint.py)，仅在用户创建或加入邀请时连接 `https://124.221.31.202:45940`。客户端在独立的 TLS 1.3 上下文中验证证书和 IP 地址，不修改系统证书库，也不读取旧版 `deskpet-signaling.json`。校验失败时请先检查系统时间和桌宠版本。
 
-在仓库根目录执行下列 PowerShell 命令，可以从已验证过主机指纹的 SSH 别名生成本机配置。只读取公开证书，私钥始终留在服务器。
-
-```powershell
-$address = (ssh -G pet-server | Select-String '^hostname ').Line.Split(' ')[1]
-$cert = (ssh -o StrictHostKeyChecking=yes pet-server 'cat /opt/deskpet-signaling/cert.pem') -join "`n"
-if ($LASTEXITCODE -ne 0 -or $cert -notmatch 'END CERTIFICATE') { throw '证书读取失败' }
-New-Item -ItemType Directory -Force -Path build/ipv6-test | Out-Null
-@{host=$address; port=45940; certificate=$cert} | ConvertTo-Json |
-    Set-Content -Encoding utf8 build/ipv6-test/deskpet-signaling.json
-```
+当前证书有效期至 2027 年 12 月 20 日 13:48:27 UTC。维护者应在到期前通过已验证的管理通道核对新证书的 IP 和 SHA-256 指纹，更新内置公共证书与 `tests/test_direct.py` 的指纹断言，并提前发布兼容新证书的客户端。仅信任旧证书的客户端在换证后需要更新。私钥始终留在服务器上。
 
 ## 本地验证
 

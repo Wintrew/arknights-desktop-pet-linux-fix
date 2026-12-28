@@ -3927,13 +3927,14 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--check-assets"]:
         import ssl
         from deskpet.desktop.social import load_roster_cards
+        from deskpet.network.direct import Signaling
         from deskpet.rooms.raster import check_backend
 
         check_backend()
         stool_race.stool_image()
         # Check bundled TLS data without opening sockets or touching the user's LAN identity.
         ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        Signaling()
         if not set(BUILTIN_ROLES).issubset(load_roster_cards()):
             raise RuntimeError("缺少预装干员的 PRTS 角色卡")
         bench_image()
