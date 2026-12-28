@@ -468,6 +468,106 @@ class LocalVisitsTest(unittest.TestCase):
                 sole = pet.root - along(direction, pet.ground_offset())
                 self.assertAlmostEqual(edge_distance(area, sole, direction), 7 if direction > 0 else 6)
 
+    def desktop_band(self):
+        """接入本地乐队信号，使用独立配置和资源目录。"""
+        from deskpet.desktop.rehearsal import Rehearsal
+
+        self.settings.setValue("rehearsal/enabled", False)
+        self.enterContext(patch("deskpet.animation.role_assets.pack_directory", return_value=self.folder))
+        self.enterContext(patch("pet.QCursor.pos", return_value=QPoint(-10000, -10000)))
+        concert = self.desk.rehearsal = Rehearsal(self.desk)
+        self.addCleanup(concert.close)
+        concert.server.mixChanged.emit(dict(job="test", enabled=True, tracks=[dict(id="drums")]))
+        concert.band.advance()
+        return concert
+
+    def test_band_temporarily_grounds_home_and_visitors(self):
+        guest = self.pair_on_desktop("万顷")
+        home = self.home
+        self.use_wide_display(home, guest)
+        home.set_gravity_direction(UP)
+        home.set_orbit_enabled(True)
+        concert = self.desktop_band()
+        dialog = home.show_settings()
+        self.assertFalse(dialog.orbit.isEnabled() or dialog.gravity.isEnabled())
+        self.assertFalse(dialog.orbit.isChecked())
+        self.assertEqual(dialog.gravity.currentData(), DOWN)
+        home.set_gravity_direction(LEFT)
+        home.set_orbit_enabled(True)
+        for pet in (home, guest):
+            pet.tick()
+            self.assertEqual((pet.gravity_direction, pet.orbit_enabled, pet.surface), (DOWN, False, DOWN))
+        self.assertEqual(self.settings.value("gravityDirection", type=int), UP)
+        self.assertTrue(self.settings.value("orbitEnabled", type=bool))
+        concert.server.mixChanged.emit(dict(job="next", enabled=True, tracks=[dict(id="piano")]))
+        concert.server.mixChanged.emit(dict(enabled=False))
+        dialog.refresh()
+        self.assertTrue(dialog.orbit.isEnabled() and dialog.gravity.isEnabled() and dialog.orbit.isChecked())
+        self.assertEqual(dialog.gravity.currentData(), UP)
+        for pet in (home, guest):
+            pet.tick()
+            self.assertEqual((pet.gravity_direction, pet.orbit_enabled, pet.surface), (UP, True, UP))
+
+    def test_band_audience_walks_to_separate_free_spaces_before_cheering(self):
+        home, guest = self.home, self.pair_on_desktop("万顷")
+        area = self.use_wide_display(home, guest)
+        concert = self.desktop_band()
+        drums = concert.band.players["drums"]
+        sync = dict(job="test", playing=True, active=["drums"], bpm=120,
+                    playerRect=dict(x=0, y=0, width=area.width(), height=area.height()))
+        concert.server.playbackSync.emit(sync)
+        for pet in (home, guest):
+            pet.root.setX(drums.geometry().center().x())
+        for pet in (home, guest):
+            pet.last_time -= .04
+            pet.tick()
+            target = concert.audience.targets[pet]
+            self.assertEqual(pet.mode, "walk")
+            self.assertGreater(abs(pet.root.x()-target), 1.)
+            self.assertLessEqual(abs(pet.root.x()-drums.geometry().center().x()), pet.rig.walk_speed*.04+.01)
+        for _ in range(400):
+            concert.server.playbackSync.emit(sync)
+            for pet in (home, guest):
+                pet.last_time -= .04
+                pet.tick()
+            if home.mode == guest.mode == "dance":
+                break
+        for pet in (home, guest):
+            self.assertEqual((pet.mode, pet.dance_move), ("dance", "应援跳"))
+            x = pet.root.x()
+            self.assertGreater(abs(x-drums.geometry().center().x()), drums.width()/2+30.)
+            self.assertGreater(abs(x-area.center().x()), area.width()//9+30.)
+        self.assertGreater(abs(home.root.x()-guest.root.x()), 100.)
+        # Moving a musician onto a dancer invalidates just the occupied place.
+        home_x, guest_x = home.root.x(), guest.root.x()
+        drums.move(round(home_x-drums.width()/4), drums.y())
+        concert.audience.next_layout = 0.
+        home.tick()
+        self.assertNotEqual(home_x, concert.audience.targets[home])
+        self.assertEqual(guest_x, concert.audience.targets[guest])
+
+    def test_band_audience_respects_benches_and_waits_if_the_floor_is_full(self):
+        home = self.home
+        area = self.use_wide_display(home)
+        area.moveLeft(-area.width())
+        concert = self.desktop_band()
+        bench = SimpleNamespace(rect=QRectF(area), vacancy=lambda: None)
+        self.enterContext(patch.object(self.desk, "benches_on", return_value=[bench]))
+        sync = dict(job="test", playing=True, active=["drums"])
+        concert.server.playbackSync.emit(sync)
+        home.root.setX(area.center().x())
+        home.tick()
+        self.assertFalse(concert.audience.targets)
+        self.assertEqual(home.mode, "walk")
+        bench.rect.setWidth(area.width()*.60)
+        concert.audience.next_layout = 0.
+        home.tick()
+        x = concert.audience.targets[home]
+        self.assertGreater(x, bench.rect.right()+30.)
+        self.assertLess(x, 0.)
+        concert.server.playbackSync.emit(dict(sync, playing=False))
+        self.assertFalse(concert.audience.targets)
+
     def test_orbit_visits_all_four_walls_and_can_be_disabled(self):
         pet = self.home
         area = self.use_wide_display(pet)

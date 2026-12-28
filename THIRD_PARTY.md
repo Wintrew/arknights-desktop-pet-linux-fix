@@ -26,6 +26,10 @@
 
 家具主题、物件定义和原版布置来自 [ArknightsResource 的 building_data.json](https://github.com/fexli/ArknightsResource/blob/97d32049b27929a9d5f4a18018a396d69b5e99d2/gamedata/excel/building_data.json)。预览图和可选主题包使用本地静态模型与贴图导出，源版本见[国服 Android 资源清单](https://ak.hycdn.cn/assetbundle/official/Android/assets/26-11-27-15-06-12-14016618/hot_update_list.json)。原作及联动美术归各自权利人所有。
 
+## 桌面乐队
+
+角色资源中的演奏图集由用户提供的 ArknightsResource 正面模型与动作渲染，素材信息见[角色动作清单](docs/polytrack/roles.md)。它们不包含在主安装包中。
+
 ## 运行时与依赖
 
 Windows 可选动捕组件单独打包，使用 [MediaPipe](https://github.com/google-ai-edge/mediapipe)、[OpenCV](https://github.com/opencv/opencv) 与 [NumPy](https://github.com/numpy/numpy)。组件的 `Licenses` 目录收录依赖许可，`Licenses/models.txt` 列出 Google MediaPipe Tasks 人体、面部和手部模型的下载地址与 SHA-256。桌宠主程序不含这些模型。

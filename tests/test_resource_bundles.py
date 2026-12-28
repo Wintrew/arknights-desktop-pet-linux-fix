@@ -62,6 +62,29 @@ class ResourceBundlesTest(unittest.TestCase):
         self.assertTrue(store.installed(self.theme))
         self.assertTrue(roles.role_available(self.role))
 
+    def test_operator_bundle_accepts_verified_performances_without_treating_them_as_outfits(self):
+        action = "char_4182_oblvns"
+        part = roles.ROOT / roles.PACK_REPOSITORY_PATH / roles.pack_filename(action)
+        outer = self.bundle("Arknights-Operators-2.9.0.zip", self.operator)
+        with ZipFile(outer, "a") as package:
+            package.write(part, "packs/"+part.name)
+        with patch.object(roles, "urlopen", side_effect=AssertionError):
+            result = bundles.install_bundles()
+            self.assertEqual(result.failures, [])
+            self.assertEqual(result.operators, 2)
+            self.assertEqual(roles.installed_roles(), (self.role,))
+            self.assertTrue(roles.role_available(action))
+            self.assertIsNone(roles.role_asset_root(action, "unexpected"))
+            self.assertEqual(bundles.install_bundles().installed, 0)
+        copies = {a.path for a in bundles.find_installed_archives().removable}
+        self.assertEqual(copies, {outer, self.inbox/self.operator.name, self.inbox/part.name})
+        # The downloaded package cannot be removed if even the optional idle
+        # animation differs from its independently installed copy.
+        idle = roles._cached_pack(action)/roles.IDLE_SHEET
+        idle.write_bytes(b"x"*idle.stat().st_size)
+        self.assertEqual({a.path for a in bundles.find_installed_archives().removable},
+                         {self.inbox/self.operator.name})
+
     def test_single_legacy_bundle_and_renamed_room(self):
         path = self.bundle("Arknights-Desktop-Pet-2.8.0-Role-Packs.zip", self.operator)
         self.assertEqual(bundles.install_bundles(path).operators, 1)

@@ -19,12 +19,25 @@ Model *hang_open(const char *a, int len, unsigned char *s, int size) {
     m->s = spSkeleton_create(m->data);
     m->vertices = calloc(32768, sizeof(float));
     m->idle = spSkeletonData_findAnimation(m->data, "Idle");
+    if (!m->idle) m->idle = spSkeletonData_findAnimation(m->data, "Relax");
     m->legGroup = calloc(m->s->bonesCount, 1);
     if (!m->idle || !m->vertices || !m->legGroup) goto fail;
     return m;
 fail:
     model_close(m);
     return NULL;
+}
+
+// The ensemble baker samples named clips on the original mesh and attachments.
+const char *hang_clip(Model *m, int index) {
+    if (index < 0 || index >= m->data->animationsCount) return NULL;
+    return m->data->animations[index]->name;
+}
+
+int hang_select(Model *m, const char *clip) {
+    spAnimation *animation = spSkeletonData_findAnimation(m->data, clip);
+    if (animation) m->idle = animation;
+    return animation != NULL;
 }
 
 int hang_panel(Model *m, const char *torso, const char *slot, const char *anchor) {
@@ -64,6 +77,36 @@ void hang_hide(Model *m, const char *prefix) {
 static int descendant(spBone *b, spBone *root) {
     for (; b; b=b->parent) if (b == root) return 1;
     return 0;
+}
+
+// Several source Idle clips include bowing or strumming. Sample the
+// original head, hair and face timelines, holding all other timelines at
+// their authored first pose. A null branch plays a verified full idle.
+float hang_quiet(Model *m, const char *branch, float phase) {
+    spBone *root = branch ? spSkeleton_findBone(m->s, branch) : NULL;
+    if (branch && !root) return 0.f;
+    spSkeleton_setToSetupPose(m->s);
+    for (int i=0; i<m->idle->timelinesCount; ++i) {
+        const spTimeline *track = m->idle->timelines[i];
+        spBone *bone = NULL;
+        int slot = -1;
+        switch (track->type) {
+            case SP_TIMELINE_ROTATE:
+            case SP_TIMELINE_TRANSLATE:
+            case SP_TIMELINE_SCALE:
+            case SP_TIMELINE_SHEAR: bone = m->s->bones[((const spBaseTimeline*)track)->boneIndex]; break;
+            case SP_TIMELINE_ATTACHMENT: slot = ((const spAttachmentTimeline*)track)->slotIndex; break;
+            case SP_TIMELINE_COLOR: slot = ((const spColorTimeline*)track)->slotIndex; break;
+            case SP_TIMELINE_TWOCOLOR: slot = ((const spTwoColorTimeline*)track)->slotIndex; break;
+            case SP_TIMELINE_DEFORM: slot = ((const spDeformTimeline*)track)->slotIndex; break;
+            default: break;
+        }
+        if (slot >= 0) bone = m->s->slots[slot]->bone;
+        float t = (!root || descendant(bone, root)) ? m->idle->duration * phase : 0.f;
+        spTimeline_apply(track, m->s, -1.f, t, NULL, NULL, 1.f, SP_MIX_BLEND_REPLACE, SP_MIX_DIRECTION_IN);
+    }
+    spSkeleton_updateWorldTransform(m->s);
+    return m->idle->duration;
 }
 
 static void rotate_tree(Model *m, spBone *root, float deg) {

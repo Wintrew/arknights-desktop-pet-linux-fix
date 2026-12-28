@@ -144,6 +144,9 @@ class SettingsDialog(QDialog):
         self.general_page(sizes)
         if self.desk:
             self.network_page()
+            if getattr(self.desk, "rehearsal", None):
+                from .rehearsal import add_page
+                add_page(self)
         self.support_page()
         self.tabs.currentChanged.connect(self.refresh)
         self.refresh()
@@ -280,9 +283,9 @@ class SettingsDialog(QDialog):
         self.gravity = choice(EDGE_LABELS, home.gravity_direction, lambda value: self.home.set_gravity_direction(value))
         row(layout, "重力方向", self.gravity)
         self.orbit = Switch(home.orbit_enabled, lambda enabled: self.home.set_orbit_enabled(enabled))
-        detail = label("沿屏幕四边行走，抵达外侧边缘时可触发局域网串门", self, 12)
-        detail.setWordWrap(True)
-        row(layout, "环绕模式", self.orbit, detail)
+        self.orbit_detail = label("", self, 12)
+        self.orbit_detail.setWordWrap(True)
+        row(layout, "环绕模式", self.orbit, self.orbit_detail)
         if self.desk:
             self.pet_limit = choice(((f"{limit} 人", limit) for limit in self.desk.PET_LIMITS),
                                     self.desk.desktop_pet_limit, self.desk.set_desktop_pet_limit)
@@ -470,6 +473,14 @@ class SettingsDialog(QDialog):
                 status = "更改后重启桌宠。"
             self.gpu_status.setText(status)
         if self.tabs.currentIndex() == 0:
+            locked = getattr(self.home, "band_grounded", False)
+            with QSignalBlocker(self.gravity):
+                self.gravity.setCurrentIndex(self.gravity.findData(self.home.gravity_direction))
+            self.orbit.setChecked(self.home.orbit_enabled)
+            self.gravity.setEnabled(not locked)
+            self.orbit.setEnabled(not locked)
+            self.orbit_detail.setText("桌面乐队演出时固定向下，暂时关闭环绕" if locked else
+                                      "沿屏幕四边行走，抵达外侧边缘时可触发局域网串门")
             if self.desk:
                 director = self.desk.social
                 self.social.setChecked(director.enabled)
@@ -490,3 +501,5 @@ class SettingsDialog(QDialog):
             self.network.setChecked(bool(net.identity))
             self.discovered.setText(f"已发现 {len(net.destinations())} 台电脑" if net.identity else "已关闭")
             self.trust.refresh()
+        elif hasattr(self, "band_tab") and self.tabs.currentIndex() == self.band_tab:
+            self.refresh_rehearsal()

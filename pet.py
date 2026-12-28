@@ -34,7 +34,7 @@ from deskpet.desktop.residents import MAX_RESIDENTS
 from deskpet.desktop.pointer_motion import PinHold, TickleMotion
 from deskpet.desktop.screen_edges import (
     DOWN, RIGHT, UP, SURFACE_ANGLE, WALK_DIRECTION, along, edge_distance, edge_position, grounded_point,
-    project, surface_floor, walking_surface,
+    nearest_space, project, surface_floor, walking_surface,
 )
 from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
 from deskpet.animation.rig import (
@@ -220,22 +220,13 @@ class Bench:
     def fit(self, pet, area):
         """在同一地面寻找最靠近角色的可用位置，保留已有板凳的站位。"""
         others = pet.desktop.benches_on(pet.display) if pet.desktop else ()
-        occupied = sorted((b.rect for b in others if b is not pet.bench), key=QRectF.left)
+        occupied = [(b.rect.left(), b.rect.right()) for b in others if b is not pet.bench]
         width = self.rect.width()
         margin = max(width/2, 62 + .21*width)
-        left, right = area.left()+margin, area.right()+1-margin
         preferred = self.rect.center().x()
-        choices = []
-        for rect in occupied:
-            end = min(right, rect.left()-self.gap-width/2)
-            if left <= end:
-                choices.append(clamp(preferred, left, end))
-            left = max(left, rect.right()+self.gap+width/2)
-        if left <= right:
-            choices.append(clamp(preferred, left, right))
-        if not choices:
+        center = nearest_space(area, occupied, preferred, width/2, margin=margin, gap=self.gap)
+        if center is None:
             return False
-        center = min(choices, key=lambda x: abs(x-preferred))
         self.rect.moveLeft(center-width/2)
         self.rect.moveBottom(area.bottom()-6)
         self.area = QRect(area)
@@ -315,6 +306,7 @@ class Amiya(QWidget):
         gravity = self.settings.value("gravityDirection", DOWN, type=int)
         self.gravity_direction = gravity if gravity in WALK_DIRECTION else DOWN
         self.orbit_enabled = self.settings.value("orbitEnabled", False, type=bool)
+        self.band_realign = False
         self.surface = self.gravity_direction
         self.mouse_passthrough = self.settings.value("mousePassthrough", False, type=bool)
         self.flight_passthrough = False
@@ -673,7 +665,7 @@ class Amiya(QWidget):
         self.fall_time = 0.
 
     def set_gravity_direction(self, direction):
-        if direction not in WALK_DIRECTION:
+        if direction not in WALK_DIRECTION or self.band_grounded:
             return
         self.settings.setValue("gravityDirection", direction)
         for pet in (self, *self.desktop.visitor_pets) if self.desktop else (self,):
@@ -681,11 +673,18 @@ class Amiya(QWidget):
             pet.fall_toward_gravity()
 
     def set_orbit_enabled(self, enabled):
+        if self.band_grounded:
+            return
         self.settings.setValue("orbitEnabled", enabled)
         for pet in (self, *self.desktop.visitor_pets) if self.desktop else (self,):
             pet.orbit_enabled = enabled
             if not enabled:
                 pet.fall_toward_gravity()
+
+    @property
+    def band_grounded(self):
+        concert = getattr(self.desktop, "rehearsal", None)
+        return bool(concert and concert.band.players)
 
     def fall_toward_gravity(self):
         if self.mode in ("enter", "cross"):
@@ -2458,7 +2457,7 @@ class Amiya(QWidget):
         return weight
 
     def approach_dance(self, target_x, dt, floor):
-        """让角色贴地走向双人舞的目标位置，并判断是否到位。"""
+        """让角色贴地走向共舞或应援的目标位置，并判断是否到位。"""
         if self.mode not in ("walk", "dance") or self.menu_open:
             return False
         if self.mode == "dance":
@@ -3674,6 +3673,10 @@ class Amiya(QWidget):
         if self.portal:
             self.advance_portal(dt)
             return
+        if (self.band_realign and self.mode not in ("held", "pinned", "flip")
+                and not (self.desktop and self.desktop.policy_controls(self))):
+            self.band_realign = False
+            self.fall_toward_gravity()
         if self.mode == "corner":
             self.advance_corner(dt)
             return
@@ -3745,8 +3748,15 @@ class Amiya(QWidget):
             if self.mode == "walk":
                 self.rig.walk(True)
         floor = surface_floor(area, self.surface)
-        if free and self.dance_tick(dt, now, floor):
-            return
+        if free:
+            # A band cue needs no system capture. Preserve an explicitly
+            # selected music source as well as social interactions and duets.
+            concert = getattr(self.desktop, "rehearsal", None)
+            cheer = concert.cheer_for(self.rig.name, now) if concert and not self.music and on_floor else None
+            if cheer and concert.audience.advance(self, dt, now, floor, cheer):
+                return
+            if self.dance_tick(dt, now, floor):
+                return
         walk_dt = mostima.walk_delta(self, dt) if self.desktop and free and on_floor and self.mode == "walk" else dt
         basis = self.surface_basis()
         local_basis = basis.inverted()[0]
@@ -3870,6 +3880,9 @@ def run_desktop(app, role=None):
             enable_gpu_display(app, settings.value(GPU_SETTING, "", type=str))
         pet = Amiya(role)
         desktop = RoamingDesktop(pet)
+        from deskpet.desktop.rehearsal import Rehearsal
+        desktop.rehearsal = Rehearsal(desktop)
+        app.aboutToQuit.connect(desktop.rehearsal.close)
         app.aboutToQuit.connect(desktop.close)
         pet.show()
         from deskpet.desktop.resource_import import imports

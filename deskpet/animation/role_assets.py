@@ -1,6 +1,7 @@
 """Catalog, installation and discovery of optional operator asset packs."""
 
 import hashlib
+from functools import lru_cache
 from http.client import HTTPException
 import json
 from pathlib import Path
@@ -17,6 +18,7 @@ from zlib import error as InvalidCompressedData
 
 from deskpet import ROOT
 from deskpet.animation.outfits import outfit_choices, valid_outfit
+from deskpet.animation.performances import IDLES, IDLE_SHEET, PERFORMANCES, SHEET
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.single_instance import acquire_instance
 
@@ -57,7 +59,11 @@ class PackError(RuntimeError):
 
 def pack_id(role):
     """从稳定的角色资源名推导资源包标识。"""
-    return ROSTER[role].asset
+    return role if role in PERFORMANCES else ROSTER[role].asset
+
+
+def role_name(role):
+    return PERFORMANCES[role].role if role in PERFORMANCES else role
 
 
 def pack_filename(role):
@@ -87,6 +93,8 @@ def _model_files(asset):
 
 def required_role_files(role):
     """列出启动角色所需的基础动画资源。"""
+    if role in PERFORMANCES:
+        return (SHEET,)
     profile = ROSTER[role]
     rig = profile.motion_asset or profile.asset
     files = _model_files(rig)
@@ -105,6 +113,8 @@ def _view_files(asset):
 
 def role_files(role):
     """列出角色包所属的服装、动作、头像和特效，旧包只需有默认模型。"""
+    if role in PERFORMANCES:
+        return (SHEET, IDLE_SHEET) if role in IDLES else (SHEET,)
     asset = pack_id(role)
     files = required_role_files(role)
     files += (f"portraits/{asset}.png",) if ROSTER[role].chair_only else _view_files(asset)
@@ -143,7 +153,21 @@ def _check_manifest(manifest, role):
         total += size
     if total > _LIMIT:
         raise PackError("资源包解压后超出大小限制")
+    if action := PERFORMANCES.get(role):
+        if (manifest.get("slot") != action.slot or manifest.get("source") != action.source
+                or manifest.get("clip") != action.clip or files[SHEET]["sha256"] != action.sha256
+                or total > 12 * 1024 * 1024):
+            raise PackError("角色资源与已核对的演奏动作不匹配")
+        if IDLE_SHEET in files and (manifest.get("idleClip") != "Idle"
+                                    or files[IDLE_SHEET]["sha256"] != IDLES[role].sha256):
+            raise PackError("角色资源与已核对的待机动作不匹配")
     return files
+
+
+@lru_cache(maxsize=32)
+def _matches_action(path, stamp, digest):
+    # 曲目切换或调音时不反复读取同一文件。实际解码前还会再校验一次。
+    return hashlib.sha256(path.read_bytes()).hexdigest() == digest
 
 
 def _pack_ready(directory, role, required):
@@ -154,18 +178,35 @@ def _pack_ready(directory, role, required):
         if len(encoded) > _MANIFEST_LIMIT:
             return False
         files = _check_manifest(json.loads(encoded), role)
+        if role in PERFORMANCES:
+            for name in required:
+                if name not in files:
+                    return False
+                path = directory / name
+                stat = path.stat()
+                stamp = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+                if (stat.st_size != files[name]["size"] or not path.is_file()
+                        or not _matches_action(path, stamp, files[name]["sha256"])):
+                    return False
+            return True
         return all(name in files and (directory / name).stat().st_size == files[name]["size"]
                    and (directory / name).is_file() for name in required)
     except (OSError, ValueError, RecursionError, PackError):
         return False
 
 
+def _valid_selection(role, outfit):
+    if isinstance(role, str) and role in PERFORMANCES:
+        return outfit == ""
+    return valid_outfit(role, outfit, studio=True)
+
+
 def role_asset_root(role, outfit=""):
     """按服装查找完整模型，允许预装的默认服装与用户安装的时装共存。"""
-    if not valid_outfit(role, outfit, studio=True):
+    if not _valid_selection(role, outfit):
         return None
     required = _model_files(outfit) if outfit else required_role_files(role)
-    if all((ASSET_ROOT / name).is_file() for name in required):
+    if role not in PERFORMANCES and all((ASSET_ROOT / name).is_file() for name in required):
         return ASSET_ROOT
     cached = _cached_pack(role)
     if _pack_ready(cached, role, required):
@@ -199,7 +240,7 @@ def copied_archive(role):
 
 def prepare_role(role, *, cancelled=None, outfit=""):
     """优先使用现有目录，也可安装用户复制进资源目录的 ZIP。"""
-    if not valid_outfit(role, outfit, studio=True):
+    if not _valid_selection(role, outfit):
         return False
     if role_asset_root(role, outfit) is not None:
         return True
@@ -235,6 +276,59 @@ def _archive_files(source, role):
     if any(by_name[name].file_size != item["size"] for name, item in files.items()):
         raise PackError("资源包文件大小与清单不一致")
     return files, manifest
+
+
+def read_action_archive(path, role, sheet=SHEET):
+    """旧版已安装 ZIP 和开发目录中的资源也要通过相同的清单与内容校验。"""
+    if role not in PERFORMANCES or sheet not in role_files(role):
+        raise PackError("未知演奏动作")
+    try:
+        if path.stat().st_size > _LIMIT:
+            raise PackError("资源包过大")
+        with ZipFile(path) as source:
+            files, _ = _archive_files(source, role)
+            if sheet not in files:
+                raise PackError("角色资源包缺少此动作")
+            data = source.read(sheet)
+            if hashlib.sha256(data).hexdigest() != files[sheet]["sha256"]:
+                raise PackError("角色资源校验失败")
+            return data
+    except (OSError, ValueError, BadZipFile, InvalidCompressedData, NotImplementedError, RecursionError,
+            EOFError) as error:
+        raise PackError(f"无法读取角色资源包：{error}") from error
+
+
+@lru_cache(maxsize=32)
+def _verified_archive(path, asset, stamp, sheet):
+    try:
+        read_action_archive(path, asset, sheet)
+        return True
+    except PackError:
+        return False
+
+
+def action_source(asset, sheet=SHEET):
+    """按优先级查找校验通过的动作。旧安装和源码目录只读，不重复安装。"""
+    if asset not in PERFORMANCES or sheet not in role_files(asset):
+        return None
+    directory = role_asset_root(asset)
+    # A legacy performance can use the idle from a newer bundled ZIP
+    # without replacing or rewriting the user's installed pack.
+    if directory and (sheet == SHEET or _pack_ready(directory, asset, (sheet,))):
+        return directory / sheet
+    name = pack_filename(asset)
+    # The same verified catalogue works for copied archives, older imports and
+    # test packages that ship a local role-packs/v2 directory.
+    paths = [pack_directory() / name, pack_directory() / "ensemble-v1" / name,
+             ROOT / PACK_REPOSITORY_PATH / name]
+    for path in paths:
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if _verified_archive(path, asset, (info.st_mtime_ns, info.st_ctime_ns, info.st_size), sheet):
+            return path
+    return None
 
 
 def _unpack(source, files, destination, cancelled):
@@ -294,10 +388,11 @@ def install_role_pack(role, archive, *, cancelled=None, only_missing=False):
         cached.parent.mkdir(parents=True, exist_ok=True)
         with ZipFile(archive) as source, tempfile.TemporaryDirectory(dir=cached.parent) as work:
             files, manifest = _archive_files(source, role)
-            if only_missing and role_available(role) and not any(
-                    outfit and files.keys() >= set(_model_files(outfit)) and role_asset_root(role, outfit) is None
-                    for outfit, _ in outfit_choices(role, studio=True)):
-                return None
+            if only_missing and role_available(role):
+                if role in PERFORMANCES or not any(
+                        outfit and files.keys() >= set(_model_files(outfit)) and role_asset_root(role, outfit) is None
+                        for outfit, _ in outfit_choices(role, studio=True)):
+                    return None
             staged = Path(work) / "complete"
             staged.mkdir()
             _unpack(source, files, staged, cancelled)
@@ -306,6 +401,29 @@ def install_role_pack(role, archive, *, cancelled=None, only_missing=False):
     except (OSError, ValueError, BadZipFile, InvalidCompressedData, NotImplementedError, RecursionError) as error:
         raise PackError(f"无法安装资源包：{error}") from error
     return cached
+
+
+def import_role_pack(archive):
+    """由清单确定角色，允许一次选入不同服装和动作文件。安装时复验整个包。"""
+    try:
+        if Path(archive).stat().st_size > _LIMIT:
+            raise PackError("资源包过大")
+        with ZipFile(archive) as source:
+            if source.getinfo(_MANIFEST).file_size > _MANIFEST_LIMIT:
+                raise PackError("资源包清单过大")
+            manifest = json.loads(source.read(_MANIFEST))
+        if not isinstance(manifest, dict):
+            raise PackError("资源包清单无效")
+        for role in (*ROSTER, *PERFORMANCES):
+            if pack_id(role) == manifest.get("id"):
+                install_role_pack(role, archive)
+                return role_name(role)
+        raise PackError("未知角色资源")
+    except (OSError, KeyError, ValueError, BadZipFile, InvalidCompressedData, RuntimeError, RecursionError,
+            EOFError) as error:
+        if isinstance(error, PackError):
+            raise
+        raise PackError(f"无法导入角色资源包：{error}") from error
 
 
 def _tls_context():
@@ -382,7 +500,7 @@ def download_role_pack(role, progress=None, cancelled=None):
             try:
                 _download(url, archive, context, _LIMIT, progress, cancelled)
             except HTTPError as error:
-                if error.code != 404 or url != _official_pack_url(role):
+                if error.code != 404 or role in PERFORMANCES or url != _official_pack_url(role):
                     raise
                 error.close()
                 archive = _download_release_assets(role, work, context, progress, cancelled)
@@ -404,7 +522,11 @@ def build_role_pack(role, output, *, assets=ASSET_ROOT):
     output.mkdir(parents=True, exist_ok=True)
     destination = output / pack_filename(role)
     manifest = {"format": PACK_FORMAT, "id": pack_id(role), "files": {}}
+    if action := PERFORMANCES.get(role):
+        manifest.update(slot=action.slot, source=action.source, clip=action.clip)
     entries = sorted(name for name in role_files(role) if (assets / name).is_file())
+    if IDLE_SHEET in entries:
+        manifest["idleClip"] = "Idle"
 
     def add(pack, name, contents):
         info = ZipInfo(name)
