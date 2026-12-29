@@ -12,15 +12,17 @@ import select
 import shutil
 import socket
 import ssl
+import queue
 import stat
 import struct
 import threading
 import time
 import unicodedata
+import warnings
 import uuid
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QFile, QLockFile, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QFile, QLockFile, QObject, QTimer, Signal, Slot
 from PySide6.QtNetwork import QHostAddress
 
 MAX_FILE_SIZE = 1_000_000_000
@@ -217,17 +219,22 @@ class FileTransfer(QObject):
     progress = Signal(str, object, object)
     finished = Signal(str, object)
     failed = Signal(str, str, bool)
-    _dispatch = Signal(object)
 
     def __init__(self, net, authorized, parent=None):
         """初始化文件传输任务、监听与握手配额，并绑定 Qt 线程回调。"""
         super().__init__(parent)
+        if parent is None:
+            # Worker threads hand callbacks back to the GUI thread through a
+            # plain queue. Keep the service alive for the whole application so
+            # the polling timer can never outlive its receiver.
+            app = QCoreApplication.instance()
+            if app is not None:
+                self.setParent(app)
         self.net = net
         self.authorized = authorized
         self.pair_received = None
         self.jobs = {}
         self.listener = None
-        self._dispatch.connect(self._main)
         net.filePull.connect(self.connect_back)
         net.fileStatusRequested.connect(self._check_pending)
         self._cancelled_batches = set()
@@ -238,21 +245,56 @@ class FileTransfer(QObject):
         self._reverse = set()
         self._handshakes = set()
         self._lock = threading.Lock()
+        self._timers = set()
+        self._sockets = set()
+        self._stopped = False
+        self._pending = queue.Queue()
+        self._pump = QTimer(self)
+        self._pump.setInterval(50)
+        self._pump.timeout.connect(self._drain)
 
-    @Slot(object)
-    def _main(self, fn):
-        """在 Qt 线程执行后台工作投递的函数。"""
-        fn()
+    def _later(self, delay, fn):
+        """安排一次回调，并让 stop() 能取消仍在等待的定时器。
+
+        QTimer.singleShot 无法撤销，服务停止后回调仍会留在事件队列里；
+        多个生命周期短暂的实例因此累积悬挂事件，Qt 6.12 的事件分发会崩溃。
+        """
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+
+        def fire():
+            self._timers.discard(timer)
+            timer.deleteLater()
+            fn()
+
+        timer.timeout.connect(fire)
+        timer.start(delay)
+        self._timers.add(timer)
+
+    @Slot()
+    def _drain(self):
+        """在 Qt 线程执行后台工作排队的回调。"""
+        while not self._stopped:
+            try:
+                fn = self._pending.get_nowait()
+            except queue.Empty:
+                return
+            fn()
 
     def _post(self, fn):
-        """将后台工作的结果排入对象所属 Qt 线程。"""
-        try:
-            self._dispatch.emit(fn)
-        except RuntimeError:
-            pass  # QApplication already disposed the service.
+        """将后台工作的结果交给对象所属的 Qt 线程。
+
+        使用线程安全队列而不是跨线程信号：Qt 6.12 的跨线程事件投递在
+        Python 3.15 下会偶发段错误，队列只承载 Python 对象且不涉及 Qt。
+        """
+        if self._stopped:
+            return
+        self._pending.put(fn)
 
     def start(self, address=QHostAddress.AnyIPv4):
         """绑定并启动 TCP 监听，准备当前的本机文件传输身份。"""
+        self._stopped = False
+        self._pump.start()
         if self.listener is None:
             address = QHostAddress(address).toString()
             listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -269,11 +311,39 @@ class FileTransfer(QObject):
 
     def stop(self):
         """关闭监听与待处理的握手，取消进行中的任务并清理连接状态。"""
+        self._stopped = True
+        self._pump.stop()
+        while True:
+            try:
+                self._pending.get_nowait()
+            except queue.Empty:
+                break
         listener, self.listener = self.listener, None
         _close(listener)
+        for timer in tuple(self._timers):
+            timer.stop()
+            timer.deleteLater()
+        self._timers.clear()
+        with warnings.catch_warnings():
+            # stop() is idempotent; disconnecting an already released pair
+            # only makes PySide print a warning.
+            warnings.simplefilter("ignore", RuntimeWarning)
+            try:
+                self.net.filePull.disconnect(self.connect_back)
+            except (RuntimeError, TypeError):
+                pass
+            try:
+                self.net.fileStatusRequested.disconnect(self._check_pending)
+            except (RuntimeError, TypeError):
+                pass
         with self._lock:
             for sock in tuple(self._handshakes):
                 _close(sock)
+        # Tasks can leave the job map before their worker returns from a
+        # blocking TLS read, so close every socket the service still owns.
+        for sock in tuple(self._sockets):
+            _close(sock)
+        self._sockets.clear()
         for job in list(self.jobs.values()):
             job.cancelled.set()
             job.decision.set()
@@ -411,6 +481,7 @@ class FileTransfer(QObject):
             _close(sock)
             return
         job.socket, job.state = sock, "connected"
+        self._sockets.add(sock)
         _thread(self._run, job, sock, None, self.net.file_identity)
 
     def _is_current(self, job):
@@ -478,6 +549,7 @@ class FileTransfer(QObject):
         # Capture discovery state on the Qt thread. The worker owns all socket I/O.
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         job.socket, job.state = sock, "connecting"
+        self._sockets.add(sock)
         address = (QHostAddress(peer.address.toIPv4Address()).toString(), peer.file_port)
         hello = dict(type=kind, version=VERSION, src=self.net.identity, dst=job.peer, job=job.key)
         _thread(self._run, job, sock, (address, hello), self.net.file_identity)
@@ -541,6 +613,7 @@ class FileTransfer(QObject):
             if channel is not sock:
                 _close(channel)
             _close(sock)
+            self._sockets.discard(sock)
             self._post(lambda: self._ended(job, sock, reason, fatal, connect_failed))
 
     def _ended(self, job, sock, reason, fatal, connect_failed):
@@ -560,13 +633,13 @@ class FileTransfer(QObject):
             if job.outgoing:
                 self.jobs.pop(job.key, None)
             else:
-                QTimer.singleShot(3600_000, self, lambda: self._forget(job))
+                self._later(3600_000, lambda: self._forget(job))
         elif fatal:
             self._fail(job, reason, False)
         elif connect_failed and job.outgoing:
             job.state = "reverse"
             self.net.request_file_pull(job.peer, job.key)
-            QTimer.singleShot(3500, self, lambda: self._reverse_timeout(job))
+            self._later(3500, lambda: self._reverse_timeout(job))
         elif job.outgoing:
             self._disconnected(job, reason)
         elif job.manifest:
@@ -592,7 +665,7 @@ class FileTransfer(QObject):
         else:
             job.state = "retrying"
             delay = round(1500 * 2**(job.tries-1) * random.uniform(.8, 1.2))
-            QTimer.singleShot(delay, self, lambda: self._connect(job) if job.state == "retrying" else None)
+            self._later(delay, lambda: self._connect(job) if job.state == "retrying" else None)
 
     def _fail(self, job, reason, retryable):
         """将仍有效的任务标为暂停或终止，并发出包含错误原因的信号。"""
@@ -642,7 +715,7 @@ class FileTransfer(QObject):
             if self.listener is not listener:
                 return
             if kind == "check-cancel":
-                QTimer.singleShot(1500, self, lambda: self._checking.discard(job.key))
+                self._later(1500, lambda: self._checking.discard(job.key))
                 if cancelled and self.jobs.get(job.key) is job:
                     self._cancel(job, "对方已取消传输")
             elif not cancelled:
@@ -652,8 +725,8 @@ class FileTransfer(QObject):
                     if self.listener is listener and (job.peer, job.key) in self._cancelled_batches:
                         self.net.request_file_status(job.peer)
                 hint()
-                QTimer.singleShot(2500, self, hint)
-                QTimer.singleShot(6000, self, hint)
+                self._later(2500, hint)
+                self._later(6000, hint)
 
         def exchange():
             """在后台完成加密控制消息交换，并把查询结果投递回 Qt 线程。"""
@@ -683,7 +756,7 @@ class FileTransfer(QObject):
         self._reverse.discard(job.key)
         pair = (job.peer, job.key)
         self._cancelled_batches.add(pair)
-        QTimer.singleShot(3600_000, self, lambda: self._cancelled_batches.discard(pair))
+        self._later(3600_000, lambda: self._cancelled_batches.discard(pair))
         self.failed.emit(job.key, reason, False)
         return True
 

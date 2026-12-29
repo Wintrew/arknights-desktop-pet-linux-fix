@@ -30,8 +30,8 @@ class ManualHandRunTest(unittest.TestCase):
         actor, guest = runners
         self.control = actor.control
         self.control.active = True
-        self.control.guide = SimpleNamespace(present=lambda *args: None)
-        self.control.order = SimpleNamespace(sync=lambda pet: None)
+        self.control.guide = SimpleNamespace(present=lambda *args: None, isVisible=lambda: False)
+        self.control.order = SimpleNamespace(sync=lambda pet, **kwargs: None)
         pair = HandRun(actor, guest)
         self.assertTrue(pair.can_start)
         while pair.elapsed < pair.approach_time+.35:

@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 from time import monotonic, sleep
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 from zlib import error as InvalidCompressedData
 
 from deskpet import ROOT
@@ -380,8 +381,6 @@ def _publish_pack(role, staged, cached, files, cancelled):
 
 def install_role_pack(role, archive, *, cancelled=None, only_missing=False):
     """校验并安装 ZIP，只在完整解包后发布目录。"""
-    from zipfile import BadZipFile, ZipFile
-
     archive = Path(archive)
     cached = _cached_pack(role)
     _check_cancelled(cancelled)
@@ -528,8 +527,6 @@ def download_role_pack(role, progress=None, cancelled=None):
 
 def build_role_pack(role, output, *, assets=ASSET_ROOT):
     """以确定的文件顺序和 ZIP 元数据打包一个角色。"""
-    from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
-
     assets, output = Path(assets), Path(output)
     missing = [name for name in required_role_files(role) if not (assets / name).is_file()]
     if missing:
